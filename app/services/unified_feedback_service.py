@@ -314,13 +314,16 @@ class UnifiedFeedbackService:
         """
         try:
             # Store feedback signals in Convex via mutation
+            # Exclude None values to avoid validation errors (explicitRating can be None)
+            feedback_signals_dict = feedback_signals.model_dump(by_alias=True, exclude_none=True)
+            
             response = await call_convex_api(
                 path="api/feedback/storePromptFeedback",
                 method="POST",
                 args={
                     "widgetId": widget_id,
                     "operation": operation,
-                    "feedbackSignals": feedback_signals.model_dump(by_alias=True),
+                    "feedbackSignals": feedback_signals_dict,
                     "userId": user_id
                 }
             )

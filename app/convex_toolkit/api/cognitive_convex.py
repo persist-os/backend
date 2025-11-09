@@ -450,7 +450,7 @@ async def update_cognitive_field_layer(
         StandardConvexResponse with success status
     """
     try:
-        # Map layer number to field name
+        # Map layer number → camelCase Convex field name (for API calls)
         layer_field_map = {
             1: "coreField",
             2: "semanticMetadata",
@@ -459,14 +459,25 @@ async def update_cognitive_field_layer(
             5: "userPreferences"
         }
         
+        # Map camelCase Convex field name → snake_case Python parameter name (for function calls)
+        # LAW III: Proper camelCase ↔ snake_case bridge
+        convex_to_python_field_map = {
+            "coreField": "core_field",
+            "semanticMetadata": "semantic_metadata",
+            "transparencyLayer": "transparency_layer",
+            "crossDomainLayer": "cross_domain_layer",
+            "userPreferences": "user_preferences"
+        }
+        
         if layer_number not in layer_field_map:
             raise ValueError(f"Invalid layer_number: {layer_number}. Must be 1-5.")
         
-        field_name = layer_field_map[layer_number]
+        field_name_convex = layer_field_map[layer_number]  # camelCase (for Convex API)
+        field_name_python = convex_to_python_field_map[field_name_convex]  # snake_case (for Python function)
         
-        # Create update model with single layer
+        # Create update model with single layer using snake_case parameter name
         update_model = create_cognitive_field_update_model(
-            **{field_name: layer_data}
+            **{field_name_python: layer_data}
         )
         
         # Get cognitive field by conversation

@@ -347,6 +347,10 @@ async def execute_widget_background(
         
         # 9. Trigger cognitive field formation if this is first widget execution
         if typed_payload.conversation_id:
+            logger.info(
+                f"[WIDGET_EXEC] Triggering cognitive field update check - "
+                f"conversation={typed_payload.conversation_id}, widget={typed_payload.widget_id}"
+            )
             await _trigger_cognitive_field_formation_if_needed(
                 project_id=typed_payload.project_id,
                 conversation_id=typed_payload.conversation_id,

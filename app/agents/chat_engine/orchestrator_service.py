@@ -133,8 +133,11 @@ class OrchestratorService:
             
             # Import structured output model
             from app.models.orchestrator_models import OrchestratorDecision
+            from app.models.agent_invocation_models import ContextProfile
             
             # Run orchestrator with structured output (NO TOOLS)
+            # CRITICAL: Include full context profile for orchestrator (vector search, project items, A2A notes)
+            # This ensures orchestrator has access to relevant user context for better widget decisions
             result = await run_agent(
                 user_id=user_id,
                 input=orchestrator_input,
@@ -143,7 +146,19 @@ class OrchestratorService:
                 output_schema=OrchestratorDecision,  # Structured JSON output
                 project_id=project_id,
                 session_id=conversation_id,
-                stream=False
+                stream=False,
+                context_profile=ContextProfile(
+                    include_user_info=True,
+                    include_shards=True,  # Vector search enabled
+                    include_project_items=True,  # Project items prioritized
+                    include_a2a_notes=True,  # Always include A2A notes
+                    manual_overrides={
+                        "project_id": project_id,
+                        "conversation_id": conversation_id,
+                        "content_types": ["message", "note", "shard"],
+                        "vector_search_limit": 10
+                    }
+                )
             )
             
             logger.info(f"[OrchestratorService] ✅ Orchestrator agent completed")

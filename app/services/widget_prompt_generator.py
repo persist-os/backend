@@ -14,7 +14,7 @@ import logging
 from typing import Dict, Any, List, Optional
 
 from app.agents.agent_factory import run_agent
-from app.models.agent_invocation_models import AgentInvocationResult
+from app.models.agent_invocation_models import AgentInvocationResult, ContextProfile
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +130,10 @@ class WidgetPromptGenerator:
             # Get widget_id early for error logging
             widget_id = widget_config.get("_id") or widget_config.get("widget_id")
             
+            # Extract project_id and conversation_id for context enrichment
+            project_id = widget_config.get("projectId") or widget_config.get("project_id")
+            conversation_id = widget_config.get("conversationId") or widget_config.get("conversation_id")
+            
             # Query feedback signals for this widget + operation (for prompt learning)
             from app.services.unified_feedback_service import get_unified_feedback_service
             unified_feedback_service = get_unified_feedback_service()
@@ -227,6 +231,8 @@ Context variables available (use these in your prompt):
 Return ONLY the prompt text, no explanation.{learning_context}"""
             
             # Generate using LLM with timeout protection
+            # CRITICAL: Include full context profile for prompt generation (vector search, project items, A2A notes)
+            # This ensures prompt_generator has access to relevant user context for better prompt quality
             try:
                 result = await asyncio.wait_for(
                     run_agent(
@@ -234,7 +240,22 @@ Return ONLY the prompt text, no explanation.{learning_context}"""
                         input=generation_prompt,
                         agent_type="prompt_generator",
                         provider="azure",
-                        model_id="llama-4-scout-17b-16e"
+                        model_id="llama-4-scout-17b-16e",
+                        project_id=project_id,
+                        widget_id=widget_id,
+                        widget_config=widget_config,
+                        context_profile=ContextProfile(
+                            include_user_info=True,
+                            include_shards=True,  # Vector search enabled
+                            include_project_items=bool(project_id),  # Project items if project_id available
+                            include_a2a_notes=True,  # Always include A2A notes
+                            manual_overrides={
+                                "project_id": project_id,
+                                "conversation_id": conversation_id,
+                                "content_types": ["message", "note", "shard"],
+                                "vector_search_limit": 10
+                            }
+                        )
                     ),
                     timeout=60.0  # 60 second timeout
                 )

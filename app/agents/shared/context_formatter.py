@@ -814,13 +814,14 @@ class ContextFormatter:
             stardust_from_search = [r for r in vector_results if r.get("contentType") == "stardust"]
             notes_from_search = [r for r in vector_results if r.get("contentType") == "note"]
             convos_from_search = [r for r in vector_results if r.get("contentType") == "conversation"]
+            messages_from_search = [r for r in vector_results if r.get("contentType") == "message"]
             
             vector_total = len(vector_results)
             logger.info(
                 f"[ContextFormatter] 🔍 Including {vector_total} vector search results "
                 f"(shards={len(shards_from_search)}, stardust={len(stardust_from_search)}, "
                 f"crystals={len(crystals_from_search)}, notes={len(notes_from_search)}, "
-                f"conversations={len(convos_from_search)})"
+                f"conversations={len(convos_from_search)}, messages={len(messages_from_search)})"
             )
             
             # Format each category
@@ -874,6 +875,16 @@ class ContextFormatter:
                 priority_8_parts.append(convo_context)
                 formatted_parts.append(("conversation", "\n\n".join(priority_8_parts)))
             
+            # Priority 7.5: Messages from vector search (semantic message search within conversation)
+            if messages_from_search:
+                priority_7_5_parts = []
+                priority_7_5_parts.append("=== 🔍 SEMANTIC SEARCH: MESSAGES (Relevant messages from conversation history) ===")
+                priority_7_5_parts.append("These are messages found via semantic search within the conversation.")
+                priority_7_5_parts.append("Use these to find relevant context from previous exchanges.\n")
+                message_context = ContextFormatter.format_vector_search_context(messages_from_search)
+                priority_7_5_parts.append(message_context)
+                formatted_parts.append(("message", "\n\n".join(priority_7_5_parts)))
+            
             # Assemble vector context with budget awareness
             vector_parts = []
             current_vector_size = 0
@@ -900,8 +911,8 @@ class ContextFormatter:
                         truncated = formatted_text[:available] + "\n\n... [Crystal results truncated to preserve shard data]"
                         vector_parts.append(truncated)
                         current_vector_size += len(truncated)
-                else:
-                    # Notes/conversations are low priority - truncate aggressively or skip
+                elif content_type in ["note", "conversation", "message"]:
+                    # Notes/conversations/messages are low priority - truncate aggressively or skip
                     available = remaining_budget - current_vector_size
                     if available > 2000:  # Need at least 2k chars to be useful
                         truncated = formatted_text[:available] + f"\n\n... [{content_type.title()} results truncated to preserve shard and crystal data]"
@@ -913,6 +924,12 @@ class ContextFormatter:
                             f"[ContextFormatter] Skipping {content_type} results ({text_size} chars) to preserve shard data. "
                             f"Available budget: {available} chars"
                         )
+                else:
+                    # Unknown content type - log warning and skip
+                    logger.warning(
+                        f"[ContextFormatter] Unknown vector search content type '{content_type}' - skipping. "
+                        f"Available types: crystal, shard, stardust, note, conversation, message"
+                    )
             
             vector_context = "\n\n".join(vector_parts)
         
