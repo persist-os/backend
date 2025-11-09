@@ -165,8 +165,14 @@ async def mutate_cognitive_field(
     """
     try:
         # Convert model to Convex-compatible dictionary
-        args = update_data.model_dump(by_alias=True, exclude_none=True)
-        args["field_id"] = field_id
+        update_data_dict = update_data.model_dump(by_alias=True, exclude_none=True)
+        
+        # Build args matching Convex mutation signature exactly (LAW II)
+        args = {
+            "operation": "update",  # REQUIRED field
+            "id": field_id,         # Correct field name (camelCase in JSON)
+            "updateData": update_data_dict  # Nested structure
+        }
         
         response = await call_convex_api(
             path="api/cognative/mutate",
