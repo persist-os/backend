@@ -76,6 +76,8 @@ async def create_conversation(
                 # unwrapped.data is now { conversationId, projectId, fingerprintId, cognitiveFieldId }
                 data = unwrapped.data
                 conversation_id = data.get("conversationId") if isinstance(data, dict) else data
+                project_id = data.get("projectId") if isinstance(data, dict) else None
+                
                 if conversation_id:
                     # Cache the new conversation data
                     await context_cache_service.cache_conversation(
@@ -84,6 +86,43 @@ async def create_conversation(
                         ttl=context_cache_service.CONVERSATION_TTL
                     )
                     logger.debug(f"[create_conversation] Cached new conversation {conversation_id}")
+                
+                # PHASE 2: Generate artifact templates during project creation
+                if project_id:
+                    try:
+                        from app.agents.widget_agents.artifact_first_generator import generate_project_artifacts
+                        from app.convex_toolkit.api.assignment_fingerprint import get_assignment_fingerprint
+                        from app.services.prompt_query_service import PromptQueryService
+                        
+                        # Fetch project fingerprint using PromptQueryService
+                        prompt_query_service = PromptQueryService()
+                        fingerprint = await prompt_query_service.fetch_project_fingerprint(project_id)
+                        
+                        if fingerprint:
+                            # Generate artifact templates
+                            artifact_ids = await generate_project_artifacts(
+                                project_fingerprint=fingerprint,
+                                project_id=project_id,
+                                user_id=user_id,
+                                project_name=title,
+                                project_description=""
+                            )
+                            logger.info(
+                                f"[create_conversation] ✅ Generated {len(artifact_ids)} artifact templates "
+                                f"for project {project_id}"
+                            )
+                        else:
+                            logger.warning(
+                                f"[create_conversation] No fingerprint found for project {project_id}, "
+                                f"skipping artifact generation"
+                            )
+                    except Exception as artifact_error:
+                        # Don't fail project creation if artifact generation fails
+                        logger.warning(
+                            f"[create_conversation] Failed to generate artifact templates: {artifact_error}",
+                            exc_info=True
+                        )
+                        
             except Exception as cache_error:
                 logger.warning(f"[create_conversation] Failed to cache new conversation: {str(cache_error)}")
                 # Don't fail the operation if caching fails

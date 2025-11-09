@@ -280,18 +280,42 @@ async def plan_artifact_actions(
         
         if not action_plan:
             logger.error("[ARTIFACT_PLAN] No output_data in result")
-            # Default: create one artifact of widget's default type
+            # PHASE 2: Default to UPDATE existing artifacts if they exist, CREATE otherwise
             default_type = get_default_artifact_type(widget_config.get("widget_type", "unknown"))
-            return ArtifactActionPlan(
-                actions=[
-                    ArtifactAction(
-                        action="create",
-                        artifact_type=default_type,
-                        reason="Planning failed, defaulting to create"
-                    )
-                ],
-                announcement="Planning failed - defaulting to create single artifact."
-            )
+            
+            # Check if artifact of this type already exists
+            existing_artifact = _find_artifact_by_type(existing_artifacts, default_type)
+            
+            if existing_artifact:
+                # UPDATE existing artifact
+                artifact_id = existing_artifact.get("_id") or existing_artifact.get("artifact_id")
+                return ArtifactActionPlan(
+                    actions=[
+                        ArtifactAction(
+                            action="update",
+                            artifact_type=default_type,
+                            artifact_id=artifact_id,
+                            reason="Planning failed, defaulting to update existing artifact"
+                        )
+                    ],
+                    announcement="Planning failed - defaulting to update existing artifact."
+                )
+            else:
+                # CREATE new artifact (should be rare - artifacts created upfront)
+                logger.warning(
+                    f"[ARTIFACT_PLAN] No existing artifact of type {default_type} found. "
+                    f"This should be rare as artifacts are created upfront."
+                )
+                return ArtifactActionPlan(
+                    actions=[
+                        ArtifactAction(
+                            action="create",
+                            artifact_type=default_type,
+                            reason="Planning failed, defaulting to create (no existing artifact found)"
+                        )
+                    ],
+                    announcement="Planning failed - defaulting to create single artifact."
+                )
         
         logger.info(f"[ARTIFACT_PLAN] Planned {len(action_plan.actions)} actions")
         
@@ -320,18 +344,42 @@ async def plan_artifact_actions(
         
     except Exception as e:
         logger.error(f"[ARTIFACT_PLAN] Error: {e}", exc_info=True)
-        # Default: create one artifact
+        # PHASE 2: Default to UPDATE existing artifacts if they exist, CREATE otherwise
         default_type = get_default_artifact_type(widget_config.get("widget_type", "unknown"))
-        return ArtifactActionPlan(
-            actions=[
-                ArtifactAction(
-                    action="create",
-                    artifact_type=default_type,
-                    reason="Error during planning, defaulting to create"
-                )
-            ],
-            announcement="Error during planning - defaulting to create single artifact."
-        )
+        
+        # Check if artifact of this type already exists
+        existing_artifact = _find_artifact_by_type(existing_artifacts, default_type)
+        
+        if existing_artifact:
+            # UPDATE existing artifact
+            artifact_id = existing_artifact.get("_id") or existing_artifact.get("artifact_id")
+            return ArtifactActionPlan(
+                actions=[
+                    ArtifactAction(
+                        action="update",
+                        artifact_type=default_type,
+                        artifact_id=artifact_id,
+                        reason="Error during planning, defaulting to update existing artifact"
+                    )
+                ],
+                announcement="Error during planning - defaulting to update existing artifact."
+            )
+        else:
+            # CREATE new artifact (should be rare - artifacts created upfront)
+            logger.warning(
+                f"[ARTIFACT_PLAN] No existing artifact of type {default_type} found. "
+                f"This should be rare as artifacts are created upfront."
+            )
+            return ArtifactActionPlan(
+                actions=[
+                    ArtifactAction(
+                        action="create",
+                        artifact_type=default_type,
+                        reason="Error during planning, defaulting to create (no existing artifact found)"
+                    )
+                ],
+                announcement="Error during planning - defaulting to create single artifact."
+            )
 
 
 # ============================================================================
@@ -423,4 +471,30 @@ def extract_family_info(widget_config: Dict[str, Any]) -> tuple[str, str]:
     family_name = family_identity.get("familyName", "Unknown Family")
     mission = family_identity.get("mission", "")
     return family_name, mission
+
+
+def _find_artifact_by_type(artifacts: List[Dict[str, Any]], artifact_type: str) -> Optional[Dict[str, Any]]:
+    """
+    Find first artifact of given type in list.
+    
+    PHASE 2: Helper function to prioritize UPDATE over CREATE.
+    Used when planning fails to find existing artifacts to update.
+    
+    Args:
+        artifacts: List of artifact dicts
+        artifact_type: Type of artifact to find
+    
+    Returns:
+        Artifact dict if found, None otherwise
+    """
+    if not artifacts:
+        return None
+    
+    for artifact in artifacts:
+        # Handle different field names for artifact type
+        art_type = artifact.get("type") or artifact.get("artifact_type") or artifact.get("artifactType")
+        if art_type == artifact_type:
+            return artifact
+    
+    return None
 

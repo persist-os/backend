@@ -59,16 +59,16 @@ async def generate_artifacts_from_plan(
                 continue
             
             elif action.action == "update":
-                # UPDATE existing artifact with locking
+                # UPDATE existing artifact with per-artifact locking
                 if not action.artifact_id:
                     logger.error(f"[ARTIFACT_GEN] Update action missing artifact_id")
                     continue
                 
-                logger.info(f"[ARTIFACT_GEN] Acquiring lock for {action.artifact_type}")
+                logger.info(f"[ARTIFACT_GEN] Acquiring per-artifact lock for {action.artifact_id}")
                 
-                # Acquire lock before updating
-                async with lock_service.locked(project_id, action.artifact_type):
-                    logger.info(f"[ARTIFACT_GEN] Lock acquired, updating artifact {action.artifact_id}")
+                # PHASE 2: Use per-artifact locking (enables true multi-widget collaboration)
+                async with lock_service.locked_by_artifact_id(action.artifact_id):
+                    logger.info(f"[ARTIFACT_GEN] Per-artifact lock acquired, updating artifact {action.artifact_id}")
                     
                     # Generate updated artifact data
                     updated_artifact = await generate_single_artifact(
@@ -89,11 +89,16 @@ async def generate_artifacts_from_plan(
                         logger.error(f"[ARTIFACT_GEN] Failed to update {action.artifact_id}")
                 
                 # Lock automatically released here
-                logger.info(f"[ARTIFACT_GEN] Lock released for {action.artifact_type}")
+                logger.info(f"[ARTIFACT_GEN] Per-artifact lock released for {action.artifact_id}")
             
             elif action.action == "create":
-                # CREATE new artifact
-                logger.info(f"[ARTIFACT_GEN] Creating new {action.artifact_type}")
+                # CREATE new artifact (should be rare - artifacts are created upfront)
+                # PHASE 2: Artifacts should be created during project creation.
+                # Only create if no artifact of this type exists.
+                logger.warning(
+                    f"[ARTIFACT_GEN] Creating new {action.artifact_type} - "
+                    f"this should be rare as artifacts are created upfront during project creation"
+                )
                 
                 new_artifact = await generate_single_artifact(
                     widget_config=widget_config,
@@ -376,18 +381,40 @@ async def generate_single_artifact(
         )
         
         if existing_artifact_id:
-            # Use collaboration update
-            # Pass the extracted data content (not the full nested artifact_data)
-            success = await update_artifact_collaboration(
+            # PHASE 3: Use Unified Artifact Service for consistent update handling
+            from app.services.unified_artifact_service import get_unified_artifact_service
+            
+            unified_service = get_unified_artifact_service()
+            
+            # Update artifact with edit_source tracking, version control, and conflict resolution
+            update_result = await unified_service.update_artifact(
                 artifact_id=existing_artifact_id,
-                widget_id=widget_id,
-                artifact_data=artifact_data_content,  # Use extracted data content
-                user_id=user_id
+                data=artifact_data_content,  # Use extracted data content
+                tags=artifact_tags,
+                updated_by=widget_id,
+                edit_source="widget",  # Track that this is a widget edit
+                expected_version=None,  # No version check for widget edits (per-artifact lock ensures safety)
+                merge_strategy="overwrite"  # Widget edits overwrite (user edits take precedence via user_precedence)
             )
             
-            if not success:
-                logger.error(f"[SINGLE_ARTIFACT] Update failed for {existing_artifact_id}")
-                return None
+            if not update_result.get("success"):
+                # Check if it's a version conflict
+                if update_result.get("error") == "VERSION_CONFLICT":
+                    logger.warning(
+                        f"[SINGLE_ARTIFACT] Version conflict detected for {existing_artifact_id}. "
+                        f"Artifact may have been updated by another widget or user."
+                    )
+                    # Conflict info is in update_result["conflict_info"]
+                    # For widget edits, we'll log and continue (widgets can retry)
+                else:
+                    logger.error(
+                        f"[SINGLE_ARTIFACT] Update failed for {existing_artifact_id}: {update_result.get('error')}"
+                    )
+                    return None
+            
+            # Update artifact_dict with the artifact_id for return value
+            artifact_dict["_id"] = existing_artifact_id
+            artifact_dict["artifact_id"] = existing_artifact_id
         else:
             # Create new artifact
             save_response = await save_artifacts_batch(

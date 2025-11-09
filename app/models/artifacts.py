@@ -22,7 +22,8 @@ from typing import List, Dict, Any, Optional
 class ArtifactMetadataCreate(BaseModel):
     """Metadata for artifact CREATION (backend sets this)."""
     version: int = Field(default=1)
-    last_updated_by: str = Field(..., alias="lastUpdatedBy", description="Widget ID")
+    last_updated_by: str = Field(..., alias="lastUpdatedBy", description="Widget ID or User ID")
+    edit_source: Optional[str] = Field(default="widget", alias="editSource", description="Edit source: 'widget' or 'user'")
     
     model_config = ConfigDict(populate_by_name=True)
 

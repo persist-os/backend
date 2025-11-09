@@ -67,16 +67,20 @@ async def update_artifact(
     artifact_id: str,
     data: Optional[Any] = None,
     tags: Optional[List[str]] = None,
-    updated_by: str = ""
+    updated_by: str = "",
+    edit_source: Optional[str] = "widget",
+    expected_version: Optional[int] = None
 ) -> ConvexResponse[bool]:
     """
-    Update artifact data and/or tags.
+    Update artifact data and/or tags with edit source tracking and conflict resolution.
     
     Args:
         artifact_id: Convex artifact ID
         data: Optional new data
         tags: Optional new tags
         updated_by: Widget/user ID making update
+        edit_source: Edit source ("widget" or "user") - defaults to "widget"
+        expected_version: Optional expected version for optimistic concurrency control
     
     Returns:
         ConvexResponse with success boolean
@@ -84,7 +88,8 @@ async def update_artifact(
     try:
         args = {
             "artifactId": artifact_id,
-            "updatedBy": updated_by
+            "updatedBy": updated_by,
+            "editSource": edit_source or "widget"
         }
         
         if data is not None:
@@ -92,6 +97,9 @@ async def update_artifact(
         
         if tags is not None:
             args["tags"] = tags
+        
+        if expected_version is not None:
+            args["expectedVersion"] = expected_version
         
         response = await call_convex_api(
             path=f"api/artifacts/{artifact_id}",
@@ -103,6 +111,9 @@ async def update_artifact(
         
     except Exception as e:
         logger.error(f"update_artifact failed: {e}", exc_info=True)
+        # Check if error is version conflict
+        if "Version mismatch" in str(e):
+            return ConvexResponse(success=False, error="VERSION_CONFLICT", data={"error": str(e)})
         return ConvexResponse(success=False, error=f"Failed to update artifact: {str(e)}")
 
 
@@ -176,6 +187,45 @@ async def get_widget_artifacts(widget_id: str) -> ConvexResponse[List[Dict[str, 
     except Exception as e:
         logger.error(f"get_widget_artifacts failed: {e}", exc_info=True)
         return ConvexResponse(success=False, error=f"Failed to get widget artifacts: {str(e)}")
+
+
+async def get_artifact_by_id(artifact_id: str) -> ConvexResponse[Dict[str, Any]]:
+    """
+    Get a single artifact by ID.
+    
+    Args:
+        artifact_id: Convex artifact ID
+    
+    Returns:
+        ConvexResponse with artifact data
+    """
+    try:
+        # Use artifact query endpoint with artifact ID filter
+        response = await call_convex_api(
+            path="api/artifacts/query",
+            method="POST",
+            args={
+                "artifactId": artifact_id,
+                "limit": 1
+            }
+        )
+        
+        unwrapped = unwrap_convex_response(response, context="get_artifact_by_id")
+        
+        if unwrapped.success and unwrapped.data:
+            # Return first artifact (should be only one)
+            artifacts = unwrapped.data if isinstance(unwrapped.data, list) else [unwrapped.data]
+            if artifacts and len(artifacts) > 0:
+                # Verify artifact ID matches
+                artifact = artifacts[0]
+                if artifact.get("_id") == artifact_id:
+                    return ConvexResponse(success=True, data=artifact)
+        
+        return ConvexResponse(success=False, error="Artifact not found")
+        
+    except Exception as e:
+        logger.error(f"get_artifact_by_id failed: {e}", exc_info=True)
+        return ConvexResponse(success=False, error=f"Failed to get artifact: {str(e)}")
 
 
 async def create_artifacts_batch(artifacts: List[ArtifactCreate]) -> ConvexResponse[List[str]]:

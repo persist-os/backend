@@ -404,6 +404,9 @@ async def update_artifact_collaboration(
     Update an existing artifact with new data from a collaborating widget.
     Uses artifacts PATCH endpoint (not widgetOutputs).
     
+    DEPRECATED: Use artifacts_convex.update_artifact() instead for edit_source tracking.
+    This function is kept for backward compatibility.
+    
     Args:
         artifact_id: Artifact ID to update
         widget_id: Widget ID making the update
@@ -414,17 +417,18 @@ async def update_artifact_collaboration(
         True if successful, False otherwise
     """
     try:
-        raw_response = await call_convex_api(
-            path=f"api/artifacts/{artifact_id}",
-            method="PATCH",
-            args={
-                "data": artifact_data,
-                "updatedBy": widget_id,
-            }
+        # PHASE 2: Use enhanced update_artifact with edit_source tracking
+        from app.convex_toolkit.api.artifacts_convex import update_artifact
+        
+        update_response = await update_artifact(
+            artifact_id=artifact_id,
+            data=artifact_data,
+            updated_by=widget_id,
+            edit_source="widget",  # Track that this is a widget edit
+            expected_version=None  # No version check for backward compatibility
         )
         
-        response = unwrap_convex_response(raw_response, context="update_artifact_collaboration")
-        return response.success
+        return update_response.success
         
     except Exception as e:
         logger.error(f"[WIDGET_ARTIFACTS] Failed to update artifact collaboration: {e}", exc_info=True)
