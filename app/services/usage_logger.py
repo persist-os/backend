@@ -52,6 +52,14 @@ async def log_agent_usage(
     Returns:
         bool: True if logged successfully, False if duplicate or error occurred
     """
+    # 🔥 FREE AGENT TYPES: Skip usage logging for free services
+    # Translations are FREE - users don't pay for them
+    FREE_AGENT_TYPES = ["translation", "chat"]
+    if agent_type in FREE_AGENT_TYPES:
+        user_hash = sanitize_user_id_for_log(user_id)
+        logger.debug(f"[UsageLogger] ⏭️ SKIPPED (free service): agent_type={agent_type} | user: {user_hash} | run_id: {run_id}")
+        return False
+    
     # 🔥 BRUTAL IDEMPOTENCY CHECK: Skip if run_id already exists
     if run_id:
         try:
