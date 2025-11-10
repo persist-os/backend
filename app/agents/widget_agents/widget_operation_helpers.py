@@ -303,16 +303,20 @@ async def plan_artifact_actions(
             if existing_artifact:
                 # UPDATE existing artifact
                 artifact_id = existing_artifact.get("_id") or existing_artifact.get("artifact_id")
+                logger.info(
+                    f"[ARTIFACT_PLAN] Existing artifact found: {artifact_id}, "
+                    f"setting action='update' (collaboration_mode will be set to 'update' during artifact generation)"
+                )
                 return ArtifactActionPlan(
                     actions=[
                         ArtifactAction(
                             action="update",
                             artifact_type=default_type,
                             artifact_id=artifact_id,
-                            reason="Planning failed, defaulting to update existing artifact"
+                            reason="Existing artifact found, updating"
                         )
                     ],
-                    announcement="Planning failed - defaulting to update existing artifact."
+                    announcement="Updating existing artifact."
                 )
             else:
                 # CREATE new artifact (should be rare - artifacts created upfront)

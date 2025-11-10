@@ -52,7 +52,23 @@ async def create_widget_artifacts(
         
         # Process artifacts: separate into update and create operations
         for artifact in artifacts:
-            artifact_type = artifact["artifact_type"]
+            # Handle both formats: artifact_type/artifact_data/artifact_schema OR type/data/dataModel
+            artifact_type = artifact.get("artifact_type") or artifact.get("type")
+            artifact_data = artifact.get("artifact_data") or artifact.get("data")
+            artifact_schema = artifact.get("artifact_schema") or artifact.get("dataModel") or artifact.get("data_model", {})
+            artifact_title = artifact.get("title")  # Title should be preserved
+            
+            # Log title extraction for debugging
+            logger.debug(
+                f"[WIDGET_ARTIFACTS] Processing artifact - type: {artifact_type}, "
+                f"title: '{artifact_title}', "
+                f"has_title: {artifact_title is not None and artifact_title != ''}"
+            )
+            
+            if not artifact_type:
+                logger.error(f"[WIDGET_ARTIFACTS] Artifact missing type field: {list(artifact.keys())}")
+                continue
+            
             collaboration_mode = artifact.get("collaboration_mode", "create")
             
             # Check if artifact of this type already exists for collaboration
@@ -64,6 +80,14 @@ async def create_widget_artifacts(
             
             existing_artifact = existing_artifact_result.data if existing_artifact_result.success else None
             existing_artifact_id = existing_artifact.get("_id") if existing_artifact else None
+            
+            # Log decision-making process
+            logger.info(
+                f"[WIDGET_ARTIFACTS] Artifact decision for {artifact_type}: "
+                f"collaboration_mode={collaboration_mode}, "
+                f"existing_artifact_id={existing_artifact_id}, "
+                f"should_update={collaboration_mode == 'update' and existing_artifact_id is not None}"
+            )
             
             # Check if we should update existing artifact
             should_update = (
@@ -80,7 +104,7 @@ async def create_widget_artifacts(
                 
                 update_response = await unified_service.update_artifact(
                     artifact_id=existing_artifact_id,
-                    data=artifact["artifact_data"],
+                    data=artifact_data,  # Use extracted artifact_data
                     tags=artifact.get("tags"),
                     updated_by=widget_id,
                     edit_source="widget",
@@ -93,11 +117,15 @@ async def create_widget_artifacts(
                     logger.error(f"[WIDGET_ARTIFACTS] Failed to update artifact {existing_artifact_id}: {update_response.get('error')}")
             else:
                 # Create new artifact (convert dict to ArtifactCreate model)
+                logger.info(
+                    f"[WIDGET_ARTIFACTS] Creating new artifact {artifact_type} "
+                    f"(collaboration_mode={collaboration_mode}, existing_artifact_id={existing_artifact_id})"
+                )
                 artifact_create = ArtifactCreate(
-                    type=artifact["artifact_type"],
-                    title=artifact.get("title"),
-                    data_model=artifact["artifact_schema"],
-                    data=artifact["artifact_data"],
+                    type=artifact_type,
+                    title=artifact_title,  # Use extracted title
+                    data_model=artifact_schema,
+                    data=artifact_data,
                     tags=artifact.get("tags"),
                     metadata=ArtifactMetadataCreate(
                         last_updated_by=widget_id,

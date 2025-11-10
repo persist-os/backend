@@ -368,7 +368,7 @@ class DelayedJobScheduler:
             frequency = recurrence_config.get("frequency", "daily")
             widget_id = recurrence_config.get("widget_id")
             
-            # Calculate next run time
+            # Calculate next run time using completion time (current_time is when scheduler processes after execution)
             current_time = time.time()
             next_run = calculate_next_run(frequency, current_time=current_time)
             
@@ -433,7 +433,8 @@ class DelayedJobScheduler:
         frequency: str,
         widget_id: Optional[str] = None,
         priority: JobPriority = JobPriority.NORMAL,
-        job_id: Optional[str] = None
+        job_id: Optional[str] = None,
+        delay_seconds: Optional[int] = None  # NEW: Optional delay for immediate execution
     ) -> Optional[str]:
         """
         Schedule a recurring job.
@@ -446,6 +447,8 @@ class DelayedJobScheduler:
             widget_id: Widget ID (if this is a widget job, for metadata updates)
             priority: Job priority
             job_id: Convex job ID (required)
+            delay_seconds: Optional delay in seconds. If 0, runs immediately.
+                          If None, calculates delay using calculate_next_run().
         
         Returns:
             job_id if successful, None otherwise
@@ -457,9 +460,14 @@ class DelayedJobScheduler:
         # Generate unique schedule_id for this recurring schedule
         schedule_id = f"{job_type.value}:{widget_id or user_id}:{int(time.time())}"
         
-        # Calculate next run time
-        next_run = calculate_next_run(frequency)
-        delay_seconds = int(next_run - time.time())
+        # Calculate delay_seconds if not provided
+        if delay_seconds is None:
+            # Calculate next run time using frequency
+            next_run = calculate_next_run(frequency)
+            delay_seconds = int(next_run - time.time())
+        elif delay_seconds == 0:
+            # Immediate execution - log it
+            logger.info(f"[DELAYED_SCHEDULER] Scheduling immediate execution for recurring job {job_id}")
         
         # Build recurrence config
         recurrence_config = {
@@ -473,7 +481,7 @@ class DelayedJobScheduler:
             job_type=job_type,
             user_id=user_id,
             payload=payload,
-            delay_seconds=delay_seconds,
+            delay_seconds=delay_seconds,  # Use provided or calculated delay
             priority=priority,
             job_id=job_id,
             is_recurring=True,

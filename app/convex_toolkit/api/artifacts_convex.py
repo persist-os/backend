@@ -66,6 +66,7 @@ async def create_artifact(artifact: ArtifactCreate) -> ConvexResponse[str]:
 async def update_artifact(
     artifact_id: str,
     data: Optional[Any] = None,
+    data_model: Optional[Any] = None,  # ✅ NEW: Allow dataModel updates
     tags: Optional[List[str]] = None,
     updated_by: str = "",
     edit_source: Optional[str] = "widget",
@@ -77,6 +78,7 @@ async def update_artifact(
     Args:
         artifact_id: Convex artifact ID
         data: Optional new data
+        data_model: Optional new dataModel structure
         tags: Optional new tags
         updated_by: Widget/user ID making update
         edit_source: Edit source ("widget" or "user") - defaults to "widget"
@@ -94,6 +96,9 @@ async def update_artifact(
         
         if data is not None:
             args["data"] = data
+        
+        if data_model is not None:  # ✅ NEW: Include dataModel if provided
+            args["dataModel"] = data_model
         
         if tags is not None:
             args["tags"] = tags

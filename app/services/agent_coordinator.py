@@ -1244,6 +1244,19 @@ class AgentCoordinator:
                             None
                         )
                         
+                        # Extract title explicitly (ensure title is preserved during normalization)
+                        normalized_data["title"] = (
+                            output_data.get("title") or
+                            output_data.get("artifactTitle") or
+                            output_data.get("name") or
+                            None
+                        )
+                        
+                        if normalized_data.get("title"):
+                            logger.debug(f"[AGENT_COORD] Title extracted during normalization: '{normalized_data['title']}'")
+                        else:
+                            logger.warning(f"[AGENT_COORD] No title found in output_data during normalization")
+                        
                         # Use model_validate with defaults - will use defaults for missing fields
                         ai_artifact = BaseArtifactAIGenerated.model_validate(normalized_data)
                     else:
@@ -1348,6 +1361,7 @@ class AgentCoordinator:
             
             # Validate and auto-generate title (CRITICAL: User experience)
             artifact_title = ai_artifact_dict.get("title")
+            logger.debug(f"[AGENT_COORD] Title extracted: '{artifact_title}' (type: {type(artifact_title).__name__})")
             
             if not artifact_title or not str(artifact_title).strip():
                 # Generate descriptive fallback title
@@ -1368,6 +1382,7 @@ class AgentCoordinator:
             else:
                 # Validate title length (3-10 words recommended)
                 title_words = str(artifact_title).strip().split()
+                logger.debug(f"[AGENT_COORD] Title before validation: '{artifact_title}' ({len(title_words)} words)")
                 if len(title_words) < 2:
                     logger.warning(
                         f"[AGENT_COORD] Title too short: '{artifact_title}'. "
@@ -1382,6 +1397,14 @@ class AgentCoordinator:
             
             # Reconstruct ai_artifact with validated data
             ai_artifact = BaseArtifactAIGenerated.model_validate(ai_artifact_dict)
+            
+            # Log title after Pydantic validation to detect overwrites
+            if ai_artifact.title != artifact_title:
+                logger.warning(
+                    f"[AGENT_COORD] Title changed during Pydantic validation: "
+                    f"'{artifact_title}' → '{ai_artifact.title}'"
+                )
+            logger.debug(f"[AGENT_COORD] Title after Pydantic validation: '{ai_artifact.title}'")
             
             # LENIENT MODE: Validate structured_list artifact but don't block saving
             # Priority is saving to Convex even if structure isn't perfect

@@ -639,6 +639,7 @@ async def generate_single_artifact(
             "data": artifact_data_content,  # Top-level, not nested
             "dataModel": artifact_data_model,  # Top-level, not nested - CRITICAL FIX
             "tags": artifact_tags,  # Top-level, not nested
+            "collaboration_mode": "update" if existing_artifact_id else "create",  # Set collaboration mode based on action
             "metadata": {
                 "generatedAt": datetime.now().isoformat(),
                 "widgetTitle": widget_title,
@@ -694,6 +695,7 @@ async def generate_single_artifact(
             update_result = await unified_service.update_artifact(
                 artifact_id=existing_artifact_id,
                 data=artifact_data_content,  # Use extracted data content
+                data_model=artifact_dict.get("dataModel"),  # ✅ NEW: Pass dataModel through
                 tags=artifact_tags,
                 updated_by=widget_id,
                 edit_source="widget",  # Track that this is a widget edit

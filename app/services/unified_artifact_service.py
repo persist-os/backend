@@ -414,6 +414,7 @@ class UnifiedArtifactService:
         self,
         artifact_id: str,
         data: Optional[Any] = None,
+        data_model: Optional[Any] = None,  # ✅ NEW: Allow dataModel updates
         tags: Optional[List[str]] = None,
         updated_by: str = "",
         edit_source: str = "widget",
@@ -428,6 +429,7 @@ class UnifiedArtifactService:
         Args:
             artifact_id: Artifact ID to update
             data: New artifact data
+            data_model: New artifact dataModel structure
             tags: New tags
             updated_by: Widget/user ID making update
             edit_source: Edit source ("widget" or "user")
@@ -574,6 +576,7 @@ class UnifiedArtifactService:
                     update_response = await update_artifact(
                         artifact_id=artifact_id,
                         data=merged_data,
+                        data_model=data_model,  # ✅ NEW: Pass dataModel through
                         tags=merged_tags,
                         updated_by=updated_by,
                         edit_source=edit_source,
@@ -646,6 +649,7 @@ class UnifiedArtifactService:
                     update_response = await update_artifact(
                         artifact_id=artifact_id,
                         data=final_data,
+                        data_model=data_model,  # ✅ NEW: Pass dataModel through
                         tags=final_tags,
                         updated_by=updated_by,
                         edit_source=edit_source,

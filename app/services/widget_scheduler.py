@@ -59,15 +59,15 @@ class WidgetScheduler:
                     "next_run": widget.get("nextScheduledRun")
                 }
             
-            # Calculate next run time
-            now = int(time.time())
-            next_run = calculate_next_run(frequency, now)
+            # Run immediately, then schedule next run after completion
+            current_time = int(time.time())
+            # Don't calculate next_run here - it will be calculated after execution completes
             
-            # Update widget with scheduling info
+            # Update widget with scheduling info (immediate execution)
             updates = {
                 "scheduleEnabled": True,
                 "scheduleFrequency": frequency,
-                "nextScheduledRun": next_run,
+                "nextScheduledRun": None,  # Will be set after first execution completes
                 "scheduledRunCount": widget.get("scheduledRunCount", 0),
                 "requiresApproval": widget.get("requiresApproval", True),
                 # Don't include updatedAt - Convex sets it automatically on patch
@@ -118,7 +118,7 @@ class WidgetScheduler:
                 return {"success": False, "error": f"Error checking conversationId: {str(e)}"}
             
             # Save the updates
-            logger.info(f"[WIDGET_SCHEDULER] Updating widget {widget_id} with scheduling info: scheduleEnabled=True, frequency={frequency}, next_run={next_run}")
+            logger.info(f"[WIDGET_SCHEDULER] Updating widget {widget_id} with scheduling info: scheduleEnabled=True, frequency={frequency}, immediate execution")
             update_response = await update_widget(widget_id, updates, user_id)
             if not update_response.success:
                 error_msg = update_response.error or "Unknown error"
@@ -156,8 +156,8 @@ class WidgetScheduler:
                 logger.error(f"[WIDGET_SCHEDULER] Failed to create Convex job record: {e}", exc_info=True)
                 return {"success": False, "error": str(e)}
             
-            # Schedule recurring job using unified scheduler
-            logger.info(f"[WIDGET_SCHEDULER] Scheduling recurring job for widget {widget_id}, job_id: {job_id}, frequency: {frequency}")
+            # Schedule recurring job using unified scheduler with immediate execution
+            logger.info(f"[WIDGET_SCHEDULER] Scheduling recurring job for widget {widget_id}, job_id: {job_id}, frequency: {frequency}, delay_seconds=0 (immediate)")
             scheduler = get_delayed_job_scheduler()
             scheduled_job_id = await scheduler.schedule_recurring_job(
                 job_type=JobType.WIDGET_EXECUTION,
@@ -174,7 +174,8 @@ class WidgetScheduler:
                 frequency=frequency,
                 widget_id=widget_id,
                 priority=JobPriority.NORMAL,
-                job_id=job_id
+                job_id=job_id,
+                delay_seconds=0  # NEW: Run immediately
             )
             
             if not scheduled_job_id:
@@ -183,13 +184,13 @@ class WidgetScheduler:
             
             logger.info(
                 f"[WIDGET_SCHEDULER] Scheduled widget {widget_id} for {frequency} execution. "
-                f"Next run: {next_run}, job_id: {scheduled_job_id}"
+                f"First run: immediate, job_id: {scheduled_job_id}"
             )
             
             return {
                 "success": True,
                 "job_id": scheduled_job_id,
-                "next_run": next_run,
+                "next_run": None,  # Will be set after first execution completes
                 "frequency": frequency
             }
             

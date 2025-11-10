@@ -89,8 +89,9 @@ class BaseArtifactAIGenerated(BaseModel):
     
     @model_validator(mode='after')
     def validate_title(self):
-        """Ensure title is present - generate fallback if missing."""
-        if not self.title or not str(self.title).strip():
+        """Ensure title is present - generate fallback ONLY if truly missing."""
+        # Only set fallback if title is None or empty string (not just short)
+        if self.title is None or (isinstance(self.title, str) and not self.title.strip()):
             # Generate fallback title from type
             type_labels = {
                 "structured_list": "Structured List",
@@ -101,8 +102,7 @@ class BaseArtifactAIGenerated(BaseModel):
                 "timeline": "Timeline"
             }
             self.title = type_labels.get(self.type, "Artifact")
-            # Note: In production, we'd want to generate more descriptive titles
-            # For now, this ensures title is never None/empty
+        # Preserve existing titles even if short (manual validation handles warnings)
         return self
     
     model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
@@ -210,8 +210,9 @@ class ArtifactGenerationItem(BaseModel):
     
     @model_validator(mode='after')
     def validate_title(self):
-        """Ensure title is present - generate fallback if missing."""
-        if not self.title or not str(self.title).strip():
+        """Ensure title is present - generate fallback ONLY if truly missing."""
+        # Only set fallback if title is None or empty string (not just short)
+        if self.title is None or (isinstance(self.title, str) and not self.title.strip()):
             # Generate fallback title from type
             type_labels = {
                 "structured_list": "Structured List",
@@ -222,6 +223,7 @@ class ArtifactGenerationItem(BaseModel):
                 "timeline": "Timeline"
             }
             self.title = type_labels.get(self.type, "Artifact")
+        # Preserve existing titles even if short (manual validation handles warnings)
         return self
     
     model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
