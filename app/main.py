@@ -117,17 +117,28 @@ def setup_shutdown_handler():
         logger.warning(f"Received shutdown signal {sig}, initiating graceful shutdown...")
         shutdown_manager = get_shutdown_manager()
         
-        # Create a new event loop if needed (signal handlers run outside async context)
+        # Get or create event loop (signal handlers run outside async context)
         try:
             loop = asyncio.get_event_loop()
         except RuntimeError:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
         
-        # Run shutdown coroutine
-        loop.run_until_complete(shutdown_manager.shutdown(timeout=10.0))
-        logger.info("Graceful shutdown complete, exiting...")
-        sys.exit(0)
+        # Check if loop is already running (can't use run_until_complete on running loop)
+        if loop.is_running():
+            # Loop is running - FastAPI's lifespan handler will handle shutdown
+            # Signal handler just needs to exit gracefully
+            logger.info("Event loop is running, FastAPI lifespan handler will complete shutdown")
+            sys.exit(0)
+        else:
+            # Loop is not running - safe to use run_until_complete
+            try:
+                loop.run_until_complete(shutdown_manager.shutdown(timeout=10.0))
+                logger.info("Graceful shutdown complete, exiting...")
+            except Exception as e:
+                logger.error(f"Error during shutdown: {e}")
+            finally:
+                sys.exit(0)
     
     try:
         signal.signal(signal.SIGTERM, handle_shutdown_signal)
@@ -167,6 +178,15 @@ async def lifespan(app: FastAPI):
     # Setup graceful shutdown handlers for Cloud Run
     setup_shutdown_handler()
     
+    # === RATE LIMITER INITIALIZATION ===
+    try:
+        from app.rate_limiter.middleware import initialize_rate_limiter_startup
+        await initialize_rate_limiter_startup(app)
+        logger.info("[STARTUP] ✅ Rate limiter initialized")
+    except Exception as e:
+        logger.error(f"[STARTUP] ❌ Failed to initialize rate limiter: {e}", exc_info=True)
+        # Continue startup even if rate limiter fails (graceful degradation)
+    
     # === SYNC SUBSCRIPTION PLANS TO CONVEX ===
     logger.info("[STARTUP] Syncing subscription plans to Convex")
     try:
@@ -201,11 +221,17 @@ async def lifespan(app: FastAPI):
                     "sortOrder": sort_order.get(plan_key, 99)
                 })
         
-        sync_result = await sync_plans(plans_to_sync)
+        sync_result = await asyncio.wait_for(
+            sync_plans(plans_to_sync),
+            timeout=30.0
+        )
         if sync_result.get("success"):
             logger.info(f"[STARTUP] ✅ Synced {sync_result.get('syncedCount', 0)} plans to Convex")
         else:
             logger.error(f"[STARTUP] ❌ Failed to sync plans: {sync_result.get('error')}")
+    except asyncio.TimeoutError:
+        logger.error(f"[STARTUP] ❌ Timeout syncing plans to Convex (30s timeout exceeded)")
+        # Continue startup even if plan sync fails
     except Exception as e:
         logger.error(f"[STARTUP] ❌ Error syncing plans to Convex: {e}")
         # Continue startup even if plan sync fails
@@ -224,8 +250,15 @@ async def lifespan(app: FastAPI):
         
         # 1. Initialize Redis Stream
         queue = get_redis_job_queue()
-        await queue.initialize_stream()
-        logger.info("[STARTUP] ✅ Redis job queue initialized")
+        try:
+            await asyncio.wait_for(
+                queue.initialize_stream(),
+                timeout=10.0
+            )
+            logger.info("[STARTUP] ✅ Redis job queue initialized")
+        except asyncio.TimeoutError:
+            logger.error("[STARTUP] ❌ Timeout initializing Redis job queue (10s timeout exceeded)")
+            raise  # Re-raise to trigger graceful degradation in outer try/except
         
         # 2. Create and configure workers
         worker_pool = get_worker_pool()
@@ -242,12 +275,20 @@ async def lifespan(app: FastAPI):
                 worker.register_hook(job_type, hook_fn)
         
         # 3. Start worker pool
-        await worker_pool.start()
-        logger.info("[STARTUP] ✅ Background job workers started")
+        try:
+            await asyncio.wait_for(
+                worker_pool.start(),
+                timeout=15.0
+            )
+            logger.info("[STARTUP] ✅ Background job workers started")
+        except asyncio.TimeoutError:
+            logger.error("[STARTUP] ❌ Timeout starting worker pool (15s timeout exceeded)")
+            raise  # Re-raise to trigger graceful degradation in outer try/except
         
         # 4. Start delayed job scheduler
         scheduler = get_delayed_job_scheduler()
         scheduler_task = asyncio.create_task(scheduler.start())
+        app.state.scheduler_task = scheduler_task  # Track for cleanup
         logger.info("[STARTUP] ✅ Delayed job scheduler started")
         
         # 5. Recover stuck jobs from previous restarts (non-blocking)
@@ -277,8 +318,14 @@ async def lifespan(app: FastAPI):
             convergence_runtime_service,
             CHAT_CONTEXT_ARMS,
         )
-        await convergence_runtime_service.configure_system("chat", CHAT_CONTEXT_ARMS)
+        await asyncio.wait_for(
+            convergence_runtime_service.configure_system("chat", CHAT_CONTEXT_ARMS),
+            timeout=20.0
+        )
         logger.info("[STARTUP] ✅ Configured Convergence runtime for agent_type='chat'")
+    except asyncio.TimeoutError:
+        logger.error("[STARTUP] ❌ Timeout configuring Convergence runtime (20s timeout exceeded)")
+        # Continue startup even if Convergence runtime fails (graceful degradation)
     except Exception as e:
         logger.error(f"[STARTUP] ❌ Failed to configure Convergence runtime: {e}", exc_info=True)
         # Continue startup even if Convergence runtime fails (graceful degradation)
@@ -289,8 +336,14 @@ async def lifespan(app: FastAPI):
             adaptive_model_selector,
             INITIAL_CHAT_MODEL_ARMS,
         )
-        await adaptive_model_selector.configure_system("chat", INITIAL_CHAT_MODEL_ARMS)
+        await asyncio.wait_for(
+            adaptive_model_selector.configure_system("chat", INITIAL_CHAT_MODEL_ARMS),
+            timeout=20.0
+        )
         logger.info("[STARTUP] ✅ Configured Adaptive Model Selector for agent_type='chat'")
+    except asyncio.TimeoutError:
+        logger.error("[STARTUP] ❌ Timeout configuring Adaptive Model Selector (20s timeout exceeded)")
+        # Continue startup even if model selector fails (graceful degradation)
     except Exception as e:
         logger.error(f"[STARTUP] ❌ Failed to configure Adaptive Model Selector: {e}", exc_info=True)
         # Continue startup even if model selector fails (graceful degradation)
@@ -320,6 +373,21 @@ async def lifespan(app: FastAPI):
     
     # Graceful shutdown of all resources
     await shutdown_manager.shutdown(timeout=30.0)
+    
+    # === RATE LIMITER CLEANUP ===
+    try:
+        from app.rate_limiter.middleware import cleanup_rate_limiter_shutdown
+        await cleanup_rate_limiter_shutdown(app)
+    except Exception as e:
+        logger.error(f"[SHUTDOWN] Error during rate limiter cleanup: {e}")
+    
+    # Cleanup Redis client (moved from deprecated @app.on_event("shutdown"))
+    try:
+        from app.rate_limiter.redis_client import close_redis_client
+        await close_redis_client()
+        logging.getLogger("rate_limiter").info("Redis client closed during shutdown")
+    except Exception as e:
+        logger.error(f"[SHUTDOWN] Error closing Redis client: {e}")
     
     # Cleanup app's HTTP client if not already closed
     if not app.state.async_client.is_closed:
@@ -466,11 +534,8 @@ from app.subscription.middleware import SubscriptionEnforcementMiddleware
 app.add_middleware(SubscriptionEnforcementMiddleware)
 
 # --- Shutdown hook for Redis ---
-@app.on_event("shutdown")
-async def shutdown_event():
-    from app.rate_limiter.redis_client import close_redis_client
-    await close_redis_client()
-    logging.getLogger("rate_limiter").info("Application shutting down")
+# REMOVED: Deprecated @app.on_event("shutdown") handler
+# Redis cleanup is now handled in the lifespan shutdown section
 
 # --- Root Routes ---
 @app.get("/")

@@ -558,66 +558,57 @@ def configure_rate_limiter(app: FastAPI):
     # Initialize batch sync shutdown event
     batch_shutdown_event = asyncio.Event()
 
-    @app.on_event("startup")
-    async def startup_event():
-        """Initialize minimal components on startup - Redis will be lazily initialized when needed."""
-        global _rate_limiter
-        logger.info("Rate limiter startup sequence initiated - using lazy Redis initialization.")
-        
-        # Always ensure a default rate limiter is set immediately
-        _rate_limiter = RateLimiter(InMemoryRateLimitStrategy())
-        logger.info("Default in-memory rate limiter initialized. Redis will be initialized lazily when first metered request is received.")
-        
-        # **OPTIMIZATION 5: Start telemetry reporter but make it conditional**
-        async def telemetry_reporter():
-            middleware_instance = RateLimitMiddleware(app)
-            await middleware_instance._start_telemetry_reporter()
-        
-        # Start the conditional telemetry reporter
-        app.state.telemetry_task = safe_create_task(
-            telemetry_reporter(),
-            task_name="telemetry_reporter",
-            logger_instance=logger
-        )
-        logger.info("Conditional telemetry reporter started (will only report when Redis is active).")
 
-    @app.on_event("shutdown")
-    async def shutdown_event():
-        """Cleanly close Redis, Convex connections, and telemetry reporter on application shutdown."""
-        logger.info("Rate limiter shutdown sequence initiated.")
-        
-        # Cancel telemetry task if it exists
-        if hasattr(app.state, 'telemetry_task'):
-            try:
-                app.state.telemetry_task.cancel()
-                await asyncio.wait_for(app.state.telemetry_task, timeout=2.0)
-                logger.info("Telemetry reporter shut down successfully.")
-            except asyncio.CancelledError:
-                pass
-            except asyncio.TimeoutError:
-                logger.warning("Timeout while waiting for telemetry reporter to shut down.")
-            except Exception as e:
-                logger.error(f"Error shutting down telemetry reporter: {e}")
-        
-        # Signal batch sync worker to shut down (if it was started)
-        batch_shutdown_event.set()
-        if batch_worker_task:
-            try:
-                await asyncio.wait_for(batch_worker_task, timeout=5.0)
-                logger.info("Batch sync worker shut down successfully.")
-            except asyncio.TimeoutError:
-                logger.warning("Timeout while shutting down batch sync worker.")
-            except Exception as e:
-                logger.error(f"Error shutting down batch sync worker: {e}")
-                
-        # Close Redis client if it exists
+async def initialize_rate_limiter_startup(app: FastAPI):
+    """Initialize minimal components on startup - Redis will be lazily initialized when needed."""
+    global _rate_limiter
+    logger.info("Rate limiter startup sequence initiated - using lazy Redis initialization.")
+    
+    # Always ensure a default rate limiter is set immediately
+    _rate_limiter = RateLimiter(InMemoryRateLimitStrategy())
+    logger.info("Default in-memory rate limiter initialized. Redis will be initialized lazily when first metered request is received.")
+    
+    # **OPTIMIZATION 5: Start telemetry reporter but make it conditional**
+    async def telemetry_reporter():
+        middleware_instance = RateLimitMiddleware(app)
+        await middleware_instance._start_telemetry_reporter()
+    
+    # Start the conditional telemetry reporter
+    app.state.telemetry_task = safe_create_task(
+        telemetry_reporter(),
+        task_name="telemetry_reporter",
+        logger_instance=logger
+    )
+    logger.info("Conditional telemetry reporter started (will only report when Redis is active).")
+
+
+async def cleanup_rate_limiter_shutdown(app: FastAPI):
+    """Cleanly close Redis, Convex connections, and telemetry reporter on application shutdown."""
+    global batch_worker_task, batch_shutdown_event
+    logger.info("Rate limiter shutdown sequence initiated.")
+    
+    # Cancel telemetry task if it exists
+    if hasattr(app.state, 'telemetry_task'):
         try:
-            from app.rate_limiter.redis_client import close_redis_client
-            await asyncio.wait_for(close_redis_client(), timeout=3.0)
-            logger.info("Redis client closed successfully.")
+            app.state.telemetry_task.cancel()
+            await asyncio.wait_for(app.state.telemetry_task, timeout=2.0)
+            logger.info("Telemetry reporter shut down successfully.")
+        except asyncio.CancelledError:
+            pass
         except asyncio.TimeoutError:
-            logger.warning("Timeout while closing Redis client during shutdown.")
+            logger.warning("Timeout while waiting for telemetry reporter to shut down.")
         except Exception as e:
-            logger.error(f"Error closing Redis client: {e}")
+            logger.error(f"Error shutting down telemetry reporter: {e}")
+    
+    # Signal batch sync worker to shut down (if it was started)
+    batch_shutdown_event.set()
+    if batch_worker_task:
+        try:
+            await asyncio.wait_for(batch_worker_task, timeout=5.0)
+            logger.info("Batch sync worker shut down successfully.")
+        except asyncio.TimeoutError:
+            logger.warning("Timeout while shutting down batch sync worker.")
+        except Exception as e:
+            logger.error(f"Error shutting down batch sync worker: {e}")
             
-        logger.info("Rate limiter shutdown complete.")
+    logger.info("Rate limiter shutdown complete.")
