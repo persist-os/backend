@@ -1,6 +1,7 @@
 from typing import Dict, Optional
 from app.agents.gemini_flash_utils import get_gemini_flash_client, summarize_with_gemini_flash
 from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+from app.services.context_cache_service import context_cache_service
 from agno.utils.log import logger
 
 class MemoryManager:
@@ -34,7 +35,7 @@ class MemoryManager:
 
     async def load_conversation_history(self, user_id: str, conversation_id: str) -> bool:
         """
-        Load conversation history from Convex and populate the in-memory transcript.
+        Load conversation history with cache-first approach for optimal performance.
         
         Args:
             user_id (str): The user ID who owns the conversation
@@ -46,14 +47,29 @@ class MemoryManager:
         try:
             logger.info(f"[MemoryManager] Loading conversation history for conversation {conversation_id}")
             
-            # Get the conversation from Convex
-            conversation_result = await get_conversation_by_id(user_id, conversation_id)
+            # Check in-memory cache first
+            mem_key = self.get_key(user_id, conversation_id)
+            if mem_key in self.memory:
+                logger.debug(f"[MemoryManager] Conversation already in memory - conv: {conversation_id}")
+                return True
             
-            if not conversation_result.get("success"):
-                logger.error(f"[MemoryManager] Failed to load conversation {conversation_id}: {conversation_result.get('error')}")
-                return False
+            # Try Redis cache with fallback to Convex
+            async def _fetch_from_convex():
+                """Fetch conversation from Convex (fallback function)"""
+                conversation_result = await get_conversation_by_id(user_id, conversation_id)
+                
+                if not conversation_result.success:
+                    logger.error(f"[MemoryManager] Failed to load conversation {conversation_id}: {conversation_result.error}")
+                    return None
+                
+                return conversation_result.data if isinstance(conversation_result.data, dict) else None
             
-            conversation = conversation_result.get("conversation")
+            # Use cache-first approach
+            conversation = await context_cache_service.get_conversation_cached(
+                conversation_id, 
+                fetch_func=_fetch_from_convex
+            )
+            
             if not conversation:
                 logger.error(f"[MemoryManager] No conversation data found for {conversation_id}")
                 return False
@@ -64,7 +80,6 @@ class MemoryManager:
                 return True  # Empty conversation is valid
             
             # Clear existing memory for this conversation
-            mem_key = self.get_key(user_id, conversation_id)
             self.memory[mem_key] = ""
             
             # Load messages into memory transcript

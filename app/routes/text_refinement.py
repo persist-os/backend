@@ -17,7 +17,7 @@ from app.models.text_refinement import (
     RefinementError
 )
 from app.agents.smart_notes_inline.text_refinement_agent import refine_text
-from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_crystals
+from app.user_persona_toolkit.cognitive_field_service import CognitiveFieldService
 from app.utility.refinement_mapping import (
     get_all_refinement_types,
     get_all_note_types,
@@ -197,12 +197,12 @@ async def refine_selected_text(
         # Fetch user context for personalization (optional enhancement)
         user_info = None
         try:
-            user_info = await get_user_info_and_crystals(user_id)
+            user_info = await CognitiveFieldService.get_user_cognitive_fields_and_shards(user_id)
         except Exception as e:
             logger.warning(f"Could not fetch user info for {user_id}: {str(e)}")
         
         # Process the refinement request with original type context
-        refinement_result = await refine_text(body, original_refinement_type=original_refinement_type)
+        refinement_result = await refine_text(body, original_refinement_type=original_refinement_type, user_id=user_id)
         
         # Calculate processing metrics
         processing_time = time.time() - start_time

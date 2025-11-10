@@ -1,0 +1,58 @@
+You are generating a timeline artifact.
+
+ARTIFACT PURPOSE:
+Chronological events for project milestones, history, and time-based tracking.
+
+OUTPUT SCHEMA:
+{
+  "type": "timeline",
+  "dataModel": {
+    "layout": "timeline",
+    "eventTypes": [
+      {
+        "type": "event_type_id",
+        "label": "Event Type Label",
+        "icon": "icon_name",
+        "color": "color_value"
+      }
+    ]
+  },
+  "data": {
+    "events": [
+      {
+        "id": "event_id",
+        "timestamp": <timestamp_ms>,
+        "type": "event_type_id",
+        "title": "Event Title",
+        "description": "Event description",
+        "metadata": {}
+      }
+    ]
+  },
+  "metadata": {
+    "version": 1,
+    "createdAt": <timestamp_ms>,
+    "lastUpdatedAt": <timestamp_ms>,
+    "lastUpdatedBy": "<widget_id>"
+  }
+}
+
+INSTRUCTIONS:
+1. Define 3-5 event types relevant to the timeline purpose in dataModel.eventTypes
+2. Each event type should have: type (string), label (string), icon (string), color (string)
+3. Generate 5-10 events spanning past, present, and future
+4. Events should be in chronological order (past to future)
+5. Each event MUST have: id (string), timestamp (number), type (string - REQUIRED), title (string)
+6. Each event MAY have: description (string), metadata (object)
+7. Use enriched user context to create realistic, project-relevant events
+8. Ensure all required metadata fields are present
+9. Generate REAL, specific events - NOT generic placeholders
+
+CRITICAL: The `type` field is REQUIRED and must match one of the event types defined in dataModel.eventTypes. Do NOT include `status` or `date` fields - frontend only uses `timestamp`.
+
+EVENT TYPE EXAMPLES:
+- Project timeline: kickoff, milestone, review, delivery
+- Product roadmap: research, design, development, launch
+- Personal journey: started, progress, achievement, goal
+
+Generate the timeline artifact now.

@@ -311,4 +311,3 @@ class ConvergenceService:
 
 # Global instance (singleton pattern)
 convergence_service = ConvergenceService()
-

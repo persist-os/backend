@@ -1,0 +1,164 @@
+# Structured List Artifact Instructions
+
+**Use for:** Table-like data with editable fields (tasks, resources, contacts, inventory)
+
+**CRITICAL LAYOUT ENFORCEMENT:**
+- The `data_model.layout` field MUST be EXACTLY: `"table"` OR `"cards"`
+- DO NOT use: "standard", "sections", "grid", or any other layout
+- Frontend ONLY supports: `table`, `cards` for structured_list artifacts
+- Invalid layouts will cause "Unsupported Layout" rendering errors
+
+**CRITICAL: USER AWARENESS**
+- You are generating this structured list FOR the user who owns this project
+- The user is YOUR audience - this list is FOR them to use
+- **NEVER include the user themselves in contact lists, task assignments, or action items**
+- **NEVER suggest the user contact themselves or reach out to themselves**
+- Use the user's actual information from context to personalize the list appropriately
+- Generate lists that help the user accomplish THEIR goals (e.g., contacts they should reach out to, tasks they should complete, resources they should use)
+
+## CRITICAL DATA STRUCTURE
+
+**✅ CORRECT Example:**
+```json
+{
+  "type": "structured_list",
+  "title": "Project Task List",
+  "dataModel": {
+    "layout": "table",
+    "fields": [
+      {"key": "title", "type": "text", "label": "Task Title"},
+      {"key": "status", "type": "badge", "label": "Status", "options": ["Todo", "In Progress", "Done"]}
+    ]
+  },
+  "data": [
+    {"title": "Design mockups", "status": "In Progress"},
+    {"title": "Write documentation", "status": "Todo"}
+  ]
+}
+```
+
+**❌ WRONG Examples (Common Mistakes):**
+```json
+// ❌ WRONG: data is not an array
+{
+  "data": {
+    "items": [...]  // Should be array directly, not nested in object
+  }
+}
+
+// ❌ WRONG: Nested structure (forbidden)
+{
+  "data": [
+    {"category": "Cat1", "items": [...]}  // NO nested structures
+  ]
+}
+
+// ❌ WRONG: Field keys don't match dataModel.fields
+{
+  "dataModel": {"fields": [{"key": "title"}]},
+  "data": [
+    {"task_name": "Task 1"}  // Key mismatch: "task_name" vs "title"
+  ]
+}
+
+// ❌ WRONG: Empty fields array
+{
+  "dataModel": {
+    "fields": []  // Must have at least 3 fields
+  }
+}
+```
+
+## Schema Structure
+
+```json
+{
+  "type": "structured_list",
+  "title": "Descriptive Title Here",  // CRITICAL: MANDATORY field - MUST be present, 3-10 words, descriptive
+  "dataModel": {
+    "layout": "table" | "cards",
+    "fields": [
+      {
+        "key": "field_name",
+        "type": "text" | "badge" | "select" | "number",
+        "label": "Display Label",
+        "editable": true | false,
+        "options": ["option1", "option2"]  // for badge/select types
+      }
+    ]
+  },
+  "data": [
+    {"field_name": "value1", "other_field": "value2"},
+    {"field_name": "value3", "other_field": "value4"}
+  ],
+  "tags": ["optional", "categorization", "tags"]
+}
+```
+
+**CRITICAL TITLE REQUIREMENT:**
+- ✅ **GOOD**: "Project Task List", "Team Contact Directory", "Resource Inventory"
+- ❌ **BAD**: "List", "Table", "Items", "list list list" (too generic, not descriptive)
+- Title MUST be 3-10 words, descriptive, specific to content
+- Title MUST help users identify what this artifact contains
+- Generate title as a separate, emphasized step before generating content
+
+## Validation Checklist
+
+Before generating, verify:
+- ✅ `data` is an array (not object, not missing)
+- ✅ `dataModel.fields` is an array with at least 3 field definitions
+- ✅ All keys in `data[]` objects match `dataModel.fields[].key` exactly
+- ✅ NO nested structures in `data` array (flat structure only)
+- ✅ Title is present, 3-10 words, descriptive (not generic)
+- ✅ `dataModel.layout` is exactly `"table"` or `"cards"`
+
+## CRITICAL: FLAT STRUCTURE ONLY
+
+- "data" MUST be a flat array of objects
+- Each object in "data" has keys matching "dataModel.fields"
+- **FORBIDDEN**: NO nested structures, NO "categories", NO "items" arrays
+- Example: `[{"title": "Item 1", "status": "Active"}, {"title": "Item 2", "status": "Pending"}]`
+- Wrong: `[{"category": "Cat1", "items": [...]}]` ❌
+
+## Requirements
+
+1. Define 3-6 fields that match the widget's purpose
+2. Use appropriate field types:
+   - "text": Free-form text content
+   - "badge": Status indicators with predefined options (e.g., ["Todo", "In Progress", "Done"])
+   - "select": Dropdown categories with predefined options
+   - "number": Numeric values (progress, counts, metrics)
+3. Populate data array with 5-10 rows using the enriched user context
+   - **Use the user's actual information** from context to create realistic, personalized data
+   - **For contact lists**: Include contacts the user should reach out to (NOT the user themselves)
+   - **For task lists**: Include tasks the user should complete (NOT tasks suggesting they contact themselves)
+   - **For resource lists**: Include resources the user should use (NOT suggesting they contact themselves)
+   - Personalize all entries based on the user's project, company, and goals
+4. Ensure dataModel.fields array is properly defined (NOT empty, at least 3 fields)
+5. Ensure data rows match the field keys from dataModel.fields EXACTLY
+6. Generate REAL, actionable data - NOT placeholders
+
+## Field Type Guidelines
+
+- **text**: Free-form text content
+- **badge**: Status indicators with predefined options (e.g., ["Todo", "In Progress", "Done"])
+- **select**: Dropdown categories with predefined options
+- **number**: Numeric values (progress, counts, metrics)
+
+## Example Field Definitions
+
+- Task list: title (text), status (badge), priority (select), progress (number)
+- Contact list: name (text), role (text), status (badge), email (text)
+  - **IMPORTANT**: Contact lists should include contacts FOR the user to reach out to (e.g., potential clients, partners, stakeholders)
+  - **NEVER include the user themselves** in contact lists
+- Inventory: item (text), category (select), quantity (number), status (badge)
+
+## CRITICAL NOTES
+
+- DO NOT include "metadata" field - backend adds this automatically
+- DO NOT include "projectId", "userId", "_id", "createdAt", "updatedAt" - backend adds these
+- "dataModel" MUST include "layout" and "fields" array (NOT empty)
+- "fields" array MUST have at least 3 field definitions
+- "data" array MUST match the field keys defined in "dataModel.fields"
+- **CRITICAL: FLAT STRUCTURE ONLY** - "data" MUST be a flat array of objects, NO nested structures
+

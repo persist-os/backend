@@ -100,15 +100,13 @@ class ChatRequest(BaseModel):
     is_mentions_context: Optional[bool] = None
 
     def validate(self):
-        if self.is_first_message and self.session_id is not None:
-            raise ValueError("session_id must be None for first messages")
-        if not self.is_first_message and self.session_id is None:
-            # Widget prompts are technically first messages even if flagged as non-first
-            # Allow this case - the system will create a new conversation atomically
-            if self.conversation_type == "widget_prompt":
-                # Auto-correct: widget prompts without session_id are first messages
-                self.is_first_message = True
-            else:
-                raise ValueError("session_id is required for non-first messages")
+        # Frontend-first approach: session_id always required
+        # Conversation must be created by frontend before sending messages
+        if self.session_id is None:
+            raise ValueError("session_id is required - conversation must be created by frontend")
+        
+        # is_first_message can be True or False regardless of session_id
+        # True = first exchange in conversation (skip history, trigger title after 3 exchanges)
+        # False = subsequent exchanges (load history, no title generation)
         return True
     

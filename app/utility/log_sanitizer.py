@@ -158,3 +158,74 @@ def sanitize_user_id_for_log(user_id: str) -> str:
     """
     return hash_user_id(user_id)
 
+
+def sanitize_exception(
+    exception: Exception,
+    user_id: Optional[str] = None,
+    sanitize_message: bool = True
+) -> str:
+    """
+    Sanitize exception message to remove PII before logging.
+    
+    Args:
+        exception: The exception to sanitize
+        user_id: Optional user ID to remove from message
+        sanitize_message: Whether to sanitize the exception message
+        
+    Returns:
+        Sanitized error message safe for logging
+    """
+    error_message = str(exception)
+    
+    if not sanitize_message:
+        return error_message
+    
+    # Remove user_id if present in message
+    if user_id and user_id in error_message:
+        error_message = error_message.replace(user_id, hash_user_id(user_id))
+    
+    # Remove common PII patterns
+    import re
+    # Remove email addresses
+    error_message = re.sub(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b', '<email>', error_message)
+    # Remove potential user IDs (long alphanumeric strings)
+    error_message = re.sub(r'\b[a-zA-Z0-9]{20,}\b', '<id>', error_message)
+    
+    return error_message
+
+
+def safe_log_error(
+    logger,
+    message: str,
+    exception: Optional[Exception] = None,
+    user_id: Optional[str] = None,
+    include_stack_trace: bool = False
+) -> None:
+    """
+    Safely log an error with automatic PII sanitization.
+    
+    Args:
+        logger: Logger instance to use
+        message: Error message (will sanitize user_id if present)
+        exception: Optional exception to log
+        user_id: Optional user ID to sanitize in message
+        include_stack_trace: Whether to include stack trace (use sparingly)
+    """
+    # Sanitize user_id in message
+    if user_id:
+        user_hash = hash_user_id(user_id)
+        message = message.replace(user_id, user_hash)
+    
+    # Sanitize exception if provided
+    if exception:
+        sanitized_error = sanitize_exception(exception, user_id=user_id)
+        full_message = f"{message}: {sanitized_error}"
+    else:
+        full_message = message
+    
+    # Log with or without stack trace
+    if include_stack_trace and exception:
+        logger.error(full_message, exc_info=True)
+    else:
+        logger.error(full_message)
+

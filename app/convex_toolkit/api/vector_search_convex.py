@@ -1,414 +1,269 @@
 """
-Vector Search Convex Toolkit Integration
+Vector Search Convex API - Only Functions Backend Actually Uses
 
-Follows optimized patterns from convex-optimized-queries-mutations.mdc and 
-convex-performance-optimization.mdc for efficient vector search operations.
+Based on actual usage patterns in the codebase.
+Centralized functions eliminate need for parameter-specific ones.
 """
 
+import logging
+from typing import Dict, Any, List, Optional
 from .base import call_convex_api
-from typing import Union, List, Optional, Dict, Any
 from app.convex_toolkit.models.base import ConvexResponse
+from app.convex_toolkit.convex_response_handler import unwrap_convex_response
 
-# ==== OPTIMIZED GENERIC VECTOR SEARCH PATTERNS ====
+logger = logging.getLogger(__name__)
 
-async def query_vector_search_data(
-    user_id: str, 
-    operation: str, 
-    table: str = "vector_embeddings",
-    **kwargs
-) -> Dict[str, Any]:
+# === CORE FUNCTIONS (ACTUALLY USED BY BACKEND) ===
+
+async def similarity_search(
+    user_id: str,
+    query: str,
+    content_types: Optional[List[str]] = None,
+    limit: int = 10,
+    threshold: float = 0.35,
+    filters: Optional[Dict[str, Any]] = None
+) -> ConvexResponse[List[Dict[str, Any]]]:
     """
-    Generic vector search action following optimized patterns.
-    
-    NOTE: Changed from query to action to support ctx.runAction() calls
+    Perform similarity search across user's content.
     
     Args:
-        user_id: User ID for data isolation
-        operation: Operation type (search, similarity, batch_search, etc.)
-        table: Target table for vector operations
-        **kwargs: Operation-specific parameters
+        user_id: User ID for filtering
+        query: Search query text
+        content_types: Content types to search (e.g. ["note", "message"])
+        limit: Max results
+        threshold: Minimum similarity score
+        filters: Additional filters (e.g. {"conversationId": "conv_123"} for message search)
+        
+    Returns:
+        ConvexResponse with list of search results
     """
-    # Changed from query to action endpoint since it calls ctx.runAction
-    path = f"api/vectorSearch/action"
-    response = await call_convex_api(
-        path, 
-        method="POST",
-        args={
-            "userId": user_id, 
+    try:
+        args = {
+            "userId": user_id,
+            "operation": "similarity_search",
+            "query": query,
+            "contentTypes": content_types or ["note", "cognitive_field", "conversation", "shard", "stardust"],
+            "limit": limit,
+            "threshold": threshold
+        }
+        
+        # Add filters if provided (for message search by conversation)
+        if filters:
+            args["filters"] = filters
+        
+        raw_response = await call_convex_api(
+            path="api/vectorSearch/action",
+            method="POST",
+            args=args
+        )
+        return unwrap_convex_response(raw_response, context="similarity_search")
+    except Exception as e:
+        logger.error(f"❌ [VECTOR_SEARCH_CONVEX] similarity_search failed: {e}", exc_info=True)
+        return ConvexResponse.error_response(f"similarity_search failed: {str(e)}")
+
+async def get_embeddings_by_content_ids(
+    user_id: str,
+    content_type: str,
+    content_ids: List[str]
+) -> ConvexResponse[List[Dict[str, Any]]]:
+    """Get existing embeddings by content IDs"""
+    try:
+        raw_response = await call_convex_api(
+            path="api/vectorSearch/action",
+            method="POST",
+            args={
+                "userId": user_id,
+                "operation": "get_by_content_ids",
+                "contentType": content_type,
+                "contentIds": content_ids
+            }
+        )
+        return unwrap_convex_response(raw_response, context="get_embeddings_by_content_ids")
+    except Exception as e:
+        logger.error(f"❌ [VECTOR_SEARCH_CONVEX] get_embeddings_by_content_ids failed: {e}", exc_info=True)
+        return ConvexResponse.error_response(f"get_embeddings_by_content_ids failed: {str(e)}")
+
+async def store_embedding(
+    user_id: str,
+    content_id: str,
+    content_type: str,
+    title: str,
+    content: str,
+    embedding: List[float],
+    metadata: Optional[Dict[str, Any]] = None
+) -> ConvexResponse[Any]:
+    """Store embedding in the database"""
+    try:
+        raw_response = await call_convex_api(
+            path="api/vectorSearch/mutate",
+            method="POST",
+            args={
+                "userId": user_id,
+                "operation": "create_embedding_record",
+                "contentId": content_id,
+                "contentType": content_type,
+                "title": title,
+                "content": content,
+                "embedding": embedding,
+                "metadata": metadata or {}
+            }
+        )
+        return unwrap_convex_response(raw_response, context="store_embedding")
+    except Exception as e:
+        logger.error(f"❌ [VECTOR_SEARCH_CONVEX] store_embedding failed: {e}", exc_info=True)
+        return ConvexResponse.error_response(f"store_embedding failed: {str(e)}")
+
+async def get_vector_search_data(
+    operation: str,
+    user_id: str,
+    **kwargs
+) -> ConvexResponse[Any]:
+    """Generic vector search data operation"""
+    try:
+        payload = {
+            "userId": user_id,
             "operation": operation,
-            "table": table,
             **kwargs
         }
-    )
-    return response
+        
+        raw_response = await call_convex_api(
+            path="api/vectorSearch/action",
+            method="POST",
+            args=payload
+        )
+        return unwrap_convex_response(raw_response, context=f"vector_search_{operation}")
+    except Exception as e:
+        logger.error(f"❌ [VECTOR_SEARCH_CONVEX] get_vector_search_data failed: {e}", exc_info=True)
+        return ConvexResponse.error_response(f"get_vector_search_data failed: {str(e)}")
 
 async def mutate_vector_search_data(
     operation: str,
     user_id: str,
-    table: str = "vector_embeddings", 
     **kwargs
-) -> Dict[str, Any]:
-    """
-    Generic vector search mutation following batch operation patterns.
-    
-    Args:
-        operation: Operation type (create_embedding, batch_create, update_index, etc.)
-        user_id: User ID for data isolation
-        table: Target table for vector operations
-        **kwargs: Operation-specific parameters
-    """
-    path = f"api/vectorSearch/mutate"
-    response = await call_convex_api(
-        path,
-        method="POST", 
-        args={
-            "operation": operation,
+) -> ConvexResponse[Any]:
+    """Generic vector search mutation operation"""
+    try:
+        payload = {
             "userId": user_id,
-            "table": table,
+            "operation": operation,
             **kwargs
         }
-    )
-    return response
-
-# ==== CONVENIENCE FUNCTIONS WITH PROPER ERROR HANDLING ====
+        
+        raw_response = await call_convex_api(
+            path="api/vectorSearch/mutate",
+            method="POST",
+            args=payload
+        )
+        return unwrap_convex_response(raw_response, context=f"vector_search_mutate_{operation}")
+    except Exception as e:
+        logger.error(f"❌ [VECTOR_SEARCH_CONVEX] mutate_vector_search_data failed: {e}", exc_info=True)
+        return ConvexResponse.error_response(f"mutate_vector_search_data failed: {str(e)}")
 
 async def search_similar_content(
     user_id: str,
     query: str,
-    content_types: List[str] = None,
+    content_types: Optional[List[str]] = None,
     limit: int = 10,
-    threshold: float = 0.7,
-    use_index: str = "by_user_type_score",
-    include_metadata: bool = True
-) -> ConvexResponse:
+    threshold: float = 0.35,
+    filters: Optional[Dict[str, Any]] = None
+) -> ConvexResponse[List[Dict[str, Any]]]:
     """
-    Search for similar content using optimized vector search.
+    Search for similar content - alias for similarity_search.
     
-    Uses proper indexing and pagination for performance.
+    Args:
+        user_id: User ID for filtering
+        query: Search query text
+        content_types: Content types to search (e.g. ["note", "message"])
+        limit: Max results
+        threshold: Minimum similarity score
+        filters: Additional filters (e.g. {"conversationId": "conv_123"} for message search)
+        
+    Returns:
+        ConvexResponse with list of search results
     """
-    import logging
-    logger = logging.getLogger(__name__)
-    
-    try:
-        response = await query_vector_search_data(
-            user_id=user_id,
-            operation="similarity_search",
-            query=query,
-            contentTypes=content_types or ["note", "crystal", "conversation"],
-            limit=min(limit, 50),  # Cap at 50 for performance
-            threshold=threshold,
-            useIndex=use_index,
-            includeMetadata=include_metadata
-        )
-        
-        # DEBUG: Log the raw Convex response
-        logger.info(
-            f"[VectorSearchConvex] RAW CONVEX RESPONSE - user: {user_id} | "
-            f"Type: {type(response).__name__} | "
-            f"Is dict: {isinstance(response, dict)} | "
-            f"Keys: {list(response.keys()) if isinstance(response, dict) else 'N/A'} | "
-            f"Success: {response.get('success') if isinstance(response, dict) else 'N/A'} | "
-            f"Data type: {type(response.get('data')).__name__ if isinstance(response, dict) else 'N/A'} | "
-            f"Full response: {str(response)[:300]}"
-        )
-        
-        # Handle case where response might be a string or unexpected type
-        if not isinstance(response, dict):
-            return ConvexResponse.error_response(f"Unexpected response type: {type(response).__name__} - {str(response)}")
-        
-        if response.get("success"):
-            data = response.get("data", [])
-            
-            # Check if data is actually a nested response with its own success/error
-            if isinstance(data, dict) and "success" in data:
-                # Nested response structure - unwrap it
-                if data.get("success"):
-                    actual_data = data.get("data", [])
-                    logger.info(
-                        f"[VectorSearchConvex] UNWRAPPED SUCCESS - user: {user_id} | "
-                        f"Data type: {type(actual_data).__name__} | Count: {len(actual_data) if isinstance(actual_data, list) else 'N/A'}"
-                    )
-                    return ConvexResponse.success_response(actual_data)
-                else:
-                    # Nested response has an error
-                    error_msg = data.get("error", "Unknown error from Convex")
-                    logger.error(
-                        f"[VectorSearchConvex] NESTED ERROR - user: {user_id} | Error: {error_msg}"
-                    )
-                    return ConvexResponse.error_response(error_msg)
-            
-            # Normal response structure
-            logger.info(
-                f"[VectorSearchConvex] SUCCESS PATH - user: {user_id} | "
-                f"Data type: {type(data).__name__} | Data: {str(data)[:300]}"
-            )
-            return ConvexResponse.success_response(data)
-        else:
-            return ConvexResponse.error_response(response.get("error", "Search failed"))
-            
-    except Exception as e:
-        return ConvexResponse.error_response(f"Vector search failed: {str(e)}")
-
-async def batch_vector_search(
-    user_id: str,
-    queries: List[Dict[str, Any]],
-    max_concurrent: int = 5
-) -> ConvexResponse:
-    """
-    Perform batch vector searches with optimized concurrency.
-    
-    Follows batch operation patterns for efficiency.
-    """
-    try:
-        # Limit batch size for performance
-        if len(queries) > 20:
-            queries = queries[:20]
-        
-        response = await query_vector_search_data(
-            user_id=user_id,
-            operation="batch_search",
-            queries=queries,
-            maxConcurrent=min(max_concurrent, 5),  # Cap concurrency
-            useIndex="by_user_type_score"
-        )
-        
-        if response.get("success"):
-            batch_results = response.get("data", [])
-            return ConvexResponse.success_response({
-                "results": batch_results,
-                "totalQueries": len(queries),
-                "successfulQueries": len([r for r in batch_results if r.get("success", False)]),
-                "failedQueries": len([r for r in batch_results if not r.get("success", False)])
-            })
-        else:
-            return ConvexResponse.error_response(response.get("error", "Batch search failed"))
-            
-    except Exception as e:
-        return ConvexResponse.error_response(f"Batch vector search failed: {str(e)}")
-
-async def generate_embedding(
-    text: str,
-    content_id: str = None,
-    content_type: str = None,
-    user_id: str = None
-) -> ConvexResponse:
-    """
-    Generate embedding with proper error handling and validation.
-    """
-    try:
-        if not text or len(text.strip()) == 0:
-            return ConvexResponse.error_response("Text cannot be empty")
-        
-        # Limit text length for performance
-        if len(text) > 10000:
-            text = text[:10000]
-        
-        response = await mutate_vector_search_data(
-            operation="generate_embedding",
-            user_id=user_id or "system",
-            text=text,
-            contentId=content_id,
-            contentType=content_type
-        )
-        
-        if response.get("success") and response.get("data"):
-            return ConvexResponse.success_response({
-                "embedding": response["data"],
-                "contentId": content_id,
-                "contentType": content_type,
-                "textLength": len(text)
-            })
-        else:
-            return ConvexResponse.error_response(response.get("error", "Embedding generation failed"))
-            
-    except Exception as e:
-        return ConvexResponse.error_response(f"Embedding generation failed: {str(e)}")
-
-async def batch_generate_embeddings(
-    user_id: str,
-    items: List[Dict[str, Any]],
-    max_concurrent: int = 3
-) -> ConvexResponse:
-    """
-    Generate embeddings in batches with performance optimization.
-    
-    Follows batch mutation patterns for efficiency.
-    """
-    try:
-        # Limit batch size for memory management
-        if len(items) > 10:
-            items = items[:10]
-        
-        # Validate items
-        valid_items = []
-        for item in items:
-            if item.get("text") and len(item["text"].strip()) > 0:
-                # Limit text length
-                item_copy = item.copy()
-                if len(item_copy["text"]) > 10000:
-                    item_copy["text"] = item_copy["text"][:10000]
-                valid_items.append(item_copy)
-        
-        if not valid_items:
-            return ConvexResponse.error_response("No valid items to process")
-        
-        response = await mutate_vector_search_data(
-            operation="batch_generate_embeddings",
-            user_id=user_id,
-            items=valid_items,
-            maxConcurrent=min(max_concurrent, 3)  # Conservative concurrency
-        )
-        
-        if response.get("success"):
-            results = response.get("data", [])
-            successful_count = len([r for r in results if r.get("success", False)])
-            
-            return ConvexResponse.success_response({
-                "results": results,
-                "totalItems": len(valid_items),
-                "successfulItems": successful_count,
-                "failedItems": len(valid_items) - successful_count,
-                "successRate": successful_count / len(valid_items) if valid_items else 0
-            })
-        else:
-            return ConvexResponse.error_response(response.get("error", "Batch embedding generation failed"))
-            
-    except Exception as e:
-        return ConvexResponse.error_response(f"Batch embedding generation failed: {str(e)}")
-
-async def create_embedding_record(
-    user_id: str,
-    content_id: str,
-    content_type: str,
-    embedding: List[float],
-    title: str,
-    content: str,
-    metadata: Dict[str, Any] = None
-) -> ConvexResponse:
-    """
-    Create embedding record in database with optimized indexing.
-    """
-    try:
-        response = await mutate_vector_search_data(
-            operation="create_embedding_record",
-            user_id=user_id,
-            contentId=content_id,
-            contentType=content_type,
-            embedding=embedding,
-            title=title,
-            content=content,
-            metadata=metadata or {},
-            createdAt=None  # Let Convex set the timestamp
-        )
-        
-        if response.get("success"):
-            return ConvexResponse.success_response(response.get("data"))
-        else:
-            return ConvexResponse.error_response(response.get("error", "Failed to create embedding record"))
-            
-    except Exception as e:
-        return ConvexResponse.error_response(f"Failed to create embedding record: {str(e)}")
+    return await similarity_search(user_id, query, content_types, limit, threshold, filters)
 
 async def search_with_context_grading(
     user_id: str,
     query: str,
-    content_types: List[str] = None,
+    content_types: Optional[List[str]] = None,
     limit: int = 10,
-    threshold: float = 0.7
-) -> ConvexResponse:
-    """
-    Perform vector search with integrated context grading.
-    
-    Combines search and grading for efficiency.
-    """
+    threshold: float = 0.35
+) -> ConvexResponse[List[Dict[str, Any]]]:
+    """Search with context grading - enhanced similarity search"""
     try:
-        response = await query_vector_search_data(
-            user_id=user_id,
-            operation="search_with_grading",
-            query=query,
-            contentTypes=content_types or ["note", "crystal", "conversation"],
-            limit=min(limit, 20),  # Conservative limit for grading
-            threshold=threshold,
-            useIndex="by_user_type_score"
+        raw_response = await call_convex_api(
+            path="api/vectorSearch/action",
+            method="POST",
+            args={
+                "userId": user_id,
+                "operation": "search_with_context_grading",
+                "query": query,
+                "contentTypes": content_types or ["note", "cognitive_field", "conversation", "shard", "stardust"],
+                "limit": limit,
+                "threshold": threshold
+            }
         )
-        
-        if response.get("success"):
-            data = response.get("data", {})
-            return ConvexResponse.success_response({
-                "searchResults": data.get("searchResults", []),
-                "gradedResults": data.get("gradedResults", []),
-                "gradingSummary": data.get("gradingSummary", {}),
-                "metadata": {
-                    "searchPerformed": True,
-                    "gradingPerformed": True,
-                    "processingTimeMs": data.get("processingTimeMs", 0)
-                }
-            })
-        else:
-            return ConvexResponse.error_response(response.get("error", "Search with grading failed"))
-            
+        return unwrap_convex_response(raw_response, context="search_with_context_grading")
     except Exception as e:
-        return ConvexResponse.error_response(f"Search with grading failed: {str(e)}")
+        logger.error(f"❌ [VECTOR_SEARCH_CONVEX] search_with_context_grading failed: {e}", exc_info=True)
+        return ConvexResponse.error_response(f"search_with_context_grading failed: {str(e)}")
 
-async def get_user_embedding_stats(user_id: str) -> ConvexResponse:
-    """
-    Get user's embedding statistics with optimized query.
-    """
-    try:
-        response = await query_vector_search_data(
-            user_id=user_id,
-            operation="get_stats",
-            useIndex="by_user"
-        )
-        
-        if response.get("success"):
-            return ConvexResponse.success_response(response.get("data", {}))
-        else:
-            return ConvexResponse.error_response(response.get("error", "Failed to get embedding stats"))
-            
-    except Exception as e:
-        return ConvexResponse.error_response(f"Failed to get embedding stats: {str(e)}")
-
-async def delete_user_embeddings(
+async def get_average_embedding(
     user_id: str,
-    content_type: str = None,
-    content_ids: List[str] = None
-) -> ConvexResponse:
-    """
-    Delete user embeddings with batch operations.
-    """
+    content_type: str,
+    content_ids: List[str]
+) -> ConvexResponse[List[float]]:
+    """Get average embedding for content items (uses existing embeddings, no generation)"""
     try:
-        response = await mutate_vector_search_data(
-            operation="batch_delete_embeddings",
-            user_id=user_id,
-            contentType=content_type,
-            contentIds=content_ids or []
+        raw_response = await call_convex_api(
+            path="api/vectorSearch/getAverageEmbedding",
+            method="POST",
+            args={
+                "userId": user_id,
+                "contentType": content_type,
+                "contentIds": content_ids
+            }
         )
-        
-        if response.get("success"):
-            return ConvexResponse.success_response(response.get("data", {}))
-        else:
-            return ConvexResponse.error_response(response.get("error", "Failed to delete embeddings"))
-            
+        return unwrap_convex_response(raw_response, context="get_average_embedding")
     except Exception as e:
-        return ConvexResponse.error_response(f"Failed to delete embeddings: {str(e)}")
+        logger.error(f"❌ [VECTOR_SEARCH_CONVEX] get_average_embedding failed: {e}", exc_info=True)
+        return ConvexResponse.error_response(f"get_average_embedding failed: {str(e)}")
 
-# ==== HEALTH CHECK AND MONITORING ====
-
-async def health_check() -> ConvexResponse:
-    """
-    Perform health check on vector search system.
-    """
+async def search_by_embedding(
+    user_id: str,
+    embedding: List[float],
+    content_types: Optional[List[str]] = None,
+    limit: int = 10,
+    threshold: float = 0.35
+) -> ConvexResponse[List[Dict[str, Any]]]:
+    """Search using pre-computed embedding (no generation, for attachment detection)"""
     try:
-        response = await query_vector_search_data(
-            user_id="system",
-            operation="health_check"
+        raw_response = await call_convex_api(
+            path="api/vectorSearch/searchByEmbedding",
+            method="POST",
+            args={
+                "userId": user_id,
+                "embedding": embedding,
+                "contentTypes": content_types or ["cognitive_field"],
+                "limit": limit,
+                "threshold": threshold
+            }
         )
-        
-        if response.get("success"):
-            return ConvexResponse.success_response(response.get("data", {}))
-        else:
-            return ConvexResponse.error_response(response.get("error", "Health check failed"))
-            
+        return unwrap_convex_response(raw_response, context="search_by_embedding")
     except Exception as e:
-        return ConvexResponse.error_response(f"Health check failed: {str(e)}")
+        logger.error(f"❌ [VECTOR_SEARCH_CONVEX] search_by_embedding failed: {e}", exc_info=True)
+        return ConvexResponse.error_response(f"search_by_embedding failed: {str(e)}")
+
+async def migrate_crystal_content_types() -> ConvexResponse[Dict[str, Any]]:
+    """Migrate all existing 'crystal' content types to 'cognitive_field' for backwards compatibility"""
+    try:
+        raw_response = await call_convex_api(
+            path="api/vectorSearch/migrateCrystalContentTypes",
+            method="POST",
+            args={}
+        )
+        return unwrap_convex_response(raw_response, context="migrate_crystal_content_types")
+    except Exception as e:
+        logger.error(f"❌ [VECTOR_SEARCH_CONVEX] migrate_crystal_content_types failed: {e}", exc_info=True)
+        return ConvexResponse.error_response(f"migrate_crystal_content_types failed: {str(e)}")

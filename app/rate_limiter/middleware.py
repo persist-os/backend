@@ -20,6 +20,7 @@ from app.convex_toolkit.api.stripe_convex_usage import (
 )
 from app.convex_toolkit.api.stripe_convex import get_subscription_from_db
 from app.subscription.utility.price_config import get_price_info
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 import uuid
 
 logger = logging.getLogger("rate_limiter")
@@ -93,26 +94,19 @@ def _normalize_user_id(possible_user_id: Any) -> Optional[str]:
 # =======================================================================
 METERED_ROUTE_PREFIXES = [
     "/api/v1/chat",                        # AI chat endpoint
-    "/api/v1/instagram/analyze",           # Instagram analysis (AI)
-    "/api/v1/instagram/analytics",         # Instagram user analytics (AI)
-    "/api/v1/instagram/account-insights",  # Instagram account insights (AI)
-    "/api/v1/instagram/refresh",           # Refresh individual Instagram post
-    "/api/v1/instagram/refresh-posts",     # Refresh Instagram posts data
-    "/api/v1/instagram/refresh-tracker",   # Refresh Instagram tracker analysis
-    "/api/v1/instagram/refresh-posts-new", # New optimized Instagram posts refresh
-    "/api/v1/instagram/refresh-demographics", # Refresh Instagram demographics
-    "/api/v1/youtube/analyze",             # YouTube analysis (AI)
-    "/api/v1/youtube/refresh",             # YouTube refresh (AI, metered)
-    "/api/v1/gmail/account-insights",      # Gmail account insights (AI)
-    "/api/v1/gmail/smart-refresh",         # Gmail smart refresh (AI)
-    "/api/v1/gmail/thread-analysis",       # Gmail thread analysis (AI)
     "/api/v1/ambient_insights/generate",   # Ambient insights generation (AI)
-    "/api/v1/content_hub/generate",        # Content hub insights generation
     "/api/v1/smart-notes-inline/generic-writing",
     "/api/v1/smart-notes-inline/smart-note-analysis",
     "/api/v1/smart-notes-inline/note-idea-suggestions",
     "/api/v1/smart-notes/generate-metadata",
-    "/api/v1/smart-notes/refine-text"     # Text refinement (AI)
+    "/api/v1/smart-notes/refine-text",     # Text refinement (AI)
+    "/api/v1/widgets/run",                  # Widget execution (AI-powered)
+    "/api/v1/crystal_intelligence/analyze", # Crystal analysis (AI)
+    # "/api/v1/translate",                 # REMOVED: Translations are FREE (not metered)
+    "/api/v1/crystal-formation/manual",     # Manual crystal formation (AI)
+    "/api/v1/project-widgets/generate",     # Widget generation (AI)
+    "/api/v1/embeddings/generate",          # Embedding generation (AI)
+    "/api/v1/convergence/context-enrichment" # Convergence testing (AI)
 ]
 
 def is_metered_route(path: str) -> bool:
@@ -153,6 +147,8 @@ def _is_public_path(path: str, method: str = None) -> bool:
         "/gmail/oauth/callback",
         "/gmail/batch-analyze-task",  # Gmail batch analysis background endpoint
         "/email-campaigns",  # Email campaigns background task endpoints
+        "/api/v1/background-tasks",  # Background task endpoints (cron jobs, schedulers)
+        "/api/v1/crystal_intelligence",  # Crystal intelligence analysis (system service)
         "/api/v1/subscription",
         "/subscription",
         "/api/v1/subscription/webhook",
@@ -301,7 +297,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if not is_allowed:
             request_counters["blocked"] += 1
             await self._log_violation_to_redis(normalized_user_id, path, retry_after)
-            logger.warning(f"Rate limit blocked for user {normalized_user_id}, path: {method} {path}. Retry after: {retry_after}s")
+            user_hash = sanitize_user_id_for_log(normalized_user_id)
+            logger.warning(f"Rate limit blocked for user {user_hash}, path: {method} {path}. Retry after: {retry_after}s")
             return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 content={"error": f"Rate limit exceeded. Try again in {retry_after} seconds.", "path": path},
@@ -315,7 +312,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         # Request allowed, process it first
         request_counters["allowed"] += 1
-        logger.debug(f"Rate limit allowed for user {normalized_user_id}, path: {method} {path}. Remaining: {remaining}")
+        user_hash = sanitize_user_id_for_log(normalized_user_id)
+        logger.debug(f"Rate limit allowed for user {user_hash}, path: {method} {path}. Remaining: {remaining}")
         
         # --- FREE-TIER ENFORCEMENT: Block requests after free quota is exhausted ---
         try:
@@ -331,28 +329,41 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     subscription_data = await get_subscription_from_db(normalized_user_id)
                 except Exception as sub_e:
                     subscription_data = None
-                    logger.warning(f"Failed to fetch subscription for user {normalized_user_id}: {sub_e}")
+                    user_hash = sanitize_user_id_for_log(normalized_user_id)
+                    logger.warning(f"Failed to fetch subscription for user {user_hash}: {sub_e}")
 
             if subscription_data:
-                # Extract plan and interval
-                plan_id = subscription_data.get("planId") or subscription_data.get("plan")
-                interval = subscription_data.get("interval") or "monthly"
-                if isinstance(plan_id, str):
-                    if plan_id.startswith("monthly_"):
-                        plan_key = plan_id.replace("monthly_", "")
-                        interval_key = "monthly"
-                    elif plan_id.startswith("yearly_"):
-                        plan_key = plan_id.replace("yearly_", "")
-                        interval_key = "yearly"
-                    else:
-                        plan_key = plan_id
-                        interval_key = interval
-                try:
-                    price_info = get_price_info(plan_key, interval_key)
-                    included_requests = int(price_info.get("included_requests", 50))
-                except Exception as price_e:
-                    logger.warning(f"Price config lookup failed for user {normalized_user_id} ({plan_key}, {interval_key}): {price_e}. Using default 50.")
-                    included_requests = 50
+                # CRITICAL FIX: Use includedRequests from Convex directly
+                # This is the ACTUAL user's quota from their subscription record
+                if "includedRequests" in subscription_data:
+                    included_requests = int(subscription_data.get("includedRequests"))
+                    user_hash = sanitize_user_id_for_log(normalized_user_id)
+                    logger.info(f"Using includedRequests from Convex for user {user_hash}: {included_requests}")
+                else:
+                    # Fallback: Look up in price_config only if field missing
+                    plan_id = subscription_data.get("planId") or subscription_data.get("plan")
+                    interval = subscription_data.get("interval") or "monthly"
+                    
+                    if isinstance(plan_id, str):
+                        if plan_id.startswith("monthly_"):
+                            plan_key = plan_id.replace("monthly_", "")
+                            interval_key = "monthly"
+                        elif plan_id.startswith("yearly_"):
+                            plan_key = plan_id.replace("yearly_", "")
+                            interval_key = "yearly"
+                        else:
+                            plan_key = plan_id
+                            interval_key = interval
+                            
+                    try:
+                        price_info = get_price_info(plan_key, interval_key)
+                        included_requests = int(price_info.get("included_requests", 50))
+                        user_hash = sanitize_user_id_for_log(normalized_user_id)
+                        logger.info(f"Using includedRequests from price_config for user {user_hash}: {included_requests}")
+                    except Exception as price_e:
+                        user_hash = sanitize_user_id_for_log(normalized_user_id)
+                        logger.warning(f"Price config lookup failed for user {user_hash}: {price_e}. Using default 50.")
+                        included_requests = 50
 
             # Only enforce hard cap for free tier users
             if included_requests <= 50:
@@ -370,15 +381,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                             or 0
                         )
                     except Exception as usage_e:
-                        logger.error(f"Failed to load usage summary for user {normalized_user_id}: {usage_e}")
+                        user_hash = sanitize_user_id_for_log(normalized_user_id)
+                        logger.error(f"Failed to load usage summary for user {user_hash}: {usage_e}")
                         current_usage = 0
 
                 # If user already reached free quota, block this request
                 # 50th request is last allowed → block when current_usage >= included_requests
                 if current_usage >= included_requests:
                     request_counters["blocked"] += 1
+                    user_hash = sanitize_user_id_for_log(normalized_user_id)
                     logger.info(
-                        f"Blocking request for user {normalized_user_id}: free tier limit reached ({current_usage}/{included_requests})"
+                        f"Blocking request for user {user_hash}: free tier limit reached ({current_usage}/{included_requests})"
                     )
                     return JSONResponse(
                         status_code=status.HTTP_402_PAYMENT_REQUIRED,
@@ -395,7 +408,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                         },
                     )
         except Exception as gate_e:
-            logger.error(f"Error during free-tier enforcement for user {normalized_user_id}: {gate_e}")
+            user_hash = sanitize_user_id_for_log(normalized_user_id)
+            logger.error(f"Error during free-tier enforcement for user {user_hash}: {gate_e}")
 
         # Process the request and get the response
         response = await call_next(request)
@@ -452,72 +466,30 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     async def track_usage_after_response(self, rate_limiter, user_id, rate_limit_key, request, response, meter_name, should_meter=False):
         """
-        Track usage after the response is available, so we can include the status code.
+        Track usage after the response (RATE LIMITING ONLY).
+        
+        🔥 ALL USAGE TRACKING REMOVED: Agent-level logging now handles:
+        - Convex usage logging (with actual token counts)
+        - Stripe billing sync (overage reporting)
+        
+        **Pattern: Single Source of Truth**
+        - Usage tracking moved to `app/services/usage_logger.py:log_agent_usage()`
+        - Called from ALL agent execution paths (streaming, tool-based, non-streaming)
+        - Eliminates duplicate logging and ensures consistent tracking
+        
+        **This method now ONLY handles rate limiting checks, nothing else.**
+        
+        See Also:
+            - `app/services/usage_logger.py:log_agent_usage()` - Single source of truth for usage tracking
+            - `app/agents/agent_invocation.py` - Agent execution paths that call usage tracking
         """
         try:
-            import httpx
-            from app.convex_toolkit.api.stripe_convex_usage import log_usage_event
-            
-            request_id = str(uuid.uuid4())
-            now = int(datetime.utcnow().timestamp())
-            
-            # Get client IP and user agent from request headers
-            client_ip = request.client.host if request.client else "0.0.0.0"
-            user_agent = request.headers.get("user-agent", "unknown")
-            
-            # Get the full URL and path
-            url = str(request.url)
-            path = request.url.path
-            method = request.method
-            
-            # Get response status code
-            status_code = response.status_code
-            
-            # Determine status based on status code
-            status = "success" if status_code < 400 else "error"
-            
-            # Do not attempt external logging if user_id is invalid placeholder
-            if user_id == "invalid-user":
-                logger.warning("[USAGE] Skipping external usage logging due to invalid user_id placeholder.")
-                return
-
-            # Log the usage event with all available context (no retries, no raise)
-            async with httpx.AsyncClient() as client:
-                try:
-                    result = await log_usage_event(
-                        user_id=user_id,
-                        timestamp=now,
-                        model=meter_name,
-                        status=status,
-                        qty=1,
-                        client=client,
-                        request_id=request_id,
-                        endpoint=request.url.hostname,
-                        method=method,
-                        path=path,
-                        status_code=status_code,
-                        user_agent=user_agent,
-                        ip_address=client_ip
-                    )
-                except Exception as log_err:
-                    logger.warning(f"Convex usage log exception (non-fatal): {log_err}")
-                    result = {"success": False, "error": str(log_err)}
-
-                if not result.get("success", True):
-                    logger.warning(f"Convex usage log failed (non-fatal): {result}")
-                
-                # Report to Stripe for successful metered requests
-                if should_meter and status == "success":
-                    try:
-                        await report_usage(user_id, meter_name, 1)
-                    except Exception as e:
-                        logger.error(f"Error reporting usage to Stripe: {e}")
-                        
-                # Note: Rate limiting usage is already tracked in check_rate_limit call above
-                # No need to increment again here as it would double-count the usage
+            # Rate limiting usage is already tracked in check_rate_limit call above
+            # All usage logging and Stripe reporting now happens in agent-level telemetry
+            pass
             
         except Exception as e:
-            # Never raise from usage tracking; logging must not cause 500s
+            # Never raise from rate tracking; must not cause 500s
             logger.error(f"Error in track_usage_after_response (non-fatal): {e}")
             return
 

@@ -171,7 +171,6 @@ async def publish_widget_completion_briefing(
         
         # Unwrap response using standard handler
         response = unwrap_convex_response(raw_response, context="publish_widget_briefing")
-        
         if not response.success:
             logger.error(
                 f"❌ [BRIEFING_CONVEX] Failed to publish widget briefing: "

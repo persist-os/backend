@@ -737,164 +737,28 @@ async def create_free_tier_subscription_route(req: CreateCustomerRequest, respon
     request.state.is_public = True
     """Create a free tier subscription for a user
     
-    This endpoint creates a Stripe customer and subscription for the free tier plan.
-    The subscription will have $0 billing but will still create the necessary Stripe infrastructure.
+    This endpoint creates a Convex-only subscription for the free tier.
+    NO Stripe infrastructure is created until the user upgrades.
     """
     try:
-        # Create or get customer
-        customer = await create_customer(req.user_id, req.email, req.name)
+        # Import the new free tier module
+        from app.subscription.free_tier import initialize_free_tier
         
-        # Create a free tier subscription using Stripe's API
-        import stripe
-        stripe.api_key = os.getenv("STRIPE_API_KEY")
+        # Initialize free tier (Convex-only, no Stripe)
+        result = await initialize_free_tier(req.user_id, req.email, req.name)
         
-        if not stripe.api_key:
-            raise HTTPException(status_code=500, detail="Stripe API key not configured")
-        
-        # Get the free tier price ID from config
-        from app.subscription.utility.price_config import get_price_info
-        try:
-            free_plan_info = get_price_info("free", "monthly")
-            price_id = free_plan_info.get("flat_price_id")
-        except ValueError:
-            # If free plan not found in config, create a $0 price
-            price_id = None
-        
-        if not price_id:
-            # Create a $0 price for the free tier
-            try:
-                price = stripe.Price.create(
-                    unit_amount=0,
-                    currency='usd',
-                    recurring={'interval': 'month'},
-                    product=os.getenv("STRIPE_FREE_TIER_PRODUCT_ID", "prod_SuXmmezMW8Wb86"),
-                    metadata={'plan_type': 'free', 'included_requests': '50'}
-                )
-                price_id = price.id
-            except Exception as e:
-                logger.error(f"Failed to create free tier price: {str(e)}")
-                raise HTTPException(status_code=500, detail="Failed to create free tier pricing")
-        
-        # Create the subscription
-        subscription = stripe.Subscription.create(
-            customer=customer["customer_id"],
-            items=[{'price': price_id}],
-            metadata={
-                'user_id': req.user_id,
-                'plan_type': 'free',
-                'included_requests': '50'
-            },
-            payment_behavior='default_incomplete',
-            payment_settings={'save_default_payment_method': 'on_subscription'},
-            expand=['latest_invoice.payment_intent'],
-        )
-        
-        # Save subscription data to Convex (same as other plans)
-        try:
-            logger.info(f"About to import save_subscription_to_db function")
-            from app.convex_toolkit.api.stripe_convex import save_subscription_to_db
-            logger.info(f"Successfully imported save_subscription_to_db function")
-            
-            # Debug logging to see what we're passing
-            logger.info(f"Debug: subscription object keys: {list(subscription.keys()) if hasattr(subscription, 'keys') else 'No keys method'}")
-            logger.info(f"Debug: subscription type: {type(subscription)}")
-            
-            # Get period fields from subscription items (they're nested there)
-            current_period_start = None
-            current_period_end = None
-            
-            if hasattr(subscription, 'items') and callable(subscription.items):
-                # items is a method, call it to get the data
-                items_data = subscription.items()
-                if items_data and hasattr(items_data, 'data') and len(items_data.data) > 0:
-                    # Get the first subscription item
-                    first_item = items_data.data[0]
-                    current_period_start = getattr(first_item, 'current_period_start', None)
-                    current_period_end = getattr(first_item, 'current_period_end', None)
-                    logger.info(f"Debug: Found period fields in subscription item: start={current_period_start}, end={current_period_end}")
-                else:
-                    logger.warning("No subscription items data found")
-            else:
-                logger.warning("No subscription items method found")
-            
-            # Fallback: use created timestamp as period start if we still don't have it
-            if not current_period_start:
-                current_period_start = getattr(subscription, 'created', None)
-                logger.info(f"Debug: Using fallback created timestamp: {current_period_start}")
-            
-            # Fallback: calculate period end (30 days from start) if we still don't have it
-            if not current_period_end and current_period_start:
-                current_period_end = current_period_start + (30 * 24 * 60 * 60)  # 30 days in seconds
-                logger.info(f"Debug: Calculated fallback period end: {current_period_end}")
-            
-            # Safely access other Stripe subscription fields
-            subscription_status = getattr(subscription, 'status', None)
-            cancel_at_period_end = getattr(subscription, 'cancel_at_period_end', False)
-            
-            logger.info(f"Debug: current_period_start = {current_period_start}")
-            logger.info(f"Debug: current_period_end = {current_period_end}")
-            logger.info(f"Debug: status = {subscription_status}")
-            logger.info(f"Debug: cancel_at_period_end = {cancel_at_period_end}")
-            
-            # Validate required fields
-            if not current_period_start or not current_period_end:
-                logger.error(f"Missing required period fields: start={current_period_start}, end={current_period_end}")
-                raise ValueError("Stripe subscription missing required period fields")
-            
-            logger.info(f"About to call save_subscription_to_db with user_id={req.user_id}")
-            # Save subscription data to Convex database
-            result = await save_subscription_to_db(
-                user_id=req.user_id,
-                stripe_subscription_id=subscription.id,
-                stripe_customer_id=customer["customer_id"],
-                status=subscription_status,
-                current_period_start=current_period_start,
-                current_period_end=current_period_end,
-                cancel_at_period_end=cancel_at_period_end,
-                plan_id="monthly_free",  # Use normalized format
-                interval="month",
-                price_id=price_id,
-                included_requests=50,
-                used_requests=0,
-                subscription_item_id=None
+        if not result.get("success"):
+            raise HTTPException(
+                status_code=500,
+                detail=result.get("error", "Failed to initialize free tier")
             )
-            logger.info(f"save_subscription_to_db returned: {result}")
-            
-            if result.get("success"):
-                logger.info(f"Subscription data saved to Convex for user {req.user_id}")
-            else:
-                logger.warning(f"Failed to save subscription data to Convex: {result.get('error')}")
-                
-        except Exception as e:
-            logger.error(f"Error saving subscription data to Convex: {str(e)}")
-            logger.error(f"Exception type: {type(e).__name__}")
-            import traceback
-            logger.error(f"Full traceback: {traceback.format_exc()}")
-            
-            # Check if it's a user not found error
-            if "User not found in database" in str(e):
-                logger.error(f"User {req.user_id} not found in Convex. This usually means the user record hasn't been synced yet.")
-                # Don't fail the entire request, but log the issue
-                # The subscription was created in Stripe, so the user can still access the app
-                # The subscription data will be synced when the user record appears in Convex
-            else:
-                logger.error(f"Unexpected error saving subscription data to Convex")
-            
-            # Don't fail the entire request if Convex update fails
-        
-        # Subscription is already active by default, no need to modify status
-        logger.info(f"Free tier subscription created for user {req.user_id}: {subscription.id}")
         
         return {
             "success": True,
             "message": "Free tier subscription created successfully",
-            "data": {
-                "customer_id": customer["customer_id"],
-                "subscription_id": subscription.id,
-                "plan_type": "free",
-                "included_requests": 50
-            }
+            "data": result.get("data")
         }
+        
     except HTTPException as e:
         # Pass through HTTP exceptions from service layer
         response.status_code = e.status_code

@@ -1,0 +1,159 @@
+# Summary Artifact Instructions
+
+**Use for:** Key metrics and highlights (KPI cards, dashboards, quick overviews)
+
+**CRITICAL LAYOUT ENFORCEMENT:**
+- The `data_model.layout` field MUST be EXACTLY: `"card"`
+- DO NOT use: "standard", "sections", "grid", or any other layout
+- Frontend ONLY supports: `card` for summary artifacts
+- Invalid layouts will cause "Unsupported Layout" rendering errors
+
+## CRITICAL DATA STRUCTURE
+
+**✅ CORRECT Example:**
+```json
+{
+  "type": "summary",
+  "title": "Q4 Sales Performance Dashboard",
+  "dataModel": {
+    "layout": "card",
+    "metrics": [
+      {"key": "revenue", "label": "Total Revenue", "format": "currency", "unit": "USD"},
+      {"key": "growth", "label": "Growth Rate", "format": "percentage", "unit": "%"},
+      {"key": "customers", "label": "Active Customers", "format": "number"}
+    ]
+  },
+  "data": {
+    "keyMetrics": {
+      "revenue": 125000,
+      "growth": 15.5,
+      "customers": 342
+    },
+    "summaryText": "Strong Q4 performance with 15.5% growth"
+  }
+}
+```
+
+**❌ WRONG Examples (Common Mistakes):**
+```json
+// ❌ WRONG: Using "metrics" instead of "keyMetrics"
+{
+  "data": {
+    "metrics": {"revenue": 125000}  // Should be "keyMetrics"
+  }
+}
+
+// ❌ WRONG: Missing keyMetrics field
+{
+  "data": {
+    "summaryText": "Some text"  // Missing required "keyMetrics" field
+  }
+}
+
+// ❌ WRONG: keyMetrics is not an object
+{
+  "data": {
+    "keyMetrics": [{"key": "revenue", "value": 125000}]  // Should be object, not array
+  }
+}
+
+// ❌ WRONG: Metric keys don't match dataModel.metrics
+{
+  "dataModel": {"metrics": [{"key": "revenue"}]},
+  "data": {
+    "keyMetrics": {"total_revenue": 125000}  // Key mismatch: "total_revenue" vs "revenue"
+  }
+}
+```
+
+## Schema Structure
+
+```json
+{
+  "type": "summary",
+  "title": "Descriptive Title Here",  // CRITICAL: MANDATORY field - MUST be present, 3-10 words, descriptive
+  "dataModel": {
+    "layout": "card",
+    "metrics": [
+      {
+        "key": "metric_key",
+        "label": "Metric Label",
+        "format": "number" | "percentage" | "currency" | "text",
+        "unit": "unit"
+      }
+    ]
+  },
+  "data": {
+    "keyMetrics": {
+      "metric_key": "Metric value",
+      "other_metric": 42
+    },
+    "summaryText": "Optional summary text"
+  },
+  "tags": ["optional", "categorization", "tags"]
+}
+```
+
+**CRITICAL TITLE REQUIREMENT:**
+- ✅ **GOOD**: "Q4 Sales Performance Dashboard", "Team Productivity Overview", "Project Status Summary"
+- ❌ **BAD**: "Analysis", "Report", "Summary", "report report report" (too generic, not descriptive)
+- Title MUST be 3-10 words, descriptive, specific to content
+- Title MUST help users identify what this artifact contains
+- Generate title as a separate, emphasized step before generating content
+
+## Validation Checklist
+
+Before generating, verify:
+- ✅ `data.keyMetrics` exists and is an object (not array, not missing)
+- ✅ `dataModel.metrics` is an array with at least 1 metric definition
+- ✅ All keys in `data.keyMetrics` match `dataModel.metrics[].key` exactly
+- ✅ Title is present, 3-10 words, descriptive (not generic)
+- ✅ `dataModel.layout` is exactly `"card"`
+
+## Requirements
+
+1. Define 3-6 key metrics that match the widget's purpose in `dataModel.metrics` array
+2. Each metric definition MUST have:
+   - `key` (string): Unique identifier for the metric
+   - `label` (string): Display label for the metric
+3. Each metric definition MAY have:
+   - `format` (string): "number" | "percentage" | "currency" | "text"
+   - `unit` (string): Unit of measurement (e.g., "USD", "%", "items")
+4. Provide metric values in `data.keyMetrics` object, keyed by metric key
+5. Metric values can be strings, numbers, or any format - frontend will format based on metric definition
+6. Optionally include `summaryText` for additional context
+7. Use enriched user context to calculate or estimate realistic values
+8. Generate REAL, meaningful metrics - NOT placeholders
+
+## Metric Format Guidelines
+
+- **number**: Plain numbers (counts, totals) - value should be number
+- **percentage**: Values with % (completion rates, growth) - value can be number or string
+- **currency**: Monetary values (revenue, costs) - value should be number
+- **text**: Text-based metrics (status, category) - value should be string
+
+## Example Metric Definitions
+
+- Task completion: `{key: "completed", label: "Tasks Completed", format: "number", unit: "tasks"}`
+- Progress: `{key: "progress", label: "Progress", format: "percentage", unit: "%"}`
+- Revenue: `{key: "revenue", label: "Total Revenue", format: "currency", unit: "USD"}`
+- Status: `{key: "status", label: "Current Status", format: "text"}`
+
+## CRITICAL NOTES
+
+- DO NOT include "metadata" field - backend adds this automatically
+- DO NOT include "projectId", "userId", "_id", "createdAt", "updatedAt" - backend adds these
+- "dataModel.metrics" MUST be an array with at least 1 metric definition
+- "data.keyMetrics" MUST be an object with keys matching `dataModel.metrics[].key`
+- "data.summaryText" is OPTIONAL - can be omitted
+- All metric keys in `data.keyMetrics` MUST have corresponding definitions in `dataModel.metrics`
+
+## Data Structure Alignment
+
+**Frontend expects:**
+- `dataModel.metrics: Array<{key: string, label: string, format?: string, unit?: string}>`
+- `data.keyMetrics: Record<string, any>` - Object with metric values keyed by metric key
+- `data.summaryText?: string` - Optional summary text
+
+**CRITICAL:** Ensure your output matches the TypeScript `SummaryArtifact` interface exactly.
+

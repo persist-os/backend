@@ -1,47 +1,24 @@
 """
 Text Refinement Agent for Smart Notes.
 
-Performs surgical text improvements on selected text while preserving 
-the author's original voice, tone, and intent. Designed for precision 
+Performs surgical text improvements on selected text while preserving
+the author's original voice, tone, and intent. Designed for precision
 editing rather than general content generation.
 """
 import re
 import json
 from typing import Dict, Any
-from agno.agent import Agent
-from agno.models.google import Gemini
-from app.config import GOOGLE_PROJECT_ID, GOOGLE_LOCATION
-from app.agents.gemini_flash_utils import get_gemini_flash_client
-from app.utility.util_functions import load_prompt, extract_agent_output
+from app.agents.agent_factory import run_agent
 from app.utility.refinement_mapping import get_refinement_prompt, RefinementIntensity
 from app.models.text_refinement import (
-    RefinementRequest, 
-    RefinementResponse, 
+    RefinementRequest,
+    RefinementResponse,
     RefinementError,
     SurroundingContext,
     ChangeCount
 )
 
-# Initialize Gemini client
-client = get_gemini_flash_client()
-
-text_refinement_agent = Agent(
-    name="Text Refinement Agent",
-    model=Gemini(
-        id="gemini-2.0-flash",
-        vertexai=True,
-        project_id=GOOGLE_PROJECT_ID,
-        location=GOOGLE_LOCATION,
-        client=client,
-    ),
-    output_schema=RefinementResponse,
-    parse_response=True,
-    markdown=True,
-    description=load_prompt("text_refinement/description"),
-    instructions=load_prompt("text_refinement/instructions"),
-    add_datetime_to_context=True,
-    debug_mode=False
-)
+# Agent created dynamically in refine_text function using agent_factory.py
 
 
 def get_refinement_context(surrounding_context: SurroundingContext, selected_text: str) -> str:
@@ -231,16 +208,18 @@ def validate_refinement(original_text: str, refined_text: str, request: Refineme
     }
 
 
-async def refine_text(request: RefinementRequest, original_refinement_type: str = None) -> RefinementResponse:
+async def refine_text(request: RefinementRequest, original_refinement_type: str = None, user_id: str = "anonymous") -> RefinementResponse:
     """
     Main function to refine text using the Text Refinement Agent.
-    
+
     Args:
         request: The refinement request with all context
-        
+        original_refinement_type: The original refinement type before normalization
+        user_id: User identifier for agent context (defaults to "anonymous")
+
     Returns:
         RefinementResponse with the refined text and metadata
-        
+
     Raises:
         RefinementError: If refinement fails validation or processing
     """
@@ -279,14 +258,25 @@ Please refine the selected text according to the following specifications:
 6. Follow the refinement intensity guidance (light/medium/heavy)
 """
 
-        # Run the agent
-        response = text_refinement_agent.run(
-            message=prompt,
-            stream=False,
-            add_to_memory=False
+        # Execute refinement using run_agent with structured output
+        result = await run_agent(
+            user_id=user_id,
+            input=prompt,
+            agent_type="text_refinement",
+            provider="google",
+            model_id="gemini-2.0-flash-exp",
+            temperature=0.7,
+            max_tokens=2048,
+            template_context={
+                "refinement_type": request.refinement_type,
+                "note_type": request.note_type,
+                "refinement_intensity": request.refinement_intensity,
+                "formatted_context": formatted_context
+            },
+            output_schema=RefinementResponse
         )
         
-        if not response:
+        if not result or not result.run_output:
             raise RefinementError(
                 error_type="agent_failure",
                 error_message="Agent returned no response",
@@ -294,45 +284,14 @@ Please refine the selected text according to the following specifications:
                 suggested_action="Please try again or check your input text"
             )
         
-        # Extract the response content using existing utility function
-        try:
-            # Use the proven extract_agent_output utility that handles RunResponse correctly
-            agent_output = extract_agent_output(response)
-            
-            # Handle different types of agent output
-            if isinstance(agent_output, RefinementResponse):
-                # Agent output is already a RefinementResponse object - perfect!
-                refined_response = agent_output
-            elif hasattr(response, 'output_schema') and response.output_schema:
-                # Response has a output_schema attribute
-                refined_response = response.output_schema
-            elif isinstance(agent_output, dict):
-                # Agent output is a dictionary - create RefinementResponse from it
-                refined_response = RefinementResponse(**agent_output)
-            elif isinstance(agent_output, str):
-                # Agent output is a string - parse JSON
-                output_str = agent_output.strip()
-                
-                # Look for JSON block
-                json_start = output_str.find('{')
-                json_end = output_str.rfind('}') + 1
-                
-                if json_start >= 0 and json_end > json_start:
-                    json_str = output_str[json_start:json_end]
-                    parsed_json = json.loads(json_str)
-                    refined_response = RefinementResponse(**parsed_json)
-                elif output_str.startswith('{'):
-                    parsed_json = json.loads(output_str)
-                    refined_response = RefinementResponse(**parsed_json)
-                else:
-                    raise ValueError("No valid JSON found in agent output")
-            else:
-                raise ValueError(f"Unexpected agent output type: {type(agent_output)}")
-                
-        except (json.JSONDecodeError, TypeError, ValueError, KeyError) as e:
+        # Extract structured output - already validated by run_agent
+        refined_response = result.run_output.content
+        
+        # Verify we got a RefinementResponse object
+        if not isinstance(refined_response, RefinementResponse):
             raise RefinementError(
                 error_type="parse_failure",
-                error_message="Could not parse agent response",
+                error_message=f"Expected RefinementResponse, got {type(refined_response)}",
                 recoverable=True,
                 suggested_action="Please try again with different text"
             )

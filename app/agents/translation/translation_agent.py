@@ -8,7 +8,7 @@ Clean, modular implementation following established patterns.
 import logging
 from typing import List
 
-from app.agents.agent_factory import create_agent, AgentConfig, ModelProvider
+from app.agents.agent_factory import run_agent
 from app.models.translation_models import (
     TranslateRequest,
     TranslateResponse,
@@ -110,31 +110,18 @@ async def translate_single(request: TranslateRequest) -> TranslateResponse:
             context=request.context
         )
         
-        # Create translation agent
-        agent_config = AgentConfig(
-            agent_type="translation",
-            provider=ModelProvider.AZURE,
-            # model_id is used as deployment name for AzureOpenAI; fallbacks handled in factory
-            debug_mode=False,
-            add_datetime_to_context=False
-        )
-        
-        # Debug: Log the agent config before creating agent
-        logger.info(f"[TranslationAgent] Creating agent with config:")
-        logger.info(f"[TranslationAgent]   agent_type: {agent_config.agent_type}")
-        logger.info(f"[TranslationAgent]   provider: {agent_config.provider}")
-        logger.info(f"[TranslationAgent]   azure_api_key: {'SET' if agent_config.azure_api_key else 'None'}")
-        logger.info(f"[TranslationAgent]   azure_endpoint: {agent_config.azure_endpoint if agent_config.azure_endpoint else 'None'}")
-        logger.info(f"[TranslationAgent]   azure_deployment: {agent_config.azure_deployment if agent_config.azure_deployment else 'None'}")
-        
-        agent = create_agent(
+        # Run translation using unified run_agent
+        result = await run_agent(
             user_id="translation-service",
-            agent_config=agent_config
+            input=prompt,
+            agent_type="translation",
+            provider="azure",
+            model_id="gpt-4o",
+            temperature=0.3,  # Lower temp for translation accuracy
+            max_tokens=4096
         )
         
-        # Run translation
-        response = agent.run(prompt)
-        translated_text = response.content.strip()
+        translated_text = result.run_output.content.strip()
         
         target_lang_name = LANGUAGE_NAMES.get(request.targetLang, request.targetLang)
         logger.info(f"Translated to {target_lang_name} (length: {len(translated_text)})")
@@ -174,22 +161,18 @@ async def translate_batch(request: BatchTranslateRequest) -> BatchTranslateRespo
             context=request.context
         )
         
-        # Create translation agent
-        agent_config = AgentConfig(
-            agent_type="translation",
-            provider=ModelProvider.AZURE,
-            debug_mode=False,
-            add_datetime_to_context=False
-        )
-        
-        agent = create_agent(
+        # Run batch translation using unified run_agent
+        result = await run_agent(
             user_id="translation-service",
-            agent_config=agent_config
+            input=prompt,
+            agent_type="translation",
+            provider="azure",
+            model_id="gpt-4o",
+            temperature=0.3,  # Lower temp for translation accuracy
+            max_tokens=4096
         )
         
-        # Run batch translation
-        response = agent.run(prompt)
-        response_text = response.content.strip()
+        response_text = result.run_output.content.strip()
         
         # Parse numbered response
         translations = _parse_batch_response(response_text, len(request.texts))
@@ -227,27 +210,18 @@ async def detect_language(request: DetectLanguageRequest) -> DetectLanguageRespo
         # Build detection prompt
         prompt = _build_detection_prompt(request.text)
         
-        # Create language detection agent
-        agent_config = AgentConfig(
-            agent_type="translation",
-            provider=ModelProvider.AZURE,
-            debug_mode=False,
-            add_datetime_to_context=False,
-            required_prompts=[],  # No prompts needed for detection
-            custom_prompts={
-                "description": "A language detection agent that identifies the language of text.",
-                "instructions": "Return ONLY the ISO 639-1 language code without any explanation."
-            }
-        )
-        
-        agent = create_agent(
+        # Run language detection using unified run_agent
+        result = await run_agent(
             user_id="translation-service",
-            agent_config=agent_config
+            input=prompt,
+            agent_type="language_detection",
+            provider="azure",
+            model_id="gpt-4o",
+            temperature=0.0,  # Zero temp for deterministic detection
+            max_tokens=50  # Very short output - just a language code
         )
         
-        # Run detection
-        response = agent.run(prompt)
-        detected_code = response.content.strip().lower()
+        detected_code = result.run_output.content.strip().lower()
         detected_name = LANGUAGE_NAMES.get(detected_code, "Unknown")
         
         return DetectLanguageResponse(

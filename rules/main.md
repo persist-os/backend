@@ -17,7 +17,47 @@ The backend is a high-performance, AI-driven platform built with **FastAPI**. It
 
 ---
 
-## 2. Directory Structure
+## 2. CRITICAL: Convex Save Patterns (ZERO TOLERANCE)
+
+**🚨 MANDATORY READING: `rules/convex_save_patterns.md`**
+
+**95% OF OUR BUGS ARE CONVEX SAVE FAILURES.** Before writing ANY code that saves to Convex, you MUST verify ALL of these:
+
+### Mandatory Pre-Save Checklist
+
+- [ ] **Response handling uses attributes** (`.success`, `.data`, `.error`) NOT dict access (`.get()`)
+- [ ] **Creation model excludes auto-generated fields** (no `createdAt`, `updatedAt`, `status`, `_id`)
+- [ ] **Pydantic model matches TypeScript validator EXACTLY** (field names, types, optionality)
+- [ ] **No overly restrictive validators** (no arbitrary `max_length` on AI-generated fields)
+- [ ] **Using correct async function** (not convenience function that returns model)
+- [ ] **Proper error handling** (check `.success`, handle `.error`)
+
+### Common Errors → Quick Fixes
+
+| Error | Fix |
+|-------|-----|
+| `'StandardConvexResponse' object has no attribute 'get'` | Change `response.get("success")` → `response.success` |
+| `Object contains extra field 'createdAt'` | Use `CognitiveFieldCreate` instead of `CognitiveField.to_convex_dict()` |
+| `Field required` or `Field not found` | Add `alias="camelCase"` to Pydantic, verify TypeScript |
+| `String should have at most X characters` | Remove `max_length` from AI-generated fields |
+| `missing required positional arguments` | Call async API function, not convenience function |
+
+### Verification Command (MUST run before committing)
+
+```bash
+# Should return 0
+grep -r "response\.get(" backend/app/routes/ | wc -l
+```
+
+### Reference Implementation
+
+**ALWAYS** check `app/convex_toolkit/api/shard_convex.py` - shard saves work correctly. Follow those patterns EXACTLY.
+
+**Read the full guide:** `rules/convex_save_patterns.md`
+
+---
+
+## 3. Directory Structure
 
 The project follows a standard layout to keep code organized and discoverable.
 

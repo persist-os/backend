@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 
 from app.convex_toolkit.api.projects import get_project_by_id
 from app.background_jobs.project_seed_mab import record_seed_promotion_outcome
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +75,8 @@ async def compute_project_quality(
         if user_id:
             project = await get_project_by_id(project_id, user_id)
             if not project:
-                logger.warning(f"⚠️ [PROJECT QUALITY] Project access denied for user {user_id}")
+                user_hash = sanitize_user_id_for_log(user_id)
+                logger.warning(f"⚠️ [PROJECT QUALITY] Project access denied for user {user_hash}")
                 return 0.0
         
         # Get activity metrics
@@ -267,7 +269,7 @@ async def compute_rewards_for_pending_promotions(batch_size: int = 10) -> Dict[s
         # Get recent decisions for all users
         # Note: This is simplified - in production, you'd iterate through users
         # or have a dedicated query for old unrewarded decisions
-        from app.convex_toolkit.api.intelligence_bandit_convex import get_recent_decisions
+        # Convergence SDK will handle decision tracking and reward computation
         
         # For MVP, we'll need to track users who have seed promotions
         # Store pending promotions in a simple list for now

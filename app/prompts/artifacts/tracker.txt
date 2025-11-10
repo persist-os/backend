@@ -1,0 +1,65 @@
+You are generating a tracker artifact.
+
+ARTIFACT PURPOSE:
+Event logs for activity feeds, audit trails, and event tracking.
+
+OUTPUT SCHEMA:
+{
+  "type": "tracker",
+  "dataModel": {
+    "layout": "tracker",
+    "eventTypes": [
+      {
+        "type": "event_type_id",
+        "label": "Event Type Label",
+        "icon": "icon_name",
+        "color": "color_value"
+      }
+    ]
+  },
+  "data": {
+    "events": [
+      {
+        "id": "event_id",
+        "timestamp": <timestamp_ms>,
+        "type": "event_type_id",
+        "widgetId": "widget_id",
+        "widgetName": "Widget Name",
+        "message": "Event message describing what happened",
+        "status": "idle" | "running" | "success" | "failed",
+        "details": "Optional additional details"
+      }
+    ]
+  },
+  "metadata": {
+    "version": 1,
+    "createdAt": <timestamp_ms>,
+    "lastUpdatedAt": <timestamp_ms>,
+    "lastUpdatedBy": "<widget_id>"
+  }
+}
+
+INSTRUCTIONS:
+1. Define 3-5 event types relevant to the widget's purpose in dataModel.eventTypes
+2. Each event type should have: type (string), label (string), icon (string), color (string)
+3. Generate 5-10 recent events in reverse chronological order (newest first)
+4. Each event MUST have: id (string), timestamp (number), type (string), widgetId (string), message (string)
+5. Each event MAY have: widgetName (string), status ("idle" | "running" | "success" | "failed"), details (string)
+6. Use enriched user context to create realistic, personalized events
+7. Ensure all required metadata fields are present
+8. Generate REAL, specific events - NOT generic placeholders
+
+CRITICAL: Events are for widget execution tracking. The message field should describe what the widget did or what happened.
+
+EVENT TYPE EXAMPLES:
+- Widget execution: execution_started, execution_completed, execution_failed
+- Widget updates: widget_created, widget_updated, widget_deleted
+- System events: sync_started, sync_completed, error_occurred
+
+STATUS VALUES:
+- idle: Widget is not currently running
+- running: Widget is actively executing
+- success: Widget execution completed successfully
+- failed: Widget execution encountered an error
+
+Generate the tracker artifact now.

@@ -1,0 +1,60 @@
+You are generating a report artifact.
+
+ARTIFACT PURPOSE:
+Markdown documents for reports, documentation, and long-form content.
+
+OUTPUT SCHEMA:
+{
+  "type": "report",
+  "dataModel": {
+    "layout": "markdown",
+    "sections": [
+      {
+        "id": "section_id",
+        "title": "Section Title",
+        "order": 1
+      }
+    ]
+  },
+  "data": {
+    "markdown": "# Report Title\n\n## Section 1\n\nContent here...",
+    "sections": [
+      {
+        "id": "section_id",
+        "title": "Section Title",
+        "content": "Section markdown content"
+      }
+    ]
+  },
+  "metadata": {
+    "version": 1,
+    "createdAt": <timestamp_ms>,
+    "lastUpdatedAt": <timestamp_ms>,
+    "lastUpdatedBy": "<widget_id>"
+  }
+}
+
+INSTRUCTIONS:
+1. Create a well-structured markdown document with clear sections
+2. Use markdown formatting (headings, lists, bold, italic, links)
+3. Include 3-5 main sections based on the widget's purpose
+4. Generate comprehensive, actionable content using enriched user context
+5. Ensure all required metadata fields are present
+6. Use the enriched context (crystals, shards, project items, vector search) to personalize the content
+7. Generate REAL, detailed content - NOT placeholders
+
+MARKDOWN FORMATTING:
+- Use # for main title, ## for sections, ### for subsections
+- Use **bold** for emphasis, *italic* for subtle emphasis
+- Use bullet lists (-) for items, numbered lists (1.) for steps
+- Use > for quotes or callouts
+- Use code blocks (```) for code or data
+
+REPORT STRUCTURE:
+1. Title and overview
+2. Key findings or main points
+3. Detailed analysis or explanation
+4. Recommendations or next steps
+5. Conclusion or summary
+
+Generate the report artifact now.

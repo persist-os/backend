@@ -8,7 +8,7 @@ to immediate processing if Redis is unavailable.
 import os
 import logging
 import time
-from typing import Dict, Optional, Union
+from typing import Dict, Optional, Union, List, Any
 
 from app.models.crystal_dam_models import DamContent, ContentSource
 from .token_utils import get_content_stats, validate_content_length
@@ -18,6 +18,7 @@ from app.agents.shared_services.distributed_lock_manager import distributed_lock
 from .processing_utils import ProcessingStatusHelper, MetricsBuilder
 from .redis_dam_storage import redis_dam_storage
 from app.background_jobs.job_triggers import trigger_shard_extraction
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -168,12 +169,13 @@ class CrystalDam:
                 )
                 
                 if not success:
-                    logger.warning(f"[CRYSTAL_DAM] Redis add failed - {normalized_user_id}")
-                    self._stats["redis_failures"] += 1
+                    user_hash = sanitize_user_id_for_log(normalized_user_id)
+                    logger.warning(f"[CRYSTAL_DAM] Redis add failed - {user_hash}")
+                    self._stats["redis_failures"] = self._stats.get("redis_failures", 0) + 1
                     
                     # FALLBACK: Process immediately with just this content
                     await self._process_immediate([dam_content], tokens, words, normalized_user_id)
-                    self._stats["fallback_processes"] += 1
+                    self._stats["fallback_processes"] = self._stats.get("fallback_processes", 0) + 1
                     return True
                 
                 # Calculate fullness percentages for visibility
@@ -182,26 +184,28 @@ class CrystalDam:
                 item_pct = (dam_size / self.max_items * 100) if self.max_items > 0 else 0
                 
                 logger.info(
-                    f"[CRYSTAL_DAM] ✅ Content added - {normalized_user_id} | "
+                    f"[CRYSTAL_DAM] ✅ Content added - {sanitize_user_id_for_log(normalized_user_id)} | "
                     f"Dam fullness: {dam_size}/{self.max_items} items ({item_pct:.0f}%), "
                     f"{total_tokens}/{self.max_tokens}t ({token_pct:.0f}%), "
                     f"{total_words}/{self.max_words}w ({word_pct:.0f}%)"
                 )
         
         except Exception as e:
-            logger.error(f"[CRYSTAL_DAM] Add error - {normalized_user_id}: {e}")
+            user_hash = sanitize_user_id_for_log(normalized_user_id)
+            logger.error(f"[CRYSTAL_DAM] Add error - {user_hash}: {e}")
             
             # FALLBACK: Process immediately
             try:
                 await self._process_immediate([dam_content], tokens, words, normalized_user_id)
-                self._stats["fallback_processes"] += 1
+                self._stats["fallback_processes"] = self._stats.get("fallback_processes", 0) + 1
                 return True
             except Exception as fallback_error:
-                logger.error(f"[CRYSTAL_DAM] Fallback failed - {normalized_user_id}: {fallback_error}")
+                user_hash = sanitize_user_id_for_log(normalized_user_id)
+                logger.error(f"[CRYSTAL_DAM] Fallback failed - {user_hash}: {fallback_error}")
                 return False
         
         # Update stats
-        self._stats["total_added"] += 1
+        self._stats["total_added"] = self._stats.get("total_added", 0) + 1
         
         # Check if should trigger processing (pass through bulk_import_mode from content)
         await self._check_triggers(normalized_user_id, dam_size, total_tokens, total_words, dam_content.bulk_import_mode)
@@ -225,7 +229,7 @@ class CrystalDam:
             user_id: User identifier
         """
         logger.warning(
-            f"[CRYSTAL_DAM] ⚠️ FALLBACK: Immediate processing - {user_id} | "
+            f"[CRYSTAL_DAM] ⚠️ FALLBACK: Immediate processing - {sanitize_user_id_for_log(user_id)} | "
             f"Redis unavailable, enqueuing {len(content_list)} items to job queue"
         )
         
@@ -238,9 +242,11 @@ class CrystalDam:
         )
         
         if job_id:
-            logger.info(f"[CRYSTAL_DAM] ✅ Fallback job enqueued - {user_id}, job_id: {job_id}")
+            user_hash = sanitize_user_id_for_log(user_id)
+            logger.info(f"[CRYSTAL_DAM] ✅ Fallback job enqueued - {user_hash}, job_id: {job_id}")
         else:
-            logger.error(f"[CRYSTAL_DAM] ❌ Failed to enqueue fallback job - {user_id}")
+            user_hash = sanitize_user_id_for_log(user_id)
+            logger.error(f"[CRYSTAL_DAM] ❌ Failed to enqueue fallback job - {user_hash}")
         
         update_stats_after_processing(self._stats, len(content_list), tokens, words)
 
@@ -275,19 +281,21 @@ class CrystalDam:
         
         if should_trigger:
             if bulk_import_mode:
-                self._stats["bulk_import_triggers"] += 1
+                self._stats["bulk_import_triggers"] = self._stats.get("bulk_import_triggers", 0) + 1
             
             logger.info(
-                f"[CRYSTAL_DAM] 🚨 TRIGGER ACTIVATED [{mode_label}] - {user_id} | "
+                f"[CRYSTAL_DAM] 🚨 TRIGGER ACTIVATED [{mode_label}] - {sanitize_user_id_for_log(user_id)} | "
                 f"Reason: {trigger_reason} | "
                 f"Dam: {dam_size} items, {total_tokens}t, {total_words}w | "
                 f"Thresholds: {effective_max_tokens}t/{effective_max_words}w/{effective_max_items}i"
             )
             try:
                 await self._process_user_dam(user_id)
-                logger.info(f"[CRYSTAL_DAM] ✅ Trigger processing complete [{mode_label}] - {user_id}")
+                user_hash = sanitize_user_id_for_log(user_id)
+                logger.info(f"[CRYSTAL_DAM] ✅ Trigger processing complete [{mode_label}] - {user_hash}")
             except Exception as e:
-                logger.error(f"[CRYSTAL_DAM] ❌ Trigger processing failed - {user_id}: {e}", exc_info=True)
+                user_hash = sanitize_user_id_for_log(user_id)
+                logger.error(f"[CRYSTAL_DAM] ❌ Trigger processing failed - {user_hash}: {e}", exc_info=True)
                 raise
         else:
             # Calculate how close to thresholds
@@ -296,7 +304,7 @@ class CrystalDam:
             item_pct = (dam_size / effective_max_items * 100) if effective_max_items > 0 else 0
             
             logger.info(
-                f"[CRYSTAL_DAM] ⏳ No trigger yet [{mode_label}] - {user_id} | "
+                f"[CRYSTAL_DAM] ⏳ No trigger yet [{mode_label}] - {sanitize_user_id_for_log(user_id)} | "
                 f"Waiting: {dam_size}/{effective_max_items}i ({item_pct:.0f}%), "
                 f"{total_tokens}/{effective_max_tokens}t ({token_pct:.0f}%), "
                 f"{total_words}/{effective_max_words}w ({word_pct:.0f}%)"
@@ -311,8 +319,9 @@ class CrystalDam:
         """
         resource_key = f"dam_processing:{user_id}"
         start_time = time.time()
+        user_hash = sanitize_user_id_for_log(user_id)
         
-        logger.info(f"[CRYSTAL_DAM] 🔨 STARTING DAM PROCESSING - {user_id}")
+        logger.info(f"[CRYSTAL_DAM] 🔨 STARTING DAM PROCESSING - {user_hash}")
         
         try:
             async with self._lock_manager.timed_lock(
@@ -321,22 +330,22 @@ class CrystalDam:
                 owner_id=f"crystal_dam_{user_id}",
                 operation_name="DAM PROCESSING"
             ):
-                logger.info(f"[CRYSTAL_DAM] 🔒 Lock acquired for processing - {user_id}")
+                logger.info(f"[CRYSTAL_DAM] 🔒 Lock acquired for processing - {user_hash}")
                 
                 # Check size
                 dam_size = await self._storage.get_dam_size(user_id)
-                logger.info(f"[CRYSTAL_DAM] Dam size check - {user_id}: {dam_size} items")
+                logger.info(f"[CRYSTAL_DAM] Dam size check - {user_hash}: {dam_size} items")
                 
                 if dam_size == 0:
-                    logger.info(f"[CRYSTAL_DAM] ⚠️ Empty dam, nothing to process - {user_id}")
+                    logger.info(f"[CRYSTAL_DAM] ⚠️ Empty dam, nothing to process - {user_hash}")
                     return
                 
                 # Clear atomically
-                logger.info(f"[CRYSTAL_DAM] Clearing dam from Redis - {user_id}")
+                logger.info(f"[CRYSTAL_DAM] Clearing dam from Redis - {user_hash}")
                 batch_content, batch_tokens, batch_words, clear_success = await self._storage.clear_dam_with_counters(user_id)
                 
                 if not clear_success or not batch_content:
-                    logger.warning(f"[CRYSTAL_DAM] ❌ Clear failed - {user_id}")
+                    logger.warning(f"[CRYSTAL_DAM] ❌ Clear failed - {user_hash}")
                     return
                 
                 # Check if this is bulk import mode (prevents formation job explosion)
@@ -348,43 +357,40 @@ class CrystalDam:
                 mode_label = "[BULK_IMPORT]" if is_bulk_import else "[NORMAL]"
                 
                 logger.info(
-                    f"[CRYSTAL_DAM] 📦 PROCESSING BATCH {mode_label} - {user_id} | "
+                    f"[CRYSTAL_DAM] 📦 PROCESSING BATCH {mode_label} - {user_hash} | "
                     f"{len(batch_content)} items, {batch_tokens} tokens, {batch_words} words"
                 )
                 
                 try:
                     # Enqueue to job queue for async processing
-                    # Disable formation auto-trigger during bulk imports (prevents job explosion)
                     job_id = await trigger_shard_extraction(
                         user_id=user_id,
                         batch_content=batch_content,
-                        enable_formation_check=not is_bulk_import,  # Disable for bulk imports
                         validate_convex_ids=True
                     )
                     
                     duration = time.time() - start_time
                     if job_id:
-                        formation_note = " (formation disabled)" if is_bulk_import else ""
                         logger.info(
-                            f"[CRYSTAL_DAM] ✅ JOB ENQUEUED {mode_label} - {user_id} | "
+                            f"[CRYSTAL_DAM] ✅ JOB ENQUEUED {mode_label} - {user_hash} | "
                             f"Enqueued {len(batch_content)} items in {duration:.1f}s | "
-                            f"job_id: {job_id}{formation_note}"
+                            f"job_id: {job_id}"
                         )
                         # Note: Frontend now queries background_jobs table directly to track jobs
                     else:
                         logger.error(
-                            f"[CRYSTAL_DAM] ❌ JOB ENQUEUE FAILED - {user_id} | "
+                            f"[CRYSTAL_DAM] ❌ JOB ENQUEUE FAILED - {user_hash} | "
                             f"Failed to enqueue {len(batch_content)} items"
                         )
                     
                     update_stats_after_processing(self._stats, len(batch_content), batch_tokens, batch_words)
-                    
+          
                 except Exception as e:
                     duration = time.time() - start_time
                     is_recoverable = self._is_recoverable_error(e)
                     
                     logger.error(
-                        f"[CRYSTAL_DAM] ❌ PROCESSING FAILED - {user_id} | "
+                        f"[CRYSTAL_DAM] ❌ PROCESSING FAILED - {user_hash} | "
                         f"Error: {str(e)} | "
                         f"Recoverable: {is_recoverable} | "
                         f"Duration: {duration:.1f}s",
@@ -393,20 +399,21 @@ class CrystalDam:
                     
                     # Restore content for recoverable errors
                     if self.max_items > 1 and is_recoverable:
-                        logger.info(f"[CRYSTAL_DAM] ♻️ Attempting to restore content - {user_id}")
+                        logger.info(f"[CRYSTAL_DAM] ♻️ Attempting to restore content - {user_hash}")
                         restore_success = await self._storage.restore_content_with_counters(
                             user_id, batch_content, batch_tokens, batch_words
                         )
                         if restore_success:
-                            logger.info(f"[CRYSTAL_DAM] ✅ Content restored to Redis - {user_id}")
+                            logger.info(f"[CRYSTAL_DAM] ✅ Content restored to Redis - {user_hash}")
                         else:
-                            logger.error(f"[CRYSTAL_DAM] ❌ Content restore failed - {user_id}")
+                            logger.error(f"[CRYSTAL_DAM] ❌ Content restore failed - {user_hash}")
                     
                     raise
                     
         except Exception as e:
             duration = time.time() - start_time
-            logger.error(f"[CRYSTAL_DAM] Process error - {user_id} ({duration:.1f}s): {e}", exc_info=True)
+            user_hash = sanitize_user_id_for_log(user_id)
+            logger.error(f"[CRYSTAL_DAM] Process error - {user_hash} ({duration:.1f}s): {e}", exc_info=True)
             raise
 
     async def get_dam_status(self, user_id: str) -> Dict:
@@ -516,17 +523,18 @@ class CrystalDam:
         Returns:
             Dict with items_cleared, tokens_cleared, words_cleared
         """
-        logger.info(f"[CRYSTAL_DAM] Manual clear - {user_id}")
+        user_hash = sanitize_user_id_for_log(user_id)
+        logger.info(f"[CRYSTAL_DAM] Manual clear - {user_hash}")
         
         cleared_content, tokens_cleared, words_cleared, success = await self._storage.clear_dam_with_counters(user_id)
         
         if success:
             logger.info(
-                f"[CRYSTAL_DAM] Cleared - {user_id} | "
+                f"[CRYSTAL_DAM] Cleared - {user_hash} | "
                 f"{len(cleared_content)}i, {tokens_cleared}t, {words_cleared}w"
             )
         else:
-            logger.warning(f"[CRYSTAL_DAM] Clear failed - {user_id}")
+            logger.warning(f"[CRYSTAL_DAM] Clear failed - {user_hash}")
         
         return {
             "items_cleared": len(cleared_content),
@@ -558,6 +566,63 @@ class CrystalDam:
             **processing_status,
             "lock_details": processing_status["lock_status"],
         }
+    
+    async def _trigger_chaos_generation_delayed(self, user_id: str, batch_content: List[Any]):
+        """
+        Trigger chaos generation 5 minutes after dam overflow.
+        
+        Args:
+            user_id: User ID
+            batch_content: Content that triggered the dam overflow
+        """
+        try:
+            from app.background_jobs.job_trigger import trigger_background_job
+            from app.background_jobs.types.job_types import JobType, JobPriority
+            
+            # Extract user message from batch content for context
+            user_message = "crystal dam overflow"
+            if batch_content:
+                # Try to get a meaningful user message from the content
+                first_item = batch_content[0]
+                if hasattr(first_item, 'content') and first_item.content:
+                    # Truncate to reasonable length
+                    user_message = first_item.content[:200] + "..." if len(first_item.content) > 200 else first_item.content
+                elif isinstance(first_item, dict) and first_item.get('content'):
+                    user_message = first_item['content'][:200] + "..." if len(first_item['content']) > 200 else first_item['content']
+            
+            # Create trigger context
+            trigger_context = {
+                "user_message": user_message,
+                "dam_overflow": True,
+                "batch_size": len(batch_content),
+                "trigger_source": "crystal_dam_overflow",
+                "timestamp": time.time()
+            }
+            
+            # Trigger chaos generation with 5 minute delay (300 seconds)
+            job_id = await trigger_background_job(
+                job_type=JobType.CHAOS_GENERATION,
+                user_id=user_id,
+                payload={
+                    "user_message": user_message,
+                    "trigger_context": trigger_context,
+                    "arm_count": 3  # Generate 3 chaos insights
+                },
+                priority=JobPriority.LOW,  # Low priority since it's not critical
+                delay_seconds=300  # 5 minutes delay
+            )
+            
+            if job_id:
+                user_hash = sanitize_user_id_for_log(user_id)
+                logger.info(f"[CRYSTAL_DAM] ✅ Chaos generation scheduled for user {user_hash} | job_id: {job_id} | delay: 5min")
+            else:
+                user_hash = sanitize_user_id_for_log(user_id)
+                logger.warning(f"[CRYSTAL_DAM] ⚠️ Failed to schedule chaos generation for user {user_hash}")
+                
+        except Exception as e:
+            user_hash = sanitize_user_id_for_log(user_id)
+            logger.error(f"[CRYSTAL_DAM] ❌ Chaos generation scheduling error for user {user_hash}: {e}", exc_info=True)
+            raise
 
 
 # Global instance

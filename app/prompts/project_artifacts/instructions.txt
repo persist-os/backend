@@ -1,0 +1,122 @@
+Generate 3-5 intelligent artifact templates for this project.
+
+ARTIFACT TYPES YOU CAN USE:
+
+1. **structured_list** - Tables/lists for structured data
+   - Use for: Tasks, contacts, inventory, items that need tracking
+   - Structure: Define custom fields (text, badge, select, number) matching project domain
+   
+2. **report** - Markdown documents for long-form content
+   - Use for: Documentation, analysis reports, plans, summaries
+   - Structure: Define sections matching report purpose
+   
+3. **analysis** - Data insights with optional charts
+   - Use for: Findings, patterns, metrics analysis, recommendations
+   - Structure: Define insight categories relevant to project
+   
+4. **summary** - KPI cards for key metrics
+   - Use for: Dashboards, project health, progress tracking
+   - Structure: Define metrics matching project success criteria
+   
+5. **tracker** - Activity logs and execution history
+   - Use for: Progress logs, activity feeds, event history
+   - Structure: Define event types matching project activities
+   
+6. **timeline** - Chronological milestones and events
+   - Use for: Project roadmaps, schedules, milestone tracking
+   - Structure: Define event types matching project phases
+
+YOUR TASK:
+
+1. **Analyze the project domain and widget families**
+   - What types of data will this project generate?
+   - What widget families exist and what will they work on?
+   - What data structures will best serve this project?
+
+2. **Choose 3-5 appropriate artifact types**
+   - Mix types appropriately (don't use structured_list for everything)
+   - Each artifact should serve a distinct purpose
+   - Consider what widgets will write to each artifact
+
+3. **Customize each artifact structure**
+   - Create project-specific field names (not generic "field1", "field2")
+   - Match domain terminology (e.g., "sprint" not "phase" for software projects)
+   - Design intelligent templates that make sense for this project
+
+4. **Keep templates EMPTY**
+   - NO fake data or placeholder values
+   - ONLY structure definitions (fields, sections, metrics, etc.)
+   - Templates should be ready for widgets to populate
+
+IMPORTANT RULES:
+
+✅ DO:
+- Create domain-specific field/section/metric names
+- Use appropriate artifact types for each data need
+- Design structures that match the project's working style
+- Consider how widget families will use each artifact
+
+❌ DON'T:
+- Generate fake/placeholder data
+- Use generic field names like "field1", "item1"
+- Create too many artifacts (3-5 is ideal)
+- Make all artifacts the same type
+
+OUTPUT FORMAT:
+
+You MUST output a JSON object with an "artifacts" array. Each artifact should have:
+- type: One of the 6 artifact types
+- dataModel: Structure definition (layout, fields/sections/metrics/etc.)
+- data: EMPTY appropriate structure (empty array/object, no fake data)
+- tags: Optional categorization tags
+
+Example for a software project:
+
+{
+  "artifacts": [
+    {
+      "type": "structured_list",
+    "dataModel": {
+      "layout": "table",
+      "fields": [
+        {"key": "feature", "type": "text", "label": "Feature", "editable": true},
+        {"key": "status", "type": "badge", "label": "Status", "editable": true, "options": ["Backlog", "In Progress", "Review", "Done"]},
+        {"key": "priority", "type": "select", "label": "Priority", "editable": true, "options": ["Critical", "High", "Medium", "Low"]},
+        {"key": "sprint", "type": "text", "label": "Sprint", "editable": true}
+      ]
+    },
+    "data": [],
+    "tags": ["development", "tracking"]
+  },
+  {
+    "type": "summary",
+    "dataModel": {
+      "layout": "card",
+      "metrics": [
+        {"key": "velocity", "label": "Sprint Velocity", "format": "number", "unit": "points"},
+        {"key": "completion", "label": "Sprint Completion", "format": "percentage"},
+        {"key": "blockers", "label": "Active Blockers", "format": "number"}
+      ]
+    },
+    "data": {"keyMetrics": {}},
+    "tags": ["metrics", "dashboard"]
+  },
+  {
+    "type": "timeline",
+    "dataModel": {
+      "layout": "timeline",
+      "eventTypes": [
+        {"type": "sprint_start", "label": "Sprint Start", "icon": "play", "color": "blue"},
+        {"type": "release", "label": "Release", "icon": "rocket", "color": "green"},
+        {"type": "milestone", "label": "Milestone", "icon": "flag", "color": "purple"}
+      ],
+      "groupBy": "date"
+    },
+    "data": {"events": []},
+    "tags": ["roadmap", "planning"]
+    }
+  ]
+}
+
+Now generate smart artifact templates for this project.
+

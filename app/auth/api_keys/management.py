@@ -4,6 +4,7 @@ import logging
 import uuid
 from app.auth.api_keys.generate import generate_raw_api_key, hash_api_key
 from app.convex_toolkit.api.api_keys import insert_api_key, get_user_api_keys, delete_api_key
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,8 @@ async def generate_api_key(user_id: str, scopes: Optional[List[str]] = None, rat
     try:
         # Generate a new API key
         raw_key = generate_raw_api_key(user_id)
-        logger.debug(f"Generated API key for user {user_id}: {raw_key}***")  # Only in debug level
+        user_hash = sanitize_user_id_for_log(user_id)
+        logger.debug(f"Generated API key for user {user_hash}: {raw_key[:8]}***")  # Only in debug level
         
         # Hash for storage
         key_hash = hash_api_key(raw_key)
@@ -48,7 +50,7 @@ async def generate_api_key(user_id: str, scopes: Optional[List[str]] = None, rat
         if not scopes:
             scopes = ["all"]
         elif not isinstance(scopes, list):
-            logger.error(f"Invalid scopes format for user {user_id}: {scopes}")
+            logger.error(f"Invalid scopes format for user {user_hash}: {scopes}")
             return {
                 "success": False,
                 "error": "Scopes must be a list of strings"
@@ -57,7 +59,7 @@ async def generate_api_key(user_id: str, scopes: Optional[List[str]] = None, rat
         # Validate rate tier
         valid_rate_tiers = ["standard", "premium", "unlimited"]
         if rate_tier not in valid_rate_tiers:
-            logger.warning(f"Invalid rate tier '{rate_tier}' for user {user_id}, using 'standard'")
+            logger.warning(f"Invalid rate tier '{rate_tier}' for user {user_hash}, using 'standard'")
             rate_tier = "standard"
             
         # Store in Convex
@@ -80,7 +82,8 @@ async def generate_api_key(user_id: str, scopes: Optional[List[str]] = None, rat
             "rate_tier": rate_tier
         }
     except Exception as e:
-        logger.error(f"Error generating API key for user {user_id}: {e}", exc_info=True)
+        user_hash = sanitize_user_id_for_log(user_id)
+        logger.error(f"Error generating API key for user {user_hash}: {e}", exc_info=True)
         return {
             "success": False,
             "error": f"Failed to generate API key: {str(e)}"
@@ -109,9 +112,10 @@ async def get_user_keys(user_id: str) -> Dict[str, Any]:
     try:
         # Query Convex for the user's keys
         keys = await get_user_api_keys(user_id=user_id)
+        user_hash = sanitize_user_id_for_log(user_id)
         
         if keys is None:
-            logger.warning(f"Error or no response retrieving API keys for user {user_id}")
+            logger.warning(f"Error or no response retrieving API keys for user {user_hash}")
             return {
                 "success": False,
                 "error": "Failed to retrieve API keys from the database"
@@ -119,14 +123,15 @@ async def get_user_keys(user_id: str) -> Dict[str, Any]:
             
         # Return empty list if no keys found
         if len(keys) == 0:
-            logger.info(f"No API keys found for user {user_id}")
+            logger.info(f"No API keys found for user {user_hash}")
             
         return {
             "success": True,
             "keys": keys
         }
     except Exception as e:
-        logger.error(f"Error retrieving API keys for user {user_id}: {e}", exc_info=True)
+        user_hash = sanitize_user_id_for_log(user_id)
+        logger.error(f"Error retrieving API keys for user {user_hash}: {e}", exc_info=True)
         return {
             "success": False,
             "error": f"Failed to retrieve API keys: {str(e)}"
@@ -156,21 +161,23 @@ async def revoke_api_key(user_id: Optional[str] = None, key_id: Optional[str] = 
             
         # Call Convex to delete the key
         success = await delete_api_key(key_id=key_id, user_id=user_id)
+        user_hash = sanitize_user_id_for_log(user_id) if user_id else "unknown"
         
         if success:
-            logger.info(f"Successfully revoked API key {key_id} for user {user_id or 'unknown'}")
+            logger.info(f"Successfully revoked API key {key_id[:8]}... for user {user_hash}")
             return {
                 "success": True,
                 "message": f"API key {key_id} revoked successfully"
             }
         else:
-            logger.warning(f"Failed to revoke API key {key_id} for user {user_id or 'unknown'}")
+            logger.warning(f"Failed to revoke API key {key_id[:8]}... for user {user_hash}")
             return {
                 "success": False,
                 "error": "Failed to revoke API key"
             }
     except Exception as e:
-        logger.error(f"Error revoking API key {key_id} for user {user_id or 'unknown'}: {e}", exc_info=True)
+        user_hash = sanitize_user_id_for_log(user_id) if user_id else "unknown"
+        logger.error(f"Error revoking API key {key_id[:8]}... for user {user_hash}: {e}", exc_info=True)
         return {
             "success": False,
             "error": f"Failed to revoke API key: {str(e)}"

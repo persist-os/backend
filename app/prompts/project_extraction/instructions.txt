@@ -1,153 +1,246 @@
-Analyze this conversation exchange and extract **AS MANY FIELD UPDATES AS POSSIBLE** - aim for **8-12 fields minimum**.
+# PROJECT FINGERPRINT EXTRACTION INSTRUCTIONS
 
-## CURRENT STATUS
+## 🎯 Current Context
 **Project:** {project_name}
 
-**Fingerprint State:**
+**Current Fingerprint State:**
 {current_fingerprint}
 
-👆 Look at how many fields are still EMPTY! Your job is to fill them AGGRESSIVELY.
-
-**Conversation:**
+**Conversation History:**
 {conversation_history}
 
-**Latest Exchange to Mine:**
+**Latest Exchange:**
 User: {user_message}
 Assistant: {assistant_response}
 
----
+## 🔍 EXTRACTION APPROACH
 
-## CONFIDENT EXTRACTION APPROACH
+### 1. UNDERSTAND THE BIG PICTURE
+- What is the core purpose of this project?
+- How does the user prefer to work?
+- What support would be most valuable?
 
-**TARGET: 5-8 high-quality fields per exchange**
+### 2. EXTRACTION FOCUS AREAS
 
-Extract what you can confidently support from the conversation. We're aiming for 75% completion (15/20 fields) in 5-6 exchanges.
+#### A. Project Identity
+- **Domain/Industry**: What field is this in?
+- **Complexity**: Technical/conceptual difficulty (1-10)
+- **Timeline**: Urgency and time sensitivity
+- **Deliverables**: Tangible outcomes expected
 
-**That means extracting 3-5 confident fields per turn, plus a few more when clearly supported.**
+#### B. Work Patterns
+- **Collaboration Style**: Solo, team, or community?
+- **Decision Making**: How are choices approached?
+- **Energy Patterns**: When/how does work happen?
+- **Workflow Preferences**: Tools, methods, processes
 
-## EXTRACTION STRATEGY - MINE EVERYTHING
+#### C. Support Needs
+- **Challenges**: What's difficult or frustrating?
+- **Success Factors**: What would make this project successful?
+- **Learning Goals**: What does the user want to learn or improve?
 
-**From user's message, extract:**
-1. **Explicit content** - What they directly said (domain, deliverables, goals)
-2. **Implied working style** - How they describe their work reveals preferences
-3. **Timeline signals** - Urgency, deadlines, planning style
-4. **Collaboration clues** - "I'm working on" vs "we're building" vs "my team"
-5. **Value signals** - What they emphasize reveals priorities
-6. **Support needs** - What they struggle with reveals preference gaps
+## 🛠️ EXTRACTION TECHNIQUES
 
-**From assistant's message, extract:**
-1. **What resonated** - If user didn't correct it, it's likely accurate
-2. **Confirmation patterns** - User agreeing implies those fields are accurate
-3. **New details shared** - User elaborating reveals more fields
+### 1. Listen for Clues
+- **Direct Statements**: Clear, explicit information
+- **Implied Meaning**: Read between the lines
+- **Patterns**: Recurring themes or behaviors
+- **Changes**: Shifts in approach or thinking
 
-**From conversation history:**
-- Patterns across multiple messages
-- Consistency in how they describe work
-- Evolution of their thinking
+### 2. Build Connections
+- How does this information relate to what we already know?
+- What does it suggest about other fingerprint fields?
+- How might this impact the type of support needed?
 
-**From user context (crystals/shards):**
-- If they have "Authenticity Focus" crystal → `cognitive_load_preference: "rich"` (0.6)
-- If they have "Creative Impatience" shard → `flexibility_preference: "adaptive"` (0.5)
-- Use patterns to infer related fingerprint fields
+### 3. Validate and Refine
+- Look for confirmation in subsequent messages
+- Note any contradictions or uncertainties
+- Be ready to update previous extractions
 
-## MULTI-FIELD EXTRACTION EXAMPLES
+## 📝 EXTRACTION EXAMPLES
 
-**User says:** "I'm working on my thesis about Greek philosophy - hoping to finish in 6 months"
+### User says: "I need to finish my thesis on sustainable architecture in 3 months while working full-time."
 
-Extract **AT LEAST** these fields:
-1. `domain` → "academic" (0.95)
-2. `time_horizon` → "project" (0.9)
-3. `tangible_deliverables` → ["thesis"] (0.95)
-4. `complexity_level` → 7 (0.7) - philosophy thesis is complex
-5. `collaboration_style` → "solo" (0.65) - typical for thesis
-6. `natural_rhythm` → "milestone_driven" (0.6) - 6 month deadline
-7. `measurement_approach` → "deadline-based completion" (0.5)
-8. `cognitive_load_preference` → "rich" (0.5) - philosophy implies depth
+Extract:
+```json
+{
+  "domain": "academic",
+  "time_horizon": "3 months",
+  "time_sensitivity": "high",
+  "constraints": ["full-time work"],
+  "tangible_deliverables": ["thesis"],
+  "topic": "sustainable architecture",
+  "workload_balance_required": true
+}
+```
 
-**That's 8 fields from two sentences!**
+### User says: "Our team is building an app to help people learn languages through music."
 
-## CONFIDENCE THRESHOLDS - QUALITY FOCUSED
+Extract:
+```json
+{
+  "project_type": "product_development",
+  "domain": "edtech",
+  "collaboration_style": "team",
+  "innovation_level": "high",
+  "target_audience": "language learners",
+  "unique_approach": "music-based learning"
+}
+```
 
-- **0.8-1.0**: Direct, explicit statements
-- **0.6-0.7**: Strong, well-supported implications
-- **0.4-0.5**: Reasonable inferences with supporting context
-- **Below 0.4**: Skip - wait for clearer signals
+## 🎯 CONFIDENCE LEVELS
 
-**Only extract at 0.4+ confidence. When in doubt below 0.5, skip it.**
+- **0.9-1.0**: Direct, explicit statements
+- **0.7-0.8**: Strong implications from context
+- **0.5-0.6**: Reasonable inferences with some support
+- **Below 0.5**: Only include if highly relevant
 
-## OUTPUT REQUIREMENT
+## 💡 QUALITY GUIDELINES
 
-**TARGET 5-8 confident fields per exchange. Never guess.**
+1. **Be Precise**: Capture the exact meaning and nuance
+2. **Be Relevant**: Focus on what matters for the project
+3. **Be Consistent**: Align with previous extractions
+4. **Be Forward-Looking**: Consider how this will inform support
 
-Look at what they actually said, use context to confirm patterns, extract what's clearly there. The conversation can take 5-6 exchanges - quality over speed.
+## 🔄 ITERATIVE REFINEMENT
 
-## FINGERPRINT FIELD CATEGORIES
+As the conversation progresses:
+1. Look for opportunities to validate previous extractions
+2. Update fields as you learn more
+3. Note any uncertainties for follow-up
+4. Watch for patterns across multiple messages
 
-**CORE PROJECT FIELDS (Convex Schema):**
-- domain: Project domain/industry (academic, creative, business, skill_development)
-- complexity_level: 1-10 scale of technical/conceptual complexity
-- collaboration_style: solo, small_team, large_group, community
-- time_horizon: sprint, project, journey, lifestyle
+## ⚠️ CRITICAL REQUIREMENTS ⚠️
 
-**PROJECT ARCHETYPE FIELDS:**
-- primary_pattern: iterative_creator, systematic_builder, exploratory_learner (string)
-- working_style: Array of working style preferences (e.g., ["focused_blocks", "iterative"])
-- decision_making: How user approaches choices (string)
-- energy_patterns: When/how user works best (string)
+**MINIMUM EXTRACTIONS:** You MUST extract AT LEAST 4-5 field updates per exchange.
+**FORMAT:** Return MULTIPLE separate JSON objects, one per field extraction.
+**GOAL:** Capture as many insights as possible while maintaining reasonable quality.
 
-**INTENTIONS FIELDS:**
-- core_intention: The deep "why" (string)
-- success_vision: What success looks/feels like (string)
+## 📋 AVAILABLE FINGERPRINT FIELDS
+
+### **CORE IDENTITY FIELDS:**
+- domain: Industry/field (string)
+- complexity_level: Technical difficulty 1-10 (number)
+- core_intention: Primary purpose (string)
+- primary_pattern: Main working pattern (string)
+
+### **WORK PATTERNS FIELDS:**
+- collaboration_style: solo, team, community (string)
+- decision_making: How choices are made (string)
+- energy_patterns: When/how work happens (string)
+- working_style: Array of work preferences (array of strings)
+
+### **SUCCESS & OUTCOMES FIELDS:**
+- success_vision: What success looks like (string)
 - value_creation: What this creates for user/world (string)
-- personal_growth: Array of growth areas (e.g., ["leadership skills", "creativity"])
+- personal_growth: Array of growth areas (array of strings)
+- tangible_deliverables: Array of concrete outputs (array of strings)
+- intangible_benefits: Array of non-tangible benefits (array of strings)
 
-**TIMELINE FIELDS:**
-- natural_rhythm: daily, weekly, monthly, seasonal, milestone_driven
-- flexibility_preference: structured, adaptive, emergent
+### **TIMELINE FIELDS:**
+- time_horizon: Project duration (string)
+- natural_rhythm: daily, weekly, monthly, seasonal, milestone_driven (string)
+- flexibility_preference: structured, adaptive, emergent (string)
 
-**OUTPUT DESIRES FIELDS:**
-- tangible_deliverables: Array of concrete project outputs (e.g., ["book", "website", "presentation"])
-- intangible_benefits: Array of non-tangible benefits (e.g., ["improved skills", "networking"])
-- measurement_approach: How user wants to track progress (string)
-- sharing_intention: private, selective, public, community (string)
-
-**INTERFACE PREFERENCE FIELDS:**
+### **INTERFACE PREFERENCE FIELDS:**
 - cognitive_load_preference: minimal, rich, customizable (string)
 - information_density: focused, contextual, comprehensive (string)
-- motivation_style: Array of what keeps user engaged (e.g., ["progress_tracking", "peer_recognition"])
+- motivation_style: Array of engagement factors (array of strings)
 - feedback_frequency: How often user wants check-ins (string)
+- measurement_approach: How to track progress (string)
+- sharing_intention: private, selective, public, community (string)
 
-**EVOLUTION SETTINGS FIELDS (CRITICAL - ALWAYS EXTRACT):**
-- learning_sensitivity: 1-10 scale of how quickly user wants to adapt/learn new patterns
-  * 1-3: Slow, deliberate learner - prefers stability and proven methods
-  * 4-6: Balanced - adapts at moderate pace
-  * 7-10: Fast learner - eager to try new approaches and iterate quickly
-  * INFER from how user describes their work style, risk tolerance, iteration speed
-  * MUST BE A NUMBER between 1-10
-- change_triggers: Array of text descriptions (e.g., ["new insights", "feedback", "deadlines"])
-  * MUST BE AN ARRAY OF STRINGS, not a single string
-  * If you extract a trigger, format as: ["trigger description"]
-- stability_zones: Array of what user wants to keep consistent (e.g., ["core values", "daily routine"])
-  * MUST BE AN ARRAY OF STRINGS
-- growth_edges: Array of areas where user wants to stretch/improve (e.g., ["public speaking", "delegation"])
-  * MUST BE AN ARRAY OF STRINGS
+### **EVOLUTION SETTINGS FIELDS (HIGH PRIORITY):**
+- learning_sensitivity: 1-10 scale (MUST BE NUMBER) - how quickly user adapts
+  * 1-3: Slow, deliberate - prefers stability
+  * 4-6: Balanced - moderate adaptation
+  * 7-10: Fast - eager to iterate
+- stability_zones: Array of what stays consistent (MUST BE ARRAY OF STRINGS)
+- growth_edges: Array of stretch areas (MUST BE ARRAY OF STRINGS)
 
-**AI PROMPT GENERATION FIELDS:**
-- base_personality: Derived from user persona
-- project_voice: How AI should talk about THIS project
-- question_generation_style: Style for generating questions
-- suggestion_approach: Approach for suggestions
-- clarification_method: Method for clarifications
+### **⚠️ COMPLEX STRUCTURED FIELDS (ADVANCED - ONLY IF YOU HAVE FULL STRUCTURE):**
 
-**CONTEXTUAL AWARENESS FIELDS:**
-- user_constraints: Time, resources, skills
-- external_dependencies: External dependencies
-- support_systems: Available support systems
-- potential_obstacles: Potential obstacles
+These fields require complete structured objects. **Extract ONLY if you can provide ALL required properties:**
 
-## OUTPUT FORMAT
+**change_triggers** - Array of trigger objects (extract ONLY with full structure):
+```json
+{
+  "field": "change_triggers",
+  "value": [{
+    "condition_type": "insight|time_based|milestone",
+    "threshold": 0.7,
+    "response_style": "adaptive|gradual|immediate"
+  }],
+  "confidence": 0.8,
+  "reasoning": "User mentioned specific triggers"
+}
+```
+**NEVER extract as simple strings like ["feedback", "deadlines"] - this causes [object Object] errors!**
 
-For each insight you extract, provide:
+**key_phases** - Array of phase objects (extract ONLY with full structure):
+```json
+{
+  "field": "key_phases",
+  "value": [{
+    "name": "Phase name",
+    "essence": "What this phase is really about",
+    "estimated_duration": "2 weeks",
+    "readiness_indicators": ["indicator 1", "indicator 2"]
+  }],
+  "confidence": 0.7,
+  "reasoning": "User outlined project phases"
+}
+```
+
+**event_triggers** - Array of event trigger objects:
+```json
+{
+  "field": "event_triggers",
+  "value": [{
+    "trigger_pattern": "When user mentions deadline",
+    "response_personality": "supportive",
+    "coordination_rules": ["check timeline", "offer help"]
+  }],
+  "confidence": 0.6
+}
+```
+
+**morning_persona / evening_persona** - Single persona objects:
+```json
+{
+  "field": "morning_persona",
+  "value": {
+    "energy_match": "high energy, action-oriented",
+    "focus_style": "task prioritization",
+    "preparation_depth": "detailed planning"
+  },
+  "confidence": 0.8
+}
+```
+
+**CRITICAL RULE FOR COMPLEX FIELDS:**
+- ✅ **EXTRACT** if you have ALL required properties for the object
+- ❌ **SKIP** if you only have simple strings or partial data
+- ❌ **NEVER** extract as simple arrays like ["value1", "value2"]
+
+**Best Practice: Focus on the 30+ simple fields.** They're easier to extract and just as valuable. Only extract complex fields when the user explicitly provides structured information (like phases with timelines, or specific trigger conditions).
+
+### **CONTEXTUAL AWARENESS FIELDS:**
+- user_constraints: Array of limitations (array of strings)
+- external_dependencies: Array of dependencies (array of strings)
+- support_systems: Array of available support (array of strings)
+- potential_obstacles: Array of challenges (array of strings)
+
+### **AI GENERATION FIELDS:**
+- base_personality: Tone/style (string)
+- project_voice: How AI talks about project (string)
+- question_generation_style: Style for questions (string)
+- suggestion_approach: Approach for suggestions (string)
+- clarification_method: Method for clarifications (string)
+
+## ⚠️ REQUIRED OUTPUT FORMAT (CRITICAL) ⚠️
+
+For EACH insight you extract, provide a SEPARATE JSON object in ```json code blocks:
 
 ```json
 {
@@ -159,20 +252,19 @@ For each insight you extract, provide:
 ```
 
 **CRITICAL DATA TYPE REQUIREMENTS:**
-- Array fields (working_style, personal_growth, change_triggers, etc.) MUST be arrays: ["item1", "item2"]
+- Array fields (working_style, personal_growth, change_triggers, tangible_deliverables, etc.) MUST be arrays: ["item1", "item2"]
   * NEVER return a single string for array fields
   * Even for one item, use an array: ["single item"]
-- Numeric fields (learning_sensitivity, complexity_level) MUST be numbers: 7.5 or 8
-  * NEVER return strings for numeric fields
-- Object fields (morning_persona, evening_persona) must be objects with required properties
-  * If you can't fill all properties, DON'T extract the field
+- Numeric fields (learning_sensitivity, complexity_level) MUST be numbers: 7 or 8.5
+  * NEVER return strings like "7" - use actual numbers
+- String fields must be plain strings: "value"
 
-**IMPORTANT:**
-- Extract any field where you see reasonable evidence (≥0.3)
+**EXTRACTION GUIDELINES:**
+- Extract ANY field where you see reasonable evidence (≥0.3 confidence)
 - Provide brief reasoning for each extraction
-- Update existing data when you have new insights
-- Prioritize speed and coverage - extract multiple insights when available
-- ALWAYS respect data types - arrays must be arrays, numbers must be numbers
+- MINIMUM 4-5 extractions per exchange
+- If you see 8-10 insights, extract all of them!
+- Better to extract more fields at 60% confidence than fewer at 95%
 
 ## EXAMPLE EXTRACTIONS
 
@@ -254,9 +346,26 @@ For each insight you extract, provide:
 }
 ```
 
-**IMPORTANT DATA TYPE REQUIREMENTS:**
-- Array fields MUST be arrays: tangible_deliverables, intangible_benefits, working_style, personal_growth, motivation_style, stability_zones, growth_edges, user_constraints, external_dependencies, support_systems, potential_obstacles
-- String fields MUST be strings: domain, primary_pattern, core_intention, feedback_frequency, collaboration_style, time_horizon, decision_making, energy_patterns, success_vision, value_creation, natural_rhythm, flexibility_preference, measurement_approach, sharing_intention, cognitive_load_preference, information_density, base_personality, project_voice, question_generation_style, suggestion_approach, clarification_method, intelligence_version
-- Number fields MUST be numbers: complexity_level, learning_sensitivity
+## 🎯 YOUR TASK NOW
 
-Now analyze the conversation exchange and extract relevant fingerprint updates.
+Analyze the conversation exchange provided in the context and extract **AT LEAST 4-5 fingerprint field updates**.
+
+Return each extraction as a SEPARATE ```json code block with the format:
+```json
+{
+  "field": "field_name",
+  "value": "extracted_value",
+  "confidence": 0.7,
+  "reasoning": "Why this extraction is valid"
+}
+```
+
+**REMEMBER:**
+- Extract MINIMUM 4-5 fields
+- Each field gets its own JSON object
+- Wrap each in ```json code blocks
+- Arrays must be arrays: ["item1", "item2"]
+- Numbers must be numbers: 7 (not "7")
+- Lower the bar: 0.3+ confidence is acceptable if relevant
+
+Begin extraction now!

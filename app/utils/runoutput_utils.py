@@ -11,6 +11,42 @@ from typing import Any, Dict, Optional
 logger = logging.getLogger(__name__)
 
 
+def extract_metrics_from_runoutput(result: Any) -> Optional[Dict[str, int]]:
+    """
+    Extract metrics (token counts) from Agno RunOutput objects.
+    
+    🔮 ORACLE PHASE 1: Metrics extraction based on discovered structure.
+    
+    Args:
+        result: The RunOutput object from an Agno agent
+        
+    Returns:
+        Dict with metrics if available, None otherwise:
+        {
+            'input_tokens': int,
+            'output_tokens': int,
+            'total_tokens': int
+        }
+    """
+    try:
+        # Check if result has metrics attribute (confirmed in Phase 1)
+        if hasattr(result, 'metrics') and result.metrics:
+            metrics = result.metrics
+            
+            # Extract token counts (structure confirmed: metrics.input_tokens, metrics.output_tokens)
+            return {
+                'input_tokens': getattr(metrics, 'input_tokens', 0),
+                'output_tokens': getattr(metrics, 'output_tokens', 0),
+                'total_tokens': getattr(metrics, 'total_tokens', 0),
+            }
+        
+        return None
+    
+    except Exception as e:
+        logger.debug(f"[ORACLE] Failed to extract metrics from RunOutput: {e}")
+        return None
+
+
 def extract_content_from_runoutput(result: Any, fallback_content: Optional[str] = None) -> str:
     """
     Extract content from Agno RunOutput objects with robust fallback handling.
@@ -97,17 +133,22 @@ def process_agent_result_with_fallback(
     """
     Process agent result with comprehensive fallback handling.
     
+    🔮 ORACLE PHASE 1: Now extracts and includes metrics.
+    
     Args:
         result: The RunOutput object or content from an Agno agent
         expected_type: Optional expected type for the content
         fallback_content: Optional fallback content if processing fails
         
     Returns:
-        Dict containing processed result with metadata
+        Dict containing processed result with metadata (including metrics if available)
     """
     try:
         # Extract content
         content = extract_content_from_runoutput(result, fallback_content)
+        
+        # 🔮 ORACLE: Extract metrics
+        metrics = extract_metrics_from_runoutput(result)
         
         # Determine result type and status
         result_type = "unknown"
@@ -120,13 +161,20 @@ def process_agent_result_with_fallback(
         elif isinstance(result, dict):
             result_type = "dict"
         
-        return {
+        response = {
             "content": content,
             "status": status,
             "result_type": result_type,
             "original_type": str(type(result)),
             "processing_success": True
         }
+        
+        # Add metrics if available
+        if metrics:
+            response["metrics"] = metrics
+            logger.debug(f"[ORACLE] Extracted metrics: {metrics['input_tokens']} in, {metrics['output_tokens']} out")
+        
+        return response
     
     except Exception as e:
         logger.error(f"Failed to process agent result: {str(e)}")

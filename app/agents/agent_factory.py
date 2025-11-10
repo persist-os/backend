@@ -1,78 +1,82 @@
 """
 Agent Factory - Multi-provider agent creation with clean abstractions.
 
+This factory uses a registry pattern to support multiple AI providers.
+Adding new providers is as simple as registering them in model_providers.py.
+
 Usage Examples:
 
     # Google (default)
     agent = create_agent(user_id="user123", agent_type="chat")
     
-    # Azure
+    # Azure with enum (backward compatible)
     config = AgentConfig(
         agent_type="chat",
         provider=ModelProvider.AZURE,
-        azure_api_key="your-key",
-        azure_endpoint="https://your-endpoint.azure.com"
+        model_id="gpt-4o"
     )
     agent = create_agent(user_id="user123", agent_config=config)
     
-    # Custom model
+    # Azure with string (new style)
     config = AgentConfig(
         agent_type="chat",
-        provider=ModelProvider.GOOGLE,
-        model_id="gemini-1.5-pro"
+        provider="azure",
+        model_id="gpt-4o"
     )
     agent = create_agent(user_id="user123", agent_config=config)
 
-Defaults:
-    - Google: gemini-2.0-flash
-    - Azure: gpt-4o
+See model_providers.py for available providers and defaults.
 """
-import json
-from typing import Optional, Union, Dict, Any, List
-from enum import Enum
+from typing import Optional, Union, Dict, Any, AsyncGenerator
+from pydantic import BaseModel
+import logging
 
 from agno.agent import Agent
-from agno.models.google import Gemini
-from agno.models.azure import AzureOpenAI
-from pydantic import BaseModel
-
-from app.config import (
-    GOOGLE_PROJECT_ID,
-    GOOGLE_LOCATION,
-    AZURE_API_KEY,
-    AZURE_ENDPOINT,
-    AZURE_API_VERSION,
-    AZURE_DEPLOYMENT_NAME,
-    AZURE_MODEL_NAME,
+from app.agents.agent_config import ModelProvider, AgentConfig
+from app.agents.agent_invocation import AgentInvocation
+from app.agents.agent_utils import (
+    build_agent_context,
+    build_provider_config,
+    create_model_from_provider_config,
 )
-from app.utility import load_prompt
-from app.agents.gemini_flash_utils import get_gemini_flash_client
-import logging
+from app.agents.agent_builder import build_agent_kwargs
+from app.models.agent_invocation_models import AgentInvocationConfig, AgentInvocationResult, ContextProfile
+from app.agents.model_providers import ProviderConfig
+
 logger = logging.getLogger(__name__)
 
 
-class ModelProvider(str, Enum):
-    """Supported model providers."""
-    GOOGLE = "google"
-    AZURE = "azure"
-
-
-class AgentConfig(BaseModel):
-    """Configuration for agent creation."""
-    agent_type: str
-    provider: ModelProvider = ModelProvider.GOOGLE
-    model_id: Optional[str] = None  # Auto-selected based on provider if None
-    debug_mode: bool = False
-    add_datetime_to_context: bool = True
-    required_prompts: List[str] = ["description", "instructions"]
-    custom_prompts: Optional[Dict[str, str]] = None
-    additional_context: Optional[Dict[str, Any]] = None
-    # Azure-specific configuration
-    azure_api_key: Optional[str] = None
-    azure_endpoint: Optional[str] = None
-    azure_api_version: Optional[str] = None
-    # Optional: allow passing an explicit Azure deployment/model
-    azure_deployment: Optional[str] = None
+def get_provider_credentials(
+    provider_name: Union[str, ModelProvider],
+    model_id: Optional[str] = None
+) -> ProviderConfig:
+    """
+    Resolve provider configuration using the same logic as agent creation.
+    
+    Args:
+        provider_name: Provider identifier (string or ModelProvider enum)
+        model_id: Optional explicit model override
+    
+    Returns:
+        ProviderConfig with credentials and model parameters populated.
+    """
+    normalized_name = provider_name.value if isinstance(provider_name, ModelProvider) else provider_name
+    temp_config = AgentConfig(agent_type="credential_probe", provider=normalized_name, model_id=model_id)
+    
+    return build_provider_config(
+        provider=temp_config.provider,
+        model_id=temp_config.model_id,
+        model_settings=temp_config.model_settings,
+        api_key=temp_config.api_key,
+        endpoint=temp_config.endpoint,
+        api_version=temp_config.api_version,
+        deployment=temp_config.deployment,
+        project_id=temp_config.project_id,
+        location=temp_config.location,
+        aws_access_key=temp_config.aws_access_key,
+        aws_secret_key=temp_config.aws_secret_key,
+        aws_region=temp_config.aws_region,
+    )
 
 
 def create_agent(
@@ -87,21 +91,21 @@ def create_agent(
     **kwargs
 ) -> Agent:
     """
-    Creates a configured agent with the specified provider (Google or Azure).
+    Creates a configured agent with multi-provider support (Google, Azure, Grok, AWS).
     
     Parameters:
-        user_id: User identifier for agent context.
-        session_id: Optional session identifier.
-        user_info: Optional user metadata.
-        agent_type: Agent type for prompt loading (e.g., "chat", "conversation_title").
-        agent_config: Full configuration (takes precedence over agent_type).
-        notepad_context: Current notepad content and title for context.
-        response_model: Optional Pydantic model for structured output.
-        additional_context: Additional context to include in dependencies.
-        **kwargs: Additional parameters passed to Agent constructor.
-
+        user_id: User identifier for agent context
+        session_id: Optional session identifier
+        user_info: Optional user metadata (dict or JSON string)
+        agent_type: Agent type for prompt loading (e.g., "chat", "conversation_title")
+        agent_config: Full configuration (takes precedence over agent_type)
+        notepad_context: Current notepad content and title for context
+        response_model: Optional Pydantic model for structured output
+        additional_context: Additional context to include in dependencies
+        **kwargs: Additional parameters passed to Agent constructor
+    
     Returns:
-        Configured Agno Agent instance.
+        Configured Agno Agent instance
     """
     # Create config from agent_type if not provided
     if agent_config is None:
@@ -110,12 +114,17 @@ def create_agent(
             additional_context=additional_context
         )
     
-    # Load prompts and merge contexts
-    prompts = _load_agent_prompts(agent_config)
+    # MANDATORY: Force add_datetime_to_context=True for ALL agents (no exceptions)
+    agent_config.add_datetime_to_context = True
+    
+    # ALL PROMPTS NOW COME FROM CONVEX - NO .TXT FILE LOADING
+    # Prompts are composed dynamically in AgentInvocation via Universal Prompt System
     merged_context = {**(agent_config.additional_context or {}), **(additional_context or {})}
     
+    logger.info(f"[AgentFactory] Creating agent '{agent_config.agent_type}' - prompts loaded from Convex")
+    
     # Build agent dependencies
-    dependencies = _build_agent_context(
+    dependencies = build_agent_context(
         user_id=user_id,
         session_id=session_id,
         user_info=user_info,
@@ -123,146 +132,342 @@ def create_agent(
         additional_context=merged_context if merged_context else None
     )
     
-    # Create model and build agent
-    return Agent(
-        model=_create_model(agent_config),
+    # Create model using provider registry
+    provider_config = build_provider_config(
+        provider=agent_config.provider,
+        model_id=agent_config.model_id,
+        model_settings=agent_config.model_settings,
+        api_key=agent_config.api_key,
+        endpoint=agent_config.endpoint,
+        api_version=agent_config.api_version,
+        deployment=agent_config.deployment,
+        project_id=agent_config.project_id,
+        location=agent_config.location,
+        aws_access_key=agent_config.aws_access_key,
+        aws_secret_key=agent_config.aws_secret_key,
+        aws_region=agent_config.aws_region,
+    )
+    model = create_model_from_provider_config(agent_config.provider, provider_config)
+    
+    # Build agent kwargs (NO prompts - all from Convex)
+    agent_kwargs = build_agent_kwargs(
+        agent_config=agent_config,
+        model=model,
         user_id=user_id,
         session_id=session_id,
-        description=prompts.get('description', ''),
-        instructions=prompts.get('instructions', ''),
-        debug_mode=agent_config.debug_mode,
-        add_datetime_to_context=agent_config.add_datetime_to_context,
         dependencies=dependencies,
-        output_schema=response_model,
         **kwargs
     )
-
-
-def _load_agent_prompts(agent_config: AgentConfig) -> Dict[str, str]:
-    """Load prompts for the agent based on configuration."""
-    prompts = {}
     
-    for prompt_name in agent_config.required_prompts:
-        prompts[prompt_name] = load_prompt(f"{agent_config.agent_type}/{prompt_name}")
+    logger.info(f"[AGENT_FACTORY] Creating agent with:")
+    logger.info(f"  - Agent Type: {agent_config.agent_type}")
+    logger.info(f"  - Provider: {agent_config.provider}")
+    logger.info(f"  - Model ID: {agent_config.model_id}")
+    logger.info(f"  - Output Schema: {agent_config.output_schema.__name__ if agent_config.output_schema else 'None'}")
+    logger.info(f"  - Add DateTime to Context: {agent_config.add_datetime_to_context} (MANDATORY)")
+    logger.info(f"  - Prompts: Loaded from Convex via Universal Prompt System")
     
-    if agent_config.custom_prompts:
-        prompts.update(agent_config.custom_prompts)
+    # Create agent
+    agent = Agent(**agent_kwargs)
     
-    return prompts
+    # Telemetry is handled by AgentInvocation.execute() for all execution paths
+    # No wrapper needed - usage tracking happens after agent execution completes
+    
+    return agent
 
 
-def _build_agent_context(
+def _get_fallback_config(provider: str, model_id: Optional[str]) -> Optional[Dict[str, str]]:
+    """
+    Get fallback provider and model config.
+    
+    Rules:
+    - If Gemini model fails → fallback to Azure Llama
+    - If Llama model fails → fallback to Google Gemini 2.0 Flash
+    
+    Returns:
+        Dict with "provider" and "model_id" keys, or None if no fallback
+    """
+    model_id_lower = (model_id or "").lower()
+    
+    # If using Gemini → fallback to Azure Llama
+    if "gemini" in model_id_lower or provider.lower() == "google":
+        return {
+            "provider": "azure",
+            "model_id": "llama-4-scout-17b-16e"
+        }
+    
+    # If using Llama → fallback to Google Gemini
+    if "llama" in model_id_lower:
+        return {
+            "provider": "google",
+            "model_id": "gemini-2.0-flash"
+        }
+    
+    # No fallback for other models
+    return None
+
+
+async def run_agent(
+    *,
     user_id: str,
+    input: str,
+    agent_type: str = "chat",
     session_id: Optional[str] = None,
+    stream: bool = False,
+    project_id: Optional[str] = None,
+    widget_id: Optional[str] = None,
+    widget_config: Optional[Dict[str, Any]] = None,
+    operation: Optional[str] = None,
+    template_context: Optional[Dict[str, Any]] = None,
     user_info: Optional[Union[str, Dict[str, Any]]] = None,
     notepad_context: Optional[Dict[str, Any]] = None,
-    additional_context: Optional[Dict[str, Any]] = None
-) -> Dict[str, Any]:
-    """Build the context dictionary for the agent."""
-    context = {"user_id": user_id}
-    
-    if session_id:
-        context["session_id"] = session_id
-    
-    if user_info:
-        if isinstance(user_info, str):
-            # Only try to parse JSON if the string is not empty and looks like JSON
-            if user_info.strip() and user_info.strip().startswith('{'):
-                try:
-                    context["user_info"] = json.loads(user_info)
-                except (json.JSONDecodeError, ValueError):
-                    # If JSON parsing fails, treat as plain text
-                    context["user_info"] = {"raw_text": user_info}
-            else:
-                # Empty string or non-JSON text, treat as plain text
-                context["user_info"] = {"raw_text": user_info}
-        else:
-            context["user_info"] = user_info
-    
-    if notepad_context:
-        context["notepad_context"] = notepad_context
-    
-    if additional_context:
-        context.update(additional_context)
-    
-    return context
-
-
-# Model defaults per provider
-_MODEL_DEFAULTS = {
-    ModelProvider.GOOGLE: "gemini-2.5-flash-lite",
-    ModelProvider.AZURE: "gpt-4o"
-}
-
-
-def _create_google_model(model_id: str):
-    """Create a Gemini model instance."""
-    return Gemini(
-        id=model_id,
-        vertexai=True,
-        project_id=GOOGLE_PROJECT_ID,
-        location=GOOGLE_LOCATION,
-        client=get_gemini_flash_client()
-    )
-
-
-def _create_azure_model(config: AgentConfig):
-    """Create an Azure OpenAI model instance using .env-backed defaults.
-
-    Prefers AgentConfig values when provided; otherwise falls back to app.config globals
-    loaded from .env. The `id`/`azure_deployment` should match your Azure deployment name
-    per docs: https://docs.agno.com/concepts/models/azure-openai
+    provider: Optional[str] = None,
+    model_id: Optional[str] = None,
+    temperature: Optional[float] = None,
+    max_tokens: Optional[int] = None,
+    output_schema: Optional[type[BaseModel]] = None,
+    context_profile: Optional[ContextProfile] = None,
+    post_actions: Optional[list[str]] = None,
+    tools: Optional[list] = None,
+    extract_feedback: bool = False,  # NEW: Extract feedback signals from interaction
+    **kwargs: Any,
+):
     """
-    api_key = config.azure_api_key or AZURE_API_KEY
-    endpoint = config.azure_endpoint or AZURE_ENDPOINT
-    api_version = config.azure_api_version or AZURE_API_VERSION
-
-    # Deployment selection: must be an Azure deployment name
-    # Prefer explicit azure_deployment; fall back to AZURE_DEPLOYMENT_NAME from .env
-    deployment = config.azure_deployment or AZURE_DEPLOYMENT_NAME
-
-    if not api_key or not endpoint:
-        raise ValueError("Azure provider requires AZURE_API_KEY and AZURE_ENDPOINT (loaded from .env)")
-    if not deployment:
-        raise ValueError(
-            "AzureOpenAI requires a deployment name. Set AgentConfig.azure_deployment or AZURE_DEPLOYMENT_NAME in .env."
-        )
-
-    # Log configuration context (no secrets)
-    try:
-        logger.info(
-            f"[AgentFactory] Using Azure OpenAI - endpoint='{endpoint}', deployment='{deployment}', api_version='{api_version}'"
-        )
-    except Exception:
-        pass
-
-    return AzureOpenAI(
-        id=deployment,
-        azure_deployment=deployment,
-        azure_endpoint=endpoint,
-        api_key=api_key,
-        api_version=api_version,
-    )
-
-
-def _create_model(agent_config: AgentConfig):
-    """Create a model instance based on the configured provider."""
-    model_id = agent_config.model_id or _MODEL_DEFAULTS[agent_config.provider]
+    ✨ UNIFIED AGENT EXECUTION - Single entry point for all agent operations.
     
-    if agent_config.provider == ModelProvider.GOOGLE:
-        return _create_google_model(model_id)
-    elif agent_config.provider == ModelProvider.AZURE:
-        return _create_azure_model(agent_config)
-    else:
-        raise ValueError(f"Unsupported provider: {agent_config.provider}")
+    This is the ONE function you need. It handles everything:
+    - Config creation (you don't touch AgentConfig or AgentInvocationConfig)
+    - Prompt blocks (Universal Prompt System)
+    - Streaming or non-streaming
+    - Context enrichment
+    - Execution
+    
+    Usage Examples:
+    
+        # Simple chat (non-streaming)
+        result = await run_agent(
+            user_id="user123",
+            input="Tell me a joke"
+        )
+        logger.info(f"[AgentFactory] Result: {result.run_output.content}")
+        
+        # Streaming chat
+        async for chunk in run_agent(
+            user_id="user123",
+            input="Tell me a story",
+            stream=True
+        ):
+            logger.debug(f"[AgentFactory] SSE chunk: {chunk}")
+        
+        # Widget with Universal Prompt System
+        result = await run_agent(
+            user_id="user123",
+            input="",  # Prompt composed from blocks
+            agent_type="information_check",
+            project_id="proj_123",
+            widget_config={"familyIdentity": {...}},
+            operation="information_check",
+            template_context={"artifacts": [...], "siblings": [...]}
+        )
+        
+        # Custom provider and settings
+        result = await run_agent(
+            user_id="user123",
+            input="Hello",
+            provider="azure",
+            model_id="gpt-4o",
+            temperature=0.7,
+            max_tokens=2048
+        )
+        
+        # Agent with tools (for orchestrator/background agents)
+        from agno.tools import tool
+        
+        @tool
+        async def create_widget(mission: str, project_id: str) -> str:
+            \"\"\"Create a widget with a specific mission.\"\"\"
+            # Implementation
+            return "widget_id"
+        
+        result = await run_agent(
+            user_id="user123",
+            input="Analyze conversation for widget opportunities",
+            agent_type="orchestrator",
+            tools=[create_widget],
+            project_id="proj_123"
+        )
+    
+    Args:
+        user_id: User identifier (REQUIRED)
+        input: User input text (REQUIRED)
+        agent_type: Agent type (default: "chat")
+        session_id: Optional session/conversation ID
+        stream: Enable streaming (returns AsyncGenerator)
+        project_id: Project context for Universal Prompt System
+        widget_id: Widget context for Universal Prompt System
+        widget_config: Widget configuration for Universal Prompt System
+        operation: Operation type for Universal Prompt System
+        template_context: Variables for {{substitution}} in prompts
+        user_info: User context for enrichment
+        notepad_context: Notepad context
+        provider: AI provider (google, azure, grok, aws)
+        model_id: Model identifier
+        temperature: Model temperature
+        max_tokens: Max output tokens
+        output_schema: Pydantic model for structured output
+        context_profile: Context enrichment profile
+        post_actions: Post-processing actions
+        tools: Optional list of tools (functions decorated with @tool) for agent to use
+        telemetry_context: Additional context for post-actions (passed via kwargs)
+        **kwargs: Additional agent parameters
+    
+    Returns:
+        AgentInvocationResult (non-streaming) or AsyncGenerator[str, None] (streaming)
+    """
+    from app.agents.agent_config import AgentConfig, AIModelConfig
+    # Build agent config 
+    agent_config = AgentConfig(
+        agent_type=agent_type,
+        provider=provider or "google",
+        model_id=model_id,
+        output_schema=output_schema,
+        tools=tools,  # Pass tools for orchestrator agents
+        tool_choice="auto" if tools else "none",  # Enable tool calling if tools provided
+        model_settings=AIModelConfig(
+            temperature=temperature,
+            max_tokens=max_tokens
+        ) if (temperature is not None or max_tokens is not None) else None
+    )
+    
+    # MANDATORY: Force add_datetime_to_context=True for ALL agents (no exceptions)
+    agent_config.add_datetime_to_context = True
+    
+    # Build invocation config (Universal Prompt System always enabled)
+    # Extract telemetry_context from kwargs if provided
+    telemetry_context = kwargs.pop('telemetry_context', None)
+    
+    invocation_config = AgentInvocationConfig(
+        user_id=user_id,
+        session_id=session_id,
+        project_id=project_id,
+        widget_id=widget_id,
+        widget_config=widget_config,
+        operation=operation,
+        template_context=template_context,
+        context_profile=context_profile,
+        post_actions=post_actions if post_actions is not None else [],
+        telemetry_context=telemetry_context,  # ✅ Pass telemetry_context for post-actions
+        artifact_type=kwargs.pop('artifact_type', None)  # ✅ Pass artifact_type for artifact-specific prompts
+    )
+    
+    # Create agent
+    # 🔮 ORACLE PHASE 4: Pass project_id/widget_id to create_agent for telemetry
+    agent = create_agent(
+        user_id=user_id,
+        session_id=session_id,
+        user_info=user_info,
+        agent_config=agent_config,  # Tools now passed via agent_config
+        notepad_context=notepad_context,
+        project_id=project_id,  # Explicitly pass for telemetry
+        widget_id=widget_id,    # Explicitly pass for telemetry
+        **kwargs
+    )
+    
+    # Create and execute invocation
+    invocation = AgentInvocation(
+        agent=agent,
+        invocation_config=invocation_config,
+        agent_config=agent_config
+    )
+    
+    # Attempt primary provider with fallback logic
+    try:
+        result = await invocation.execute(input=input, stream=stream)
+        
+        # Extract feedback signals if requested
+        if extract_feedback and not stream and isinstance(result, AgentInvocationResult):
+            from app.services.unified_feedback_service import get_unified_feedback_service
+            
+            unified_feedback_service = get_unified_feedback_service()
+            feedback_signals = await unified_feedback_service.extract_feedback_signals(
+                user_input=input,
+                llm_response=result.run_output.content if hasattr(result.run_output, 'content') else None,
+                explicit_rating=None,
+                user_actions=None
+            )
+            result.feedback_signals = feedback_signals
+        
+        return result
+        
+    except Exception as primary_error:
+        # Get fallback config: Gemini → Llama, Llama → Gemini
+        fallback_config = _get_fallback_config(agent_config.provider, agent_config.model_id)
+        if fallback_config:
+            fallback_provider = fallback_config["provider"]
+            fallback_model_id = fallback_config["model_id"]
+            
+            logger.warning(
+                f"[AgentFactory] Primary model failed ({agent_config.provider}/{agent_config.model_id}), "
+                f"trying fallback: {fallback_provider}/{fallback_model_id} - {str(primary_error)}"
+            )
+            try:
+                # Create fallback agent config with different provider/model
+                fallback_agent_config = AgentConfig(
+                    agent_type=agent_type,
+                    provider=fallback_provider,
+                    model_id=fallback_model_id,
+                    output_schema=output_schema,
+                    tools=tools,
+                    tool_choice="auto" if tools else "none",
+                    add_datetime_to_context=True,
+                    model_settings=agent_config.model_settings
+                )
+                
+                # Create fallback agent
+                fallback_agent = create_agent(
+                    user_id=user_id,
+                    session_id=session_id,
+                    user_info=user_info,
+                    agent_config=fallback_agent_config,
+                    notepad_context=notepad_context,
+                    project_id=project_id,
+                    widget_id=widget_id,
+                    **kwargs
+                )
+                
+                # Execute with fallback
+                fallback_invocation = AgentInvocation(
+                    agent=fallback_agent,
+                    invocation_config=invocation_config,
+                    agent_config=fallback_agent_config
+                )
+                result = await fallback_invocation.execute(input=input, stream=stream)
+                
+                logger.info(
+                    f"[AgentFactory] ✅ Fallback succeeded: {fallback_provider}/{fallback_model_id}"
+                )
+                
+                # Extract feedback signals if requested
+                if extract_feedback and not stream and isinstance(result, AgentInvocationResult):
+                    from app.services.unified_feedback_service import get_unified_feedback_service
+                    unified_feedback_service = get_unified_feedback_service()
+                    feedback_signals = await unified_feedback_service.extract_feedback_signals(
+                        user_input=input,
+                        llm_response=result.run_output.content if hasattr(result.run_output, 'content') else None,
+                        explicit_rating=None,
+                        user_actions=None
+                    )
+                    result.feedback_signals = feedback_signals
+                
+                return result
+            except Exception as fallback_error:
+                logger.error(
+                    f"[AgentFactory] ❌ Fallback also failed: {fallback_provider}/{fallback_model_id} - {str(fallback_error)}"
+                )
+        
+        # No fallback or fallback failed - re-raise original error
+        raise primary_error
 
 
-# Convenience functions for common agent types
-def create_chat_agent(user_id: str, **kwargs) -> Agent:
-    """Create a chat agent with default configuration."""
-    return create_agent(user_id=user_id, agent_type="chat", **kwargs)
 
 
-def create_conversation_title_agent(user_id: str, **kwargs) -> Agent:
-    """Create a conversation title agent."""
-    return create_agent(user_id=user_id, agent_type="conversation_title", **kwargs)

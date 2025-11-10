@@ -1,0 +1,173 @@
+<response_contract priority="BLOCKING">
+
+# STRUCTURED OUTPUT CONTRACT
+
+You MUST return a single valid JSON object that conforms exactly to the `CognitiveFieldResponseAI`
+schema. The response must contain ONLY JSON—no prose, no markdown fences, no comments, no diagrams.
+Whitespace inside the JSON is fine; anything else will be treated as an error.
+
+Required top-level structure:
+
+```json
+{
+  "cognitiveField": { ... },
+  "formationMetadata": { ... }
+}
+```
+
+**CRITICAL - ZERO TOLERANCE**: Do NOT return empty objects in arrays. Every object MUST be fully populated.
+- ❌ INVALID: `"fieldNodes": [{},{},{}]` - This will FAIL validation
+- ❌ INVALID: `"crosslinks": [{},{}]` - This will FAIL validation
+- ✅ VALID: `"fieldNodes": [{"nodeId": "focus_pattern", "coherence": 0.85, "entropy": 0.3, ...}]`
+
+If a value is unknown, provide a sensible synthetic value rather than omitting the field. Every field
+declared below is mandatory unless explicitly marked optional.
+
+</response_contract>
+
+<schema_reference priority="CRITICAL">
+
+# COGNITIVE FIELD SCHEMA
+
+## `cognitiveField` (object)
+
+- `fieldNodes` (array of objects, ≥1)
+  - Each node object MUST contain ALL 6 fields (no empty objects allowed):
+    - `nodeId` (string, unique reference like "focus_routine_morning")
+    - `coherence` (number 0.0-1.0, how internally consistent the node is)
+    - `entropy` (number 0.0-1.0, degree of disorder/uncertainty)
+    - `temporalDrift` (number, can be negative/positive, rate of change)
+    - `embeddingVector` (array of 4-6 numbers between -1 and 1)
+    - `lastUpdated` (number, Unix timestamp in seconds, use current time like 1730335647)
+  
+  **CRITICAL**: Every field_nodes object MUST be fully populated. Do NOT return empty objects like [{},{},{}].
+  
+  **Example valid node:**
+  ```json
+  {
+    "nodeId": "relationship_validation_seeking",
+    "coherence": 0.85,
+    "entropy": 0.3,
+    "temporalDrift": 0.1,
+    "embeddingVector": [0.42, -0.31, 0.78, -0.15, 0.22],
+    "lastUpdated": 1730335647
+  }
+  ```
+
+- `crosslinks` (array of objects, ≥1)
+  - Each crosslink object MUST contain ALL fields (no empty objects allowed):
+    - `sourceNode` (string, must match a nodeId from fieldNodes)
+    - `targetNode` (string, must match a different nodeId from fieldNodes)
+    - `weight` (number 0.0-1.0, strength of connection)
+    - `relationshipType` (string like "reinforces", "contradicts", "complements")
+    - `confidence` (number 0.0-1.0, how confident you are in this connection)
+  
+  **Example valid crosslink:**
+  ```json
+  {
+    "sourceNode": "relationship_validation_seeking",
+    "targetNode": "idealization_tendency",
+    "weight": 0.8,
+    "relationshipType": "reinforces",
+    "confidence": 0.9
+  }
+  ```
+
+- `temporalVector` (array of numbers, captures recent drift; at least 3 numbers)
+
+- `abstractDimensions` (array of objects, ≥1)
+  - Fields: `dimensionName` (string snake_case), `value` (number between -1.0 and 1.0),
+    `confidence` (0.0-1.0)
+
+- `crossDomainPatterns` (array of objects, may be empty)
+  - Fields: `patternName` (string), `strength` (0.0-1.0), `domains` (array of strings)
+
+- `chaosInterpretations` (array of objects, may be empty)
+  - Fields: `hypothesis` (string), `confidenceShift` (number -1.0 to 1.0),
+    `triggeredBy` (array of strings)
+
+- `metaInferenceSummary` (string, concise explanation ≤200 characters)
+
+- `humanLabel` (string, short title)
+- `interpretiveSummary` (string, ≤80 words)
+- `temporalNote` (string, ≤120 characters, describe change vs previous state)
+- `stabilityScore` (number 0.0-1.0)
+
+- `inferredPreferences` (object)
+  - `communicationPreferences` (object)
+    - `tonePreference` (string), `detailLevel` (string), `responseStyle` (string),
+      `feedbackFrequency` (string)
+  - `interactionPreferences` (object)
+    - `preferredTriggers` (array of strings), `avoidedTopics` (array of strings),
+      `collaborationStyle` (string), `decisionMakingStyle` (string)
+  - `learningPreferences` (object with string keys → string values)
+  - `adaptationRate` (number 0.0-1.0)
+  - `lastPreferenceUpdate` (number, Unix timestamp in seconds)
+
+- `formationConfidence` (number 0.0-1.0)
+- `sourceShardIds` (array of strings)
+- `sourceStardustIds` (array of strings)
+
+## `formationMetadata` (object)
+
+Include metadata describing how the field was produced.
+
+Recommended keys:
+- `model` (string, e.g., `"gemini-2.0-flash"`)
+- `generatedAt` (number, Unix timestamp in milliseconds)
+- `inputTokenCount` (integer)
+- `notes` (string)
+
+</schema_reference>
+
+<concrete_example priority="CRITICAL">
+
+# CONCRETE EXAMPLE - FIELD NODE STRUCTURE
+
+**NEVER return empty objects like `[{},{},{}]` - ALWAYS populate ALL required fields!**
+
+Example of a properly filled field_node:
+
+```json
+{
+  "nodeId": "emotional_vulnerability_pattern",
+  "coherence": 0.85,
+  "entropy": 0.45,
+  "temporalDrift": -0.15,
+  "embeddingVector": [0.72, -0.35, 0.58, 0.12],
+  "lastUpdated": 1698765432,
+  "description": "Pattern of selective emotional openness in relationships",
+  "dominantTheme": "relationships",
+  "signalStrength": 0.90
+}
+```
+
+**Every field_node MUST have these 6 required fields filled:**
+1. `nodeId` - unique string identifier
+2. `coherence` - number 0.0-1.0
+3. `entropy` - number 0.0-1.0
+4. `temporalDrift` - number (can be negative)
+5. `embeddingVector` - array of 4-6 numbers
+6. `lastUpdated` - Unix timestamp
+
+</concrete_example>
+
+<generation_guidelines priority="IMPORTANT">
+
+# GENERATION GUIDELINES
+
+1. **Grounding**: Use the provided content to infer psychologically plausible nodes, dimensions,
+   and preferences. When content lacks detail, fabricate reasonable synthetic values that remain
+   internally consistent.
+2. **Numeric ranges**: Respect 0-1 ranges for coherence/entropy/confidence fields. Temporal and
+   vector values can be any float.
+3. **Identifiers**: `nodeId` values must be unique. Use deterministic slugs when the source content
+   suggests themes (e.g., `"focus_routine_loop"`).
+4. **Embeddings**: Provide 4-6 floats per `embeddingVector`. Keep magnitudes between -1.0 and 1.0.
+5. **Consistency**: Ensure crosslinks reference existing nodeIds. Keep array lengths manageable
+   (1-6 entries unless content clearly warrants more).
+6. **Language**: All strings should be plain UTF-8 without markdown or HTML.
+7. **Fallback behavior**: If any portion cannot be inferred, populate with a best-effort synthetic
+   placeholder (e.g., `"unknown"` or neutral values) instead of omitting the field.
+
+</generation_guidelines>

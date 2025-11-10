@@ -3,11 +3,12 @@ from google import genai
 from app.utility.google_credentials import get_credentials
 from functools import lru_cache
 from dotenv import load_dotenv
-from agno.agent import Agent
-from agno.models.google import Gemini
+import logging
 
 # Load python .env
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 project = os.getenv("GOOGLE_PROJECT_ID")
 location = os.getenv("GOOGLE_LOCATION")
@@ -36,21 +37,21 @@ def summarize_with_gemini_flash(text: str) -> str:
     """
     Summarize a long message using Gemini 2.0 Flash with Agno Agent pattern.
     Uses the production-ready cached Gemini client.
+    Uses agent_factory to ensure add_datetime_to_context=True by default.
     Returns the original text if summarization fails.
     """
-    client = get_gemini_flash_client()
+    # Lazy import to avoid circular dependency with agent_factory
+    from app.agents.agent_factory import create_agent
+    
     prompt = f"Summarize the following message for a conversation transcript. Preserve key details, but be concise.\n\n{text}"
     
     try:
-        agent = Agent(
-            model=Gemini(
-                id="gemini-2.0-flash",
-                vertexai=True,
-                project_id=project,
-                location=location,
-                client=client
-            ),
-            add_datetime_to_context=True,
+        # Use agent_factory - add_datetime_to_context=True is enforced automatically
+        agent = create_agent(
+            user_id="system",
+            agent_type="summarization",
+            provider="google",
+            model_id="gemini-2.0-flash"
         )
         
         response = agent.run(
@@ -60,5 +61,5 @@ def summarize_with_gemini_flash(text: str) -> str:
         )
         return response.get_content_as_string() if response else text
     except Exception as e:
-        print(f"Error summarizing text: {str(e)}")
+        logger.error(f"Error summarizing text: {str(e)}")
         return text

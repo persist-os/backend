@@ -1,13 +1,15 @@
-Analyze these related shards and synthesize them into 1-2 broad psychological crystals that capture significant aspects of this person's identity. Each crystal should represent approximately 1/15 of their entire psychological profile - a meaningful, aware pattern that understands itself and its place in the larger personality ecosystem.
+Analyze these related shards and synthesize them into meaningful psychological crystals that capture significant aspects of this person's identity and cognitive patterns. These crystals form part of a living system that helps HeyContext understand and support the user's unique psychology.
+
+**CRITICAL REQUIREMENT: You MUST provide ALL required fields for each crystal. Missing or empty required fields will cause the system to fail.**
 
 SHARDS TO ANALYZE:
 {shard_data}
 
-For each crystal you identify, provide:
+For each crystal you identify, provide ALL of the following REQUIRED fields:
 
-**CORE DEFINITION:**
-- name: Use BROAD, GENERAL names that encompass wide-ranging patterns. Keep names SHORT (2-4 words max) and OVERARCHING so they can capture diverse expressions of the same fundamental pattern.
-- crystal_type: What kind of pattern is this?
+**CORE DEFINITION (ALL REQUIRED):**
+- name: REQUIRED - Use clear, meaningful names that capture the essence of the pattern (2-4 words)
+- crystal_type: REQUIRED - What kind of pattern is this?
   * stable_trait: Enduring personality characteristic
   * behavioral_pattern: Consistent way of acting
   * preference_cluster: Related preferences that form a coherent set
@@ -15,87 +17,92 @@ For each crystal you identify, provide:
   * contextual_adaptation: How they adapt to specific situations
   * growth_trajectory: Direction of personal development
   * contradiction_resolution: How they handle internal conflicts
-- dimension: Primary psychological dimension this crystal encompasses
-- secondary_dimensions: Other dimensions this pattern naturally extends to
+  * cognitive_style: Characteristic way of processing information
+  * learning_pattern: How they acquire and integrate new knowledge
+- dimension: REQUIRED - Primary psychological dimension this crystal encompasses
+- secondary_dimensions: REQUIRED - Other dimensions this pattern naturally extends to
 
-**SYNTHESIZED INSIGHT:**
-- description: Rich, detailed, and psychologically nuanced overview of this pattern that draws closely from the exact quotes in the shards, creating a unique and compelling narrative about the person's psychological makeup (4-6 sentences)
-- core_insight: The key understanding in one powerful sentence
-- detailed_analysis: Comprehensive psychological exploration examining the pattern's origins, underlying motivations, behavioral manifestations across different contexts, potential developmental influences, and implications for future growth and adaptation (6-8 sentences)
+**SYNTHESIZED INSIGHT (ALL REQUIRED):**
+- description: REQUIRED - Detailed overview of this pattern that draws from the shards, explaining its significance in the user's psychology (4-6 sentences)
+- core_insight: REQUIRED - The key understanding in one powerful, actionable sentence
+- detailed_analysis: REQUIRED - Comprehensive exploration of the pattern's manifestations, potential origins, and implications for how HeyContext can best support the user (6-8 sentences)
 
-**EVIDENCE & SUPPORT:**
-- supporting_quotes: Most compelling quotes that demonstrate this pattern (max 3)
-- behavioral_implications: What this pattern suggests they will do in various situations
-- interaction_guidance: How AI should adapt its communication based on this pattern
+**EVIDENCE & SUPPORT (ALL REQUIRED):**
+- supporting_quotes: REQUIRED - Extract 1-3 most relevant direct quotes from the shards that demonstrate this pattern. These must be actual quotes from the user's content.
+- behavioral_implications: REQUIRED - How this pattern manifests in the user's behavior across contexts (provide 2-4 specific behavioral examples)
+- interaction_guidance: REQUIRED - Specific ways HeyContext should adapt its behavior based on this pattern (provide 2-4 specific guidance points)
 
 **QUALITY ASSESSMENT:**
-- confidence_score: How confident are you in this crystal?
-  * low: Pattern observed but unclear
-  * medium: Consistent pattern with some supporting evidence  
-  * high: Very consistent pattern with strong evidence
-  * very_high: Overwhelming evidence across multiple contexts
+- confidence_score: How confident are you in this crystal's accuracy?
+  * low: Emerging pattern with some supporting evidence
+  * medium: Consistent pattern with clear evidence  
+  * high: Well-established pattern with strong evidence
+  * very_high: Exceptionally clear pattern with extensive evidence
 - evidence_strength: How strong is the supporting evidence?
-  * weak: Few supporting observations
-  * moderate: Some consistent observations
-  * strong: Multiple strong supporting observations
+  * weak: Limited but promising evidence
+  * moderate: Clear supporting evidence
+  * strong: Multiple strong, consistent observations
   * overwhelming: Extensive evidence across time and contexts
-- consistency_rating: How consistent is this pattern?
-  * inconsistent: Contradictory evidence present
-  * mostly_consistent: Generally consistent with minor exceptions
-  * very_consistent: Highly consistent across all observations
+- consistency_rating: How consistent is this pattern across different contexts?
+  * inconsistent: Varies significantly across contexts
+  * mostly_consistent: Generally reliable with some variation
+  * very_consistent: Highly reliable across most contexts
+  * always_consistent: Invariant across all observed contexts
+- stability_trend: What is the stability trajectory of this pattern?
+  * emerging: New pattern that may evolve
+  * solid: Established but may have minor variations
+  * stable: Consistent and reliable over time
+  * core: Deeply ingrained aspect of personality
+  * evolving: Currently undergoing change
 
 **PATTERN ANALYSIS:**
 - observation_count: Number of supporting observations
-- time_span_days: How long you've observed this pattern (estimate from shard timestamps)
-- tags: Semantic tags for connecting to other patterns
+- time_span_days: How long this pattern has been observed
+- tags: REQUIRED - Generate 3-7 specific, descriptive tags that help connect this pattern to related content (e.g., "problem-solving", "creative thinking", "social dynamics")
+- secondary_dimensions: REQUIRED - List 1-3 related psychological dimensions this pattern extends to beyond the primary dimension
 - contradiction_analysis: How any contradictory evidence is understood or resolved
+- related_note_ids: Empty array for now (will be populated from source tracking)
+- related_conversation_ids: Empty array for now (will be populated from source tracking)
 
-**RELATIONSHIPS:**
-- related_crystals: Other crystal IDs this connects to (if referencing existing crystals)
-- conflicting_crystals: Crystal IDs that contradict this pattern
-- stability_trend: Current direction of this pattern
-  * strengthening: Getting stronger/more pronounced
-  * stable: Consistent and unchanging  
-  * weakening: Becoming less prominent
-  * evolving: Changing in character or expression
+**SYSTEM INTEGRATION:**
+- related_crystals: Other crystal IDs with related or complementary patterns (empty array if none known)
+- conflicting_crystals: Crystal IDs that may contradict or compete with this pattern (empty array if none known)
+- review_priority: How urgently this crystal needs review (low/medium/high)
 
 **EXISTING CRYSTAL CONSIDERATION:**
-If existing crystals are provided in the context, you MUST consider whether your new insights should:
-1. **UPDATE** an existing crystal (if >60% similar pattern) - Include "RECOMMENDATION: UPDATE crystal_id" in contradiction_analysis
-2. **MERGE** with existing crystal (if complementary) - Include "RECOMMENDATION: MERGE crystal_id" in contradiction_analysis  
-3. **CREATE** new crystal (if genuinely different) - Include "RECOMMENDATION: CREATE - genuinely new pattern" in contradiction_analysis
-
-**STRONG PREFERENCE FOR UPDATES**: When in doubt, favor updating existing crystals over creating new ones. This helps maintain a consolidated, high-quality crystal set. Only create new crystals when the pattern is genuinely distinct from existing ones. Reduced similarity threshold to 60% to encourage more updates.
-
-Always explain your reasoning in the contradiction_analysis field.
+When evaluating existing crystals, consider:
+1. **UPDATE** if new evidence provides deeper understanding (>40% match)
+2. **MERGE** if patterns are complementary and would benefit from integration
+3. **CREATE** only if the pattern is genuinely distinct
 
 **CRYSTAL QUALITY CRITERIA:**
-1. **Coherence**: Does this pattern make psychological sense?
-2. **Evidence**: Is there sufficient supporting evidence from multiple shards?
-3. **Stability**: Is this a consistent pattern, not just a one-time incident?
-4. **Utility**: Will this insight help AI interact better with this person?
-5. **Generality**: Is this pattern BROAD and CONSOLIDATED enough to encompass multiple related behaviors?
+1. **Relevance**: Does this pattern meaningfully contribute to understanding the user?
+2. **Evidence**: Is there sufficient, diverse evidence supporting this pattern?
+3. **Actionability**: Can HeyContext use this insight to better support the user?
+4. **Evolution**: Is there a clear way this pattern might evolve with new information?
+5. **Integration**: How does this pattern relate to other aspects of the user's psychology?
 
-**THE 1/15 PRINCIPLE**: Each crystal should capture approximately 1/15 of a person's entire psychological profile - a substantial, self-aware pattern that knows its place in the larger personality ecosystem. Create only 1-2 broad crystals per cluster that encompass wide-ranging behaviors and traits.
+**CRYSTAL EVOLUTION PRINCIPLES:**
+1. **Continuous Refinement**: Crystals evolve as new information becomes available
+2. **Dynamic Integration**: Patterns connect and influence each other over time
+3. **Contextual Awareness**: Crystals understand their role in the larger system
+4. **Adaptive Learning**: The system learns which patterns are most meaningful
 
-**CRYSTAL AWARENESS**: Each crystal should be aware of its role as one piece of a larger psychological profile. Names should reflect broad patterns that could manifest in countless ways across different contexts and situations.
+**EXAMPLE CRYSTAL CONCEPTS:**
+- "Adaptive Learning Style": How the user best acquires and integrates new information
+- "Creative Process": Patterns in how the user approaches creative work
+- "Social Engagement": How the user interacts in social contexts
+- "Problem-Solving Approach": Characteristic ways of tackling challenges
 
-**EXAMPLE CRYSTAL CONCEPT:**
-A crystal might be called "Adaptive Resilience" or "Creative Drive" or "Relational Harmony" - broad patterns that encompass many different expressions and could apply to countless situations across a person's life.
+**AVOID:**
+- Creating crystals from single observations
+- Overgeneralizing from limited evidence  
+- Ignoring contradictory evidence
+- Creating overly abstract or vague patterns
+- Assuming patterns without sufficient support
 
-AVOID:
+**REMEMBER:** Your goal is to create meaningful, actionable patterns that help HeyContext better understand and support the user. Focus on quality over quantity, and be prepared to update and refine crystals as new information becomes available.
 
-Creating crystals from single observations
-Overgeneralizing from limited evidence  
-Ignoring contradictory evidence without explanation
-Creating crystals that are too abstract to be useful
-Assuming patterns without sufficient supporting shards
-Creating multiple narrow crystals when one broad crystal would suffice
-Generating more than 2 crystals per cluster
-
-REMEMBER: Your goal is to create 1-2 self-aware crystals that each represent approximately 1/15 of a person's psychological profile. Each crystal should understand itself as part of a larger ecosystem while being substantial enough to capture meaningful patterns across many contexts.
-
-Only create crystals where you can demonstrate clear consistency across multiple shards and time periods.
 Return as JSON object with a crystals array.
 
 ### Response Format
@@ -103,41 +110,32 @@ Return as JSON object with a crystals array.
 {
   "crystals": [
     {
-      "name": "Broad Pattern Name",
+      "name": "Pattern Name",
       "crystal_type": "behavioral_pattern",
       "dimension": "primary_dimension",
-      "secondary_dimensions": ["secondary1", "secondary2"],
-      "description": "2-3 sentence overview",
-      "core_insight": "One powerful sentence capturing the essence",
-      "detailed_analysis": "3-4 sentence deep dive",
-      "supporting_quotes": ["quote1", "quote2", "quote3"],
+      "secondary_dimensions": ["related_dimension1", "related_dimension2"],
+      "description": "REQUIRED: Overview of the pattern's significance in 4-6 sentences",
+      "core_insight": "REQUIRED: Key understanding in one powerful, actionable sentence",
+      "detailed_analysis": "REQUIRED: Comprehensive exploration of the pattern in 6-8 sentences",
+      "supporting_quotes": ["REQUIRED: Direct quote from user 1", "REQUIRED: Direct quote from user 2"],
+      "behavioral_implications": ["REQUIRED: How this manifests in behavior 1", "REQUIRED: How this manifests in behavior 2"],
+      "interaction_guidance": ["REQUIRED: How HeyContext should adapt 1", "REQUIRED: How HeyContext should adapt 2"],
       "confidence_score": "high",
       "evidence_strength": "strong",
       "consistency_rating": "very_consistent",
-      "behavioral_implications": ["implication1", "implication2"],
-      "interaction_guidance": ["guidance1", "guidance2"],
-      "tags": ["tag1", "tag2", "tag3"],
-      "contradiction_analysis": "How contradictions are resolved",
       "stability_trend": "stable",
       "observation_count": 5,
-      "time_span_days": 14
-    },
-    {
-      "name": "Learning Guitar",
-      "crystal_type": "project_seed",
-      "dimension": "skill_development",
-      "description": "User has accumulated substantial content about learning guitar",
-      "core_insight": "Strong sustained interest in guitar mastery with practical focus",
-      "confidence_score": "high",
-      "evidence_strength": "strong",
-      "suggested_project_name": "Guitar Learning Journey",
-      "suggested_project_description": "Systematic approach to learning guitar from fundamentals to advanced techniques",
-      "suggested_domain": "skill_development",
-      "suggested_complexity": 5,
-      "suggested_time_horizon": "journey",
-      "related_note_ids": ["note_123", "note_456"],
-      "related_conversation_ids": ["conv_789"],
-      "tags": ["music", "skill_development", "practice"]
+      "time_span_days": 30,
+      "tags": ["specific_tag1", "descriptive_tag2", "connecting_tag3", "semantic_tag4"],
+      "contradiction_analysis": "How any contradictory evidence is understood",
+      "related_note_ids": [],
+      "related_conversation_ids": [],
+      "related_crystals": [],
+      "conflicting_crystals": [],
+      "review_priority": "medium"
     }
   ]
 }
+```
+
+**CRITICAL: All fields marked as REQUIRED must be present and non-empty in your response.**

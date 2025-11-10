@@ -1,12 +1,12 @@
 """
 Semantic Drift Calculator - Measures knowledge graph changes over time.
 
-Computes drift score (0-1) that indicates how much a user's crystal network
+Computes drift score (0-1) that indicates how much a user's cognitive field network
 has changed since the last intelligence analysis. Used by MAB to decide
 whether to trigger new analysis.
 
 Drift Factors:
-1. Composition drift - crystal ID changes (Jaccard distance)
+1. Composition drift - cognitive field ID changes (Jaccard distance)
 2. Centroid drift - embedding space changes (cosine distance) 
 3. Topic drift - dimension distribution changes
 4. Activity drift - formation velocity
@@ -21,6 +21,7 @@ Best Practices:
 import logging
 from typing import List, Optional, Dict, Any, Tuple
 import numpy as np
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ async def compute_semantic_drift(user_id: str) -> float:
     Compute semantic drift (0-1) for user's knowledge graph.
     
     Combines multiple drift metrics:
-    1. Composition drift (crystal ID changes)
+    1. Composition drift (cognitive field ID changes)
     2. Centroid drift (embedding changes) 
     3. Topic drift (dimension changes)
     4. Activity drift (formation rate)
@@ -42,46 +43,48 @@ async def compute_semantic_drift(user_id: str) -> float:
         float: 0 = no change, 1 = complete change
     """
     from app.convex_toolkit.api.intelligence_convex import get_user_intelligence_config
-    from app.convex_toolkit.api.crystal_convex import get_crystals
+    from app.convex_toolkit.api.cognitive_convex import get_all_cognitive_fields
+    
+    user_hash = sanitize_user_id_for_log(user_id)
     
     # Get last analysis baseline
     config_response = await get_user_intelligence_config(user_id)
     
     if not config_response.get("success"):
-        logger.info(f"[DRIFT] No config for user {user_id}, returning max drift (first analysis)")
+        logger.info(f"[DRIFT] No config for user {user_hash}, returning max drift (first analysis)")
         return 1.0
     
     config = config_response.get("data", {})
     last_snapshot = config.get("last_analysis_snapshot")
     
     if not last_snapshot:
-        logger.info(f"[DRIFT] No baseline for user {user_id}, returning max drift (first analysis)")
+        logger.info(f"[DRIFT] No baseline for user {user_hash}, returning max drift (first analysis)")
         return 1.0
     
-    # Get current crystals
-    crystals_response = await get_crystals(user_id, limit=1000)
+    # Get current cognitive fields
+    fields_response = await get_all_cognitive_fields(user_id, limit=1000)
     
-    if not crystals_response.get("success"):
-        logger.warning(f"[DRIFT] Failed to get crystals for user {user_id}")
+    if not fields_response.get("success"):
+        logger.warning(f"[DRIFT] Failed to get cognitive fields for user {user_hash}")
         return 0.5  # Neutral drift on error
     
-    current_crystals = crystals_response.get("data", [])
+    current_fields = fields_response.get("data", [])
     
-    if not current_crystals:
-        logger.info(f"[DRIFT] No crystals for user {user_id}, returning 0 drift")
+    if not current_fields:
+        logger.info(f"[DRIFT] No cognitive fields for user {user_hash}, returning 0 drift")
         return 0.0
     
     # Extract snapshot data
-    old_crystal_ids = last_snapshot.get("crystal_ids", [])
+    old_field_ids = last_snapshot.get("field_ids", [])
     old_centroid = last_snapshot.get("semantic_centroid")
     old_topics = last_snapshot.get("topics", [])
-    old_crystal_count = last_snapshot.get("crystal_count", 0)
+    old_field_count = last_snapshot.get("field_count", 0)
     
     # Compute individual drifts
-    composition = compute_composition_drift(old_crystal_ids, current_crystals)
-    centroid = compute_centroid_drift(old_centroid, current_crystals)
-    topic = compute_topic_drift(old_topics, current_crystals)
-    activity = compute_activity_drift(old_crystal_count, len(current_crystals))
+    composition = compute_composition_drift(old_field_ids, current_fields)
+    centroid = compute_centroid_drift(old_centroid, current_fields)
+    topic = compute_topic_drift(old_topics, current_fields)
+    activity = compute_activity_drift(old_field_count, len(current_fields))
     
     # Weighted combination
     # Centroid drift is most important (actual semantic change)
@@ -95,7 +98,7 @@ async def compute_semantic_drift(user_id: str) -> float:
     )
     
     logger.info(
-        f"[DRIFT] User {user_id}: comp={composition:.3f}, "
+        f"[DRIFT] User {user_hash}: comp={composition:.3f}, "
         f"cent={centroid:.3f}, topic={topic:.3f}, activity={activity:.3f}, "
         f"total={drift:.3f}"
     )
@@ -105,15 +108,15 @@ async def compute_semantic_drift(user_id: str) -> float:
 
 def compute_composition_drift(
     old_ids: List[str], 
-    current_crystals: List[Dict[str, Any]]
+    current_fields: List[Dict[str, Any]]
 ) -> float:
     """
-    Jaccard distance between crystal sets.
+    Jaccard distance between cognitive field sets.
     
-    Measures how much the set of crystals has changed.
-    0 = same crystals, 1 = completely different crystals
+    Measures how much the set of cognitive fields has changed.
+    0 = same fields, 1 = completely different fields
     """
-    current_ids = [c.get("_id") for c in current_crystals if c.get("_id")]
+    current_ids = [f.get("_id") for f in current_fields if f.get("_id")]
     
     old_set = set(old_ids)
     new_set = set(current_ids)
@@ -145,7 +148,7 @@ def compute_composition_drift(
 
 def compute_centroid_drift(
     old_centroid: Optional[List[float]],
-    current_crystals: List[Dict[str, Any]]
+    current_fields: List[Dict[str, Any]]
 ) -> float:
     """
     Cosine distance between embedding centroids.
@@ -159,16 +162,16 @@ def compute_centroid_drift(
         logger.debug("[DRIFT:CENTROID] No old centroid, returning neutral")
         return 0.5
     
-    # Extract embeddings from current crystals
+    # Extract embeddings from current cognitive fields
     embeddings = []
-    for c in current_crystals:
-        embedding = c.get("embedding")
+    for f in current_fields:
+        embedding = f.get("embedding")
         if embedding and isinstance(embedding, (list, np.ndarray)):
             if isinstance(embedding, list) and len(embedding) > 0:
                 embeddings.append(embedding)
     
     if not embeddings:
-        logger.debug("[DRIFT:CENTROID] No embeddings in current crystals")
+        logger.debug("[DRIFT:CENTROID] No embeddings in current cognitive fields")
         return 0.5
     
     # Compute current centroid
@@ -201,17 +204,17 @@ def compute_centroid_drift(
 
 def compute_topic_drift(
     old_topics: List[str], 
-    current_crystals: List[Dict[str, Any]]
+    current_fields: List[Dict[str, Any]]
 ) -> float:
     """
     Topic distribution drift.
     
-    Measures changes in the dimensions/topics of crystals.
+    Measures changes in the dimensions/topics of cognitive fields.
     0 = same topic mix, 1 = completely different topics
     """
     current_topics = []
-    for c in current_crystals:
-        dimension = c.get("dimension")
+    for f in current_fields:
+        dimension = f.get("dimension")
         if dimension:
             current_topics.append(dimension)
     
@@ -241,7 +244,7 @@ def compute_activity_drift(
     new_count: int
 ) -> float:
     """
-    Activity drift based on crystal count changes.
+    Activity drift based on cognitive field count changes.
     
     Rapid growth indicates high activity and potential drift.
     0 = stable count, 1 = rapid growth/shrinkage
@@ -265,7 +268,7 @@ def compute_activity_drift(
 
 async def create_analysis_snapshot(
     user_id: str,
-    crystals: List[Dict[str, Any]]
+    fields: List[Dict[str, Any]]
 ) -> Dict[str, Any]:
     """
     Create snapshot of current state for future drift calculation.
@@ -275,27 +278,27 @@ async def create_analysis_snapshot(
     
     Args:
         user_id: User ID
-        crystals: Current crystals
+        fields: Current cognitive fields
     
     Returns:
         Snapshot dict to store in intelligence config
     """
     import time
     
-    # Extract crystal IDs
-    crystal_ids = [c.get("_id") for c in crystals if c.get("_id")]
+    # Extract field IDs
+    field_ids = [f.get("_id") for f in fields if f.get("_id")]
     
     # Extract topics/dimensions
     topics = list(set(
-        c.get("dimension") 
-        for c in crystals 
-        if c.get("dimension")
+        f.get("dimension") 
+        for f in fields 
+        if f.get("dimension")
     ))
     
     # Compute centroid if embeddings available
     embeddings = []
-    for c in crystals:
-        embedding = c.get("embedding")
+    for f in fields:
+        embedding = f.get("embedding")
         if embedding and isinstance(embedding, (list, np.ndarray)):
             if isinstance(embedding, list) and len(embedding) > 0:
                 embeddings.append(embedding)
@@ -308,16 +311,17 @@ async def create_analysis_snapshot(
             logger.warning(f"[DRIFT] Error computing centroid for snapshot: {e}")
     
     snapshot = {
-        "crystal_ids": crystal_ids,
-        "crystal_count": len(crystals),
+        "field_ids": field_ids,
+        "field_count": len(fields),
         "topics": topics,
         "semantic_centroid": centroid,
         "snapshot_timestamp": int(time.time() * 1000),
     }
     
+    user_hash = sanitize_user_id_for_log(user_id)
     logger.info(
-        f"[DRIFT] Created snapshot for user {user_id}: "
-        f"{len(crystal_ids)} crystals, {len(topics)} topics, "
+        f"[DRIFT] Created snapshot for user {user_hash}: "
+        f"{len(field_ids)} cognitive fields, {len(topics)} topics, "
         f"centroid={'yes' if centroid else 'no'}"
     )
     

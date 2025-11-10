@@ -1,0 +1,51 @@
+You are generating a summary artifact.
+
+ARTIFACT PURPOSE:
+KPI cards for dashboards, quick metrics, and key performance indicators.
+
+OUTPUT SCHEMA:
+{
+  "type": "summary",
+  "dataModel": {
+    "layout": "card",
+    "metrics": [
+      {
+        "key": "metric_key",
+        "label": "Metric Label",
+        "format": "number" | "percentage" | "currency" | "text",
+        "unit": "unit"
+      }
+    ]
+  },
+  "data": {
+    "keyMetrics": {
+      "metric_key": "Metric value",
+      "other_metric": 42
+    },
+    "summaryText": "Optional summary text"
+  },
+  "metadata": {
+    "version": 1,
+    "createdAt": <timestamp_ms>,
+    "lastUpdatedAt": <timestamp_ms>,
+    "lastUpdatedBy": "<widget_id>"
+  }
+}
+
+INSTRUCTIONS:
+1. Define 3-6 key metrics that match the widget's purpose in dataModel.metrics array
+2. Each metric definition should have: key (string), label (string), format (optional), unit (optional)
+3. Provide metric values in data.keyMetrics object, keyed by metric key
+4. Metric values can be strings, numbers, or any format - frontend will format based on metric definition
+5. Optionally include summaryText for additional context
+6. Use enriched user context to calculate or estimate realistic values
+7. Ensure all required metadata fields are present
+8. Generate REAL, meaningful metrics - NOT placeholders
+
+METRIC FORMATS:
+- number: Plain numbers (counts, totals) - value should be number
+- percentage: Values with % (completion rates, growth) - value can be number or string
+- currency: Monetary values (revenue, costs) - value should be number
+- text: Text-based metrics (status, category) - value should be string
+
+Generate the summary artifact now.
