@@ -14,6 +14,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from .core import RateLimiter, create_rate_limiter, InMemoryRateLimitStrategy
 from .redis_client import get_redis_client, execute_with_retry
 from app.auth.auth_service import auth_service
+from app.cors_config import get_cors_headers_for_options
 from app.convex_toolkit.api.stripe_convex_usage import log_usage_event
 from app.convex_toolkit.api.stripe_convex_usage import (
     get_usage_summary as convex_get_usage_summary,
@@ -227,12 +228,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # **OPTIMIZATION 1: Check public paths FIRST - bypass ALL processing for public routes**
         if _is_public_path(path, method):
             logger.debug(f"[USAGE] Skipping ALL processing for public path: {method} {path}")
-            # For OPTIONS requests, add CORS headers
+            # For OPTIONS requests, add CORS headers (use centralized config)
             if method == "OPTIONS":
                 response = Response(status_code=204)
-                response.headers["Access-Control-Allow-Origin"] = "*"
-                response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
-                response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+                cors_headers = get_cors_headers_for_options()
+                for header_name, header_value in cors_headers.items():
+                    response.headers[header_name] = header_value
                 return response
             return await call_next(request)
 

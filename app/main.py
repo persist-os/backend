@@ -379,23 +379,19 @@ app = FastAPI(
 setup_docs(app)
 
 
-# --- CORS Configuration ---
-origins = [
-    "http://localhost:8080", "http://127.0.0.1:8080",
-    "http://localhost:3000", "http://127.0.0.1:3000",
-    "http://localhost:8000", "http://127.0.0.1:8000",
-    "https://content-backend-216038426364.us-central1.run.app",
-    "https://content-backend-216038426364.us-west1.run.app",
-    "https://content-backend-216038426364.us-east1.run.app",
-    "https://backend.hicontent.co", 
-    "http://backend.hicontent.co", 
-    "backend.hicontent.co",
-    "https://www.heycontent.co", "http://www.heycontent.co",
-    "https://www.heycontext.co", "http://www.heycontext.co",
-    "https://heycontext.co", "http://heycontext.co",
-    # Allow all origins in development mode for easier testing
-    #"*"
-]
+# --- CORS Configuration (Centralized) ---
+from app.cors_config import (
+    CORS_ALLOWED_ORIGINS,
+    CORS_ALLOWED_METHODS,
+    CORS_ALLOWED_HEADERS,
+    CORS_EXPOSED_HEADERS,
+    CORS_ALLOW_CREDENTIALS,
+    CORS_MAX_AGE,
+    validate_cors_config
+)
+
+# Validate CORS config at startup (raises ValueError if invalid)
+validate_cors_config()
 
 is_production = os.getenv("ENVIRONMENT", "development").lower() == "production"
 
@@ -412,12 +408,12 @@ if is_production:
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["*"],
-    max_age=3600
+    allow_origins=CORS_ALLOWED_ORIGINS,
+    allow_credentials=CORS_ALLOW_CREDENTIALS,
+    allow_methods=CORS_ALLOWED_METHODS,
+    allow_headers=CORS_ALLOWED_HEADERS,
+    expose_headers=CORS_EXPOSED_HEADERS,
+    max_age=CORS_MAX_AGE
 )
 
 # Add middleware to handle CORS on error responses (like 413)
@@ -431,7 +427,7 @@ class CORSErrorMiddleware(BaseHTTPMiddleware):
             # If it's an error status, ensure CORS headers are present
             if response.status_code >= 400:
                 origin = request.headers.get("origin")
-                if origin and origin in origins:
+                if origin and origin in CORS_ALLOWED_ORIGINS:
                     response.headers["Access-Control-Allow-Origin"] = origin
                     response.headers["Access-Control-Allow-Credentials"] = "true"
             return response
@@ -439,7 +435,7 @@ class CORSErrorMiddleware(BaseHTTPMiddleware):
             # If an exception occurs, return error with CORS headers
             origin = request.headers.get("origin", "")
             headers = {}
-            if origin in origins:
+            if origin in CORS_ALLOWED_ORIGINS:
                 headers["Access-Control-Allow-Origin"] = origin
                 headers["Access-Control-Allow-Credentials"] = "true"
             return StarletteResponse(
