@@ -84,7 +84,6 @@ async def batch_sync_worker(redis_client: redis.Redis, shutdown_event: asyncio.E
     LOCK_TTL = BATCH_SYNC_INTERVAL + 10  # seconds
     import uuid
     lock_id = str(uuid.uuid4())
-    import aioredis
     while True:
         try:
             # Acquire lock (simple advisory lock)

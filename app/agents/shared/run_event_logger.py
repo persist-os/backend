@@ -349,6 +349,7 @@ def _persist_events_async(events: List[AgnoRunEvent]) -> None:
                 logger.warning(f"[ORACLE] ❌ Event persistence failed: {e}")
     
     try:
+        from app.utility.async_task_manager import safe_create_task
         safe_create_task(
             _persist_with_semaphore(),
             task_name="event_persistence",
