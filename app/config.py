@@ -54,7 +54,9 @@ def set_up():
     GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET").replace('"','') if os.getenv("GOOGLE_CLIENT_SECRET") else None
     
     # Google Cloud Redis configuration
-    REDIS_HOST = os.getenv("REDIS_HOST", "10.70.222.107")  # Direct VPC IP
+    # Default to localhost for local dev, VPC IP for Cloud Run
+    default_redis_host = "10.70.222.107" if IS_CLOUD_RUN else "localhost"
+    REDIS_HOST = os.getenv("REDIS_HOST", default_redis_host)
     REDIS_PORT = os.getenv("REDIS_PORT", "6379")
     
     # Automatically disable Redis in local environments
@@ -63,7 +65,9 @@ def set_up():
     REDIS_ENABLED = os.getenv("REDIS_ENABLED", default_redis_enabled).lower() == "true"
     
     # New Redis settings for better Google Cloud Run compatibility
-    REDIS_MAX_CONNECTIONS = int(os.getenv("REDIS_MAX_CONNECTIONS", "10"))
+    # Reduce connection pool size for Cloud Run (5 vs 10) for efficiency
+    default_max_connections = "5" if IS_CLOUD_RUN else "10"
+    REDIS_MAX_CONNECTIONS = int(os.getenv("REDIS_MAX_CONNECTIONS", default_max_connections))
     REDIS_TIMEOUT = float(os.getenv("REDIS_TIMEOUT", "3.0"))
     REDIS_RETRY_LIMIT = int(os.getenv("REDIS_RETRY_LIMIT", "2"))
     REDIS_POOL_TIMEOUT = float(os.getenv("REDIS_POOL_TIMEOUT", "5.0"))

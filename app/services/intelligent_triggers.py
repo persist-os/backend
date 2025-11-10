@@ -62,8 +62,8 @@ class IntelligentTrigger:
                 # Check 1: Time-based rate limit (Redis)
                 redis_key = f"orchestration_last:{project_id}"
                 
-                async def check_redis_limit(redis_client):
-                    last_orchestration = await redis_client.get(redis_key)
+                async def check_redis_limit(client):
+                    last_orchestration = await client.get(redis_key)
                     if last_orchestration:
                         # Check if 5 minutes have passed
                         last_time = float(last_orchestration)
@@ -85,7 +85,7 @@ class IntelligentTrigger:
                 
                 redis_client = await get_redis_client()
                 if redis_client:
-                    should_continue = await execute_with_retry(check_redis_limit)
+                    should_continue = await execute_with_retry(check_redis_limit, client=redis_client)
                     if not should_continue:
                         return False
                 else:
@@ -144,9 +144,9 @@ class IntelligentTrigger:
             redis_key = f"orchestration_last:{project_id}"
             current_time = time.time()
             
-            async def set_redis_record(redis_client):
+            async def set_redis_record(client):
                 # Set with 1 hour TTL (safety valve)
-                await redis_client.setex(
+                await client.setex(
                     redis_key,
                     3600,  # 1 hour = 3600 seconds
                     str(current_time)
@@ -154,7 +154,7 @@ class IntelligentTrigger:
             
             redis_client = await get_redis_client()
             if redis_client:
-                await execute_with_retry(set_redis_record)
+                await execute_with_retry(set_redis_record, client=redis_client)
                 logger.debug(
                     f"[IntelligentTrigger] 📝 Recorded orchestration - project: {project_id}"
                 )
@@ -196,15 +196,15 @@ class IntelligentTrigger:
             # Get last orchestration time
             redis_key = f"orchestration_last:{project_id}"
             
-            async def get_last_time(redis_client):
-                last_time = await redis_client.get(redis_key)
+            async def get_last_time(client):
+                last_time = await client.get(redis_key)
                 return float(last_time) if last_time else None
             
             redis_client = await get_redis_client()
             last_orchestration_time = None
             
             if redis_client:
-                last_orchestration_time = await execute_with_retry(get_last_time)
+                last_orchestration_time = await execute_with_retry(get_last_time, client=redis_client)
             
             # If no last orchestration, return high number to allow first run
             if not last_orchestration_time:

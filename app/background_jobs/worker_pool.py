@@ -98,13 +98,19 @@ class AsyncWorker:
         """
         self.running = True
         logger.info(f"[WORKER-{self.worker_id}] Started")
+        logger.info(f"[WORKER-{self.worker_id}] Entering main loop...")
         
         while self.running:
             try:
+                logger.debug(f"[WORKER-{self.worker_id}] Calling consume_next_job...")
                 job = await self.queue.consume_next_job(self.worker_id)
+                logger.debug(f"[WORKER-{self.worker_id}] consume_next_job returned: {job is not None}")
                 
                 if job:
                     await self._execute_job(job)
+                else:
+                    # No job available - brief sleep to prevent busy-waiting
+                    await asyncio.sleep(1)
                     
             except asyncio.CancelledError:
                 logger.info(f"[WORKER-{self.worker_id}] Cancelled")
