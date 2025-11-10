@@ -145,7 +145,7 @@ class ChatAPIService:
             
             # Generate embedding for the conversation (fire-and-forget)
             try:
-                from app.agents.shared_services.embedding_service import generate_content_embedding
+                from app.utility.async_task_manager import safe_create_task
                 
                 conversation_id = result.get('session_id') or request.session_id
                 
@@ -154,14 +154,18 @@ class ChatAPIService:
 
 Assistant: {result.get('response')}"""
                 
-                asyncio.create_task(generate_content_embedding(
-                    user_id=request.user_id,
-                    content_id=conversation_id,
-                    content_type="conversation",
-                    title=f"Conversation {conversation_id[:8]}" if conversation_id else "New Conversation",
-                    content=conversation_text,
-                    store_in_db=True
-                ))
+                safe_create_task(
+                    generate_content_embedding(
+                        user_id=request.user_id,
+                        content_id=conversation_id,
+                        content_type="conversation",
+                        title=f"Conversation {conversation_id[:8]}" if conversation_id else "New Conversation",
+                        content=conversation_text,
+                        store_in_db=True
+                    ),
+                    task_name="embedding_generation_conversation",
+                    logger_instance=logger
+                )
             except Exception as embed_error:
                 logger.warning(f"[ChatAPIService] Failed to trigger embedding: {embed_error}")
                 # Don't fail the request if embedding fails

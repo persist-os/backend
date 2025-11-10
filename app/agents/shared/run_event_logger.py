@@ -306,14 +306,17 @@ def _log_tool_calls_async(run_output: RunOutput, telemetry_context: Optional[Dic
     
     # Schedule tracking task (fire-and-forget, non-blocking)
     try:
-        asyncio.create_task(
+        from app.utility.async_task_manager import safe_create_task
+        safe_create_task(
             tool_call_tracker.track_tool_calls(
                 user_id=user_id,
                 agent_type=agent_type,
                 run_id=run_id,
                 session_id=session_id,
                 tool_calls=run_output.tool_calls,
-            )
+            ),
+            task_name="tool_call_tracking",
+            logger_instance=logger
         )
         logger.debug(f"[ORACLE] Scheduled tool call tracking: {len(run_output.tool_calls)} tools | {agent_type}")
     except Exception as e:
@@ -346,7 +349,12 @@ def _persist_events_async(events: List[AgnoRunEvent]) -> None:
                 logger.warning(f"[ORACLE] ❌ Event persistence failed: {e}")
     
     try:
-        asyncio.create_task(_persist_with_semaphore())
+        from app.utility.async_task_manager import safe_create_task
+        safe_create_task(
+            _persist_with_semaphore(),
+            task_name="event_persistence",
+            logger_instance=logger
+        )
         logger.debug(f"[ORACLE] 📝 Scheduled persistence of {len(events)} AgnoRunEvents")
     except Exception as e:
         # Non-blocking: Don't fail if persistence can't be scheduled
