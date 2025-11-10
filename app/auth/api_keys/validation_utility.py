@@ -35,7 +35,12 @@ REDIS_SHORT_TIMEOUT = 2.0  # Short timeout for Redis operations to fail fast
 async def validate_api_key_with_cache(api_key: str, force_validation: bool = False) -> Tuple[bool, Optional[Dict[str, Any]]]:
     """
     Validates an API key using Redis cache first, then Convex as fallback.
+    
+    Uses context_cache_service pattern for consistent caching (Gold Standard).
     """
+    # Import here to avoid circular import (context_cache_service -> redis_client -> middleware -> auth_service -> validation_utility)
+    from app.services.context_cache_service import context_cache_service
+    
     if not api_key:
         logger.warning("❌ Empty API key provided")
         return False, None
@@ -44,115 +49,68 @@ async def validate_api_key_with_cache(api_key: str, force_validation: bool = Fal
     key_prefix = api_key[:8] if len(api_key) >= 8 else api_key
 
     # Use hash of full API key for lookups and tracking (privacy-respecting and precise)
-    from app.auth.api_keys.generate import hash_api_key
     api_key_hash = hash_api_key(api_key)
-    short_hash = api_key_hash[:8]
-
-    redis_cache_checked = False
-    redis_client = None
+    cache_key = f"apikey:{api_key_hash}"
     
-    # Try to get Redis client with timeout
-    try:
-        redis_client_task = get_redis_client()
-        redis_client = await asyncio.wait_for(redis_client_task, timeout=REDIS_SHORT_TIMEOUT)
-    except asyncio.TimeoutError:
-        logger.warning("⏱️ Timeout getting Redis client, skipping cache check")
-        redis_client = None
-    except Exception as e:
-        logger.error(f"💥 Error getting Redis client: {str(e)}")
-        redis_client = None
-
-    # Try cache check if we have a client and not forcing validation
-    if redis_client and not force_validation:
-        try:
-            cache_key = f"{API_KEY_CACHE_PREFIX}{api_key_hash}"
-            logger.debug(f"🔍 Checking Redis cache for key: {cache_key}")
-            
-            # Get from cache with timeout
+    # Skip cache if forcing validation
+    if force_validation:
+        logger.debug(f"Force validation - skipping cache (prefix: {key_prefix})")
+        is_valid, key_data = await validate_api_key_direct(api_key)
+        
+        # Update cache with fresh result if valid
+        if is_valid and key_data:
             try:
-                get_task = redis_client.get(cache_key)
-                cached_status = await asyncio.wait_for(get_task, timeout=REDIS_SHORT_TIMEOUT)
-                redis_cache_checked = True
-                
-                # Convert bytes to string if needed
-                if cached_status is not None and isinstance(cached_status, (bytes, bytearray)):
-                    cached_status = cached_status.decode("utf-8")
-                
-                if cached_status is not None:
-                    if cached_status == "invalid":
-                        logger.debug(f"❌ API key found in Redis cache as invalid (prefix: {key_prefix})")
-                        return False, None
-                    try:
-                        key_data = json.loads(cached_status)
-                        if isinstance(key_data, dict) and key_data.get("user_id"):
-                            user_hash = sanitize_user_id_for_log(key_data['user_id'])
-                            logger.info(f"✅ API key validated from Redis cache for user {user_hash}")
-                            return True, key_data
-                        else:
-                            logger.warning(f"⚠️ Invalid data format in Redis cache: {cached_status}")
-                            # Mark cache check as unsuccessful so we try Convex
-                            redis_cache_checked = False
-                    except json.JSONDecodeError:
-                        logger.warning(f"⚠️ Failed to decode JSON from Redis cache: {cached_status}")
-                        # Mark cache check as unsuccessful so we try Convex
-                        redis_cache_checked = False
-                else:
-                    logger.debug("ℹ️ Key not found in Redis cache")
-                    # Key not found - mark cache check as unsuccessful so we try Convex
-                    redis_cache_checked = False
-            except asyncio.TimeoutError:
-                logger.error(f"⏱️ Redis cache check timed out after {REDIS_SHORT_TIMEOUT}s")
-                # Continue to Convex validation as fallback
-            except Exception as redis_error:
-                logger.error(f"💥 Redis cache check failed: {str(redis_error)}")
-                # Continue to Convex validation as fallback
-        except Exception as e:
-            logger.error(f"💥 Error during Redis cache flow: {str(e)}")
-            # Will continue to Convex validation as fallback
-
-    # If not in cache, cache check failed, or force validation, check with Convex
-    if not redis_cache_checked or force_validation:
-        logger.debug(f"Validating API key with Convex (prefix: {key_prefix})")
-        try:
-            is_valid, key_data = await validate_api_key_direct(api_key)
-            
-            # If successful, try to update Redis cache (don't block on errors)
-            if is_valid and key_data and redis_client:
-                try:
-                    cache_key = f"{API_KEY_CACHE_PREFIX}{api_key_hash}"
-                    cache_data = json.dumps(key_data)
-                    
-                    # Simple direct set with timeout
-                    try:
-                        # Direct Redis operation with timeout
-                        cache_result = await asyncio.wait_for(
-                            redis_client.setex(
-                                cache_key,
-                                API_KEY_CACHE_TTL_SECONDS,
-                                cache_data
-                            ),
-                            timeout=REDIS_SHORT_TIMEOUT
-                        )
-                        if cache_result:
-                            logger.debug(f"Cached API key in Redis (prefix: {key_prefix})")
-                        else:
-                            logger.warning(f"⚠️ Redis cache update returned unexpected result")
-                    except asyncio.TimeoutError:
-                        logger.warning(f"⏱️ Redis cache update timed out after {REDIS_SHORT_TIMEOUT}s")
-                    except Exception as redis_error:
-                        logger.warning(f"⚠️ Failed to cache API key in Redis: {str(redis_error)}")
-                except Exception as cache_error:
-                    logger.warning(f"⚠️ Failed to update Redis cache: {str(cache_error)}")
-                    # Continue with validation result even if caching fails
-            
-            return is_valid, key_data
-        except Exception as convex_error:
-            logger.error(f"💥 Convex validation failed: {str(convex_error)}")
-            return False, None
+                await context_cache_service._redis_set_json(
+                    cache_key,
+                    key_data,
+                    ttl=API_KEY_CACHE_TTL_SECONDS
+                )
+                logger.debug(f"Cached fresh API key validation (prefix: {key_prefix})")
+            except Exception as e:
+                logger.warning(f"Failed to cache API key: {str(e)}")
+        
+        return is_valid, key_data
     
-    # If we got here, validation failed
-    logger.warning(f"❌ API key validation failed after all attempts (prefix: {key_prefix})")
-    return False, None
+    # Try cache first (Gold Standard pattern - COPY from context_cache_service.get_user_info_cached)
+    try:
+        api_key_data = await context_cache_service._redis_get_json(cache_key)
+        if api_key_data:
+            # Cache hit
+            if isinstance(api_key_data, dict) and api_key_data.get("user_id"):
+                user_hash = sanitize_user_id_for_log(api_key_data['user_id'])
+                logger.info(f"✅ API key validated from cache for user {user_hash}")
+                return True, api_key_data
+            else:
+                logger.warning(f"⚠️ Invalid cached data format - will re-validate")
+    except Exception as e:
+        logger.warning(f"Cache read failed, falling back to Convex: {str(e)}")
+    
+    # Cache miss - fetch from Convex and cache
+    logger.debug(f"Cache miss - validating with Convex (prefix: {key_prefix})")
+    
+    async def fetch_api_key():
+        """Fetch from Convex on cache miss."""
+        is_valid, key_data = await validate_api_key_direct(api_key)
+        return key_data if is_valid else None
+    
+    api_key_data = await fetch_api_key()
+    
+    if api_key_data:
+        # Store in cache
+        try:
+            await context_cache_service._redis_set_json(
+                cache_key,
+                api_key_data,
+                ttl=API_KEY_CACHE_TTL_SECONDS  # 5 minutes
+            )
+            logger.debug(f"Cached API key validation (prefix: {key_prefix})")
+        except Exception as e:
+            logger.warning(f"Failed to cache API key: {str(e)}")
+        
+        return True, api_key_data
+    else:
+        logger.warning(f"❌ API key validation failed (prefix: {key_prefix})")
+        return False, None
 
 
 async def validate_api_key_direct(api_key: str) -> Tuple[bool, Optional[Dict[str, Any]]]:

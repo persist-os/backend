@@ -16,7 +16,7 @@ from typing import Dict, Any, Callable, Optional
 from datetime import datetime
 
 from app.background_jobs.redis_job_queue import get_redis_job_queue
-from app.background_jobs.types.job_types import JobType, JobStatus
+from app.background_jobs.types.job_types import JobType, JobStatus, JobPriority
 from app.agents.shared_services.distributed_lock_manager import get_distributed_lock_manager
 from app.convex_toolkit.api import background_jobs_convex
 
@@ -102,8 +102,15 @@ class AsyncWorker:
         
         while self.running:
             try:
-                logger.debug(f"[WORKER-{self.worker_id}] Calling consume_next_job...")
-                job = await self.queue.consume_next_job(self.worker_id)
+                # Priority-aware consumption: CRITICAL first, then NORMAL (Phase 1)
+                logger.debug(f"[WORKER-{self.worker_id}] Checking CRITICAL stream...")
+                job = await self.queue.consume_next_job(self.worker_id, JobPriority.CRITICAL)
+                
+                if not job:
+                    # No critical jobs, check normal stream
+                    logger.debug(f"[WORKER-{self.worker_id}] Checking NORMAL stream...")
+                    job = await self.queue.consume_next_job(self.worker_id, JobPriority.NORMAL)
+                
                 logger.debug(f"[WORKER-{self.worker_id}] consume_next_job returned: {job is not None}")
                 
                 if job:
@@ -197,7 +204,9 @@ class AsyncWorker:
                 f"[WORKER-{self.worker_id}] ✅ CLEANED STALE JOB: {job_id} - "
                 f"acknowledged in Redis to prevent re-execution"
             )
-            await self.queue.acknowledge_job(redis_message_id)
+            # Pass priority for stream-aware ACK (Phase 1)
+            job_priority = JobPriority.CRITICAL if job.get('priority') == 'critical' else JobPriority.NORMAL
+            await self.queue.acknowledge_job(redis_message_id, priority=job_priority)
             return
         
         if not update_success:
@@ -236,7 +245,9 @@ class AsyncWorker:
             )
             
             # ACK to Redis (use redis_message_id for acknowledgment)
-            await self.queue.acknowledge_job(redis_message_id)
+            # Pass priority for stream-aware ACK (Phase 1)
+            job_priority = JobPriority.CRITICAL if job.get('priority') == 'critical' else JobPriority.NORMAL
+            await self.queue.acknowledge_job(redis_message_id, priority=job_priority)
             
             # Run post-execution hook if registered (with distributed lock)
             hook = self.hooks.get(job_type)

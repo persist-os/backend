@@ -356,6 +356,11 @@ class GracefulShutdownManager:
         self._shutdown_callbacks: List[Callable] = []
         self._is_shutting_down = False
     
+    @property
+    def is_shutting_down(self) -> bool:
+        """Check if graceful shutdown is in progress"""
+        return self._is_shutting_down
+    
     def register_shutdown_callback(self, callback: Callable):
         """Register a callback to be called during shutdown"""
         self._shutdown_callbacks.append(callback)
@@ -363,6 +368,7 @@ class GracefulShutdownManager:
     async def shutdown(self, timeout: float = 30.0):
         """Perform graceful shutdown of all resources"""
         if self._is_shutting_down:
+            logger.debug("Shutdown already in progress, skipping")
             return
         
         self._is_shutting_down = True
