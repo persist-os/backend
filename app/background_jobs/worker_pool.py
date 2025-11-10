@@ -328,6 +328,17 @@ class WorkerPool:
             task = asyncio.create_task(worker.start())
             self.tasks.append(task)
         
+        # Brief sleep to ensure tasks are scheduled and started
+        await asyncio.sleep(0.1)
+        
+        # Verify at least one task is running
+        if self.tasks:
+            # Check if any task is done (which would indicate an immediate failure)
+            done_tasks = [t for t in self.tasks if t.done()]
+            if done_tasks:
+                # Log but don't fail - some workers might fail while others succeed
+                logger.warning(f"[WORKER_POOL] {len(done_tasks)} worker task(s) completed immediately (may indicate startup issue)")
+        
         logger.info(f"[WORKER_POOL] Started {self.num_workers} workers")
     
     async def stop(self):
