@@ -1,0 +1,129 @@
+"""
+Message formatting utilities for chat persistence.
+
+Handles formatting of file attachments and message objects for Convex storage.
+"""
+
+import time
+import logging
+from typing import Dict, List, Any, Optional
+
+logger = logging.getLogger(__name__)
+
+
+def format_file_attachments(file_attachments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Format file attachments for Convex storage (metadata only).
+    
+    Args:
+        file_attachments: List of file attachment dictionaries
+        
+    Returns:
+        List of formatted file attachment metadata
+    """
+    if not file_attachments:
+        return []
+    
+    formatted = []
+    for attachment in file_attachments:
+        metadata = attachment.get('file_metadata', {})
+        formatted.append({
+            'file_url': attachment.get('file_url', ''),
+            'original_filename': metadata.get('original_filename', ''),
+            'content_type': metadata.get('content_type', ''),
+            'file_size': metadata.get('file_size', 0),
+            'gcs_url': metadata.get('gcs_url', ''),
+            'uploaded_at': metadata.get('uploaded_at', ''),
+        })
+    return formatted
+
+
+def create_user_message(
+    content: str,
+    file_attachments: Optional[List[Dict[str, Any]]] = None
+) -> Dict[str, Any]:
+    """
+    Create standardized user message object.
+    
+    Args:
+        content: Message content
+        file_attachments: Optional file attachments
+        
+    Returns:
+        Formatted user message dictionary
+    """
+    user_msg = {
+        "role": "user", 
+        "content": content, 
+        "timestamp": int(time.time() * 1000)
+    }
+    
+    if file_attachments:
+        user_msg["fileAttachments"] = format_file_attachments(file_attachments)
+    
+    return user_msg
+
+
+def create_assistant_message(
+    content: str,
+    enrichment_metadata: Optional[Dict[str, Any]] = None,
+    user_info: Optional[str] = None
+) -> Dict[str, Any]:
+    """
+    Create standardized assistant message with metadata.
+    
+    Args:
+        content: Assistant response content
+        enrichment_metadata: Optional enrichment metadata
+        user_info: Optional user context information
+        
+    Returns:
+        Formatted assistant message dictionary
+    """
+    assistant_msg = {
+        "role": "assistant", 
+        "content": content, 
+        "timestamp": int(time.time() * 1000)
+    }
+    
+    # Extract decision IDs from enrichment_metadata for feedback loop
+    if enrichment_metadata:
+        # Model selection decision ID (for model selection MAB feedback)
+        decision_id = enrichment_metadata.get("model_selection_decision_id")
+        if decision_id:
+            assistant_msg["decisionId"] = decision_id
+        else:
+            logger.warning(
+                f"[MessageFormatter] No model_selection_decision_id in enrichment_metadata. "
+                f"Keys: {list(enrichment_metadata.keys())}"
+            )
+        
+        # Context enrichment decision ID (for context enrichment MAB feedback)
+        context_decision_id = enrichment_metadata.get("decision_id")
+        if context_decision_id:
+            assistant_msg["contextDecisionId"] = context_decision_id
+        else:
+            logger.debug(
+                f"[MessageFormatter] No context enrichment decision_id in enrichment_metadata"
+            )
+    else:
+        logger.warning(
+            f"[MessageFormatter] No enrichment_metadata provided - decisionId/contextDecisionId will be missing"
+        )
+    
+    # Store high-level context metadata (NOT the full 39k+ char enriched context)
+    # This provides visibility into what context was available without document size issues
+    if user_info and enrichment_metadata:
+        context_summary = {
+            "context_length_chars": len(user_info),
+            "sources_used": {
+                "crystals": enrichment_metadata.get("crystals", {}).get("count", 0),
+                "stardust": enrichment_metadata.get("stardust", {}).get("count", 0),
+                "suggestions": enrichment_metadata.get("suggestions", {}).get("count", 0)
+            },
+            "strategy": enrichment_metadata.get("strategy", {}).get("name", "unknown"),
+            "enrichment_timestamp": enrichment_metadata.get("timestamp", int(time.time() * 1000))
+        }
+        assistant_msg["context_summary"] = context_summary
+    
+    return assistant_msg

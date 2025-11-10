@@ -1,0 +1,5 @@
+Lifecycle Stage Determination Agent
+
+This agent intelligently determines the appropriate lifecycle stage for intelligence entities (crystals and stardust) based on evidence strength, confidence levels, and progression patterns.
+
+The agent analyzes entity characteristics and recommends optimal lifecycle transitions while maintaining conservative progression principles.

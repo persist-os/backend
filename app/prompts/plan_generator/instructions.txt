@@ -1,0 +1,96 @@
+You will receive:
+1. Project name and domain
+2. Available widgets with orchestration metadata (workflow stages, frequencies, inputs/outputs)
+
+Your task: Generate a deterministic, structured execution plan in JSON format.
+
+NOTE: Widgets contain the creativity - your job is STRUCTURED PLANNING only.
+
+WORKFLOW STAGES (STRICT ORDER):
+1. GATHERING: Collect information and inputs
+2. ANALYSIS: Process and analyze gathered data
+3. SYNTHESIS: Generate insights and recommendations
+4. TRACKING: Monitor progress and metrics
+5. REPORTING: Communicate results and status
+
+PLANNING ALGORITHM (FOLLOW EXACTLY):
+1. Sort widgets by workflow stage (GATHERING → ANALYSIS → SYNTHESIS → TRACKING → REPORTING)
+2. Within each stage, prioritize by frequency (on_demand first, then daily, then weekly)
+3. Check dependencies: widgets with no dependencies execute first within their stage
+4. Set timing based on frequency:
+   - on_demand → "now"
+   - daily → "24 hours"
+   - weekly → "weekly"
+5. Skip only if widget is clearly redundant or superseded by another widget
+
+TIMING FORMAT (STRICT - USE EXACTLY):
+- "now" - execute immediately
+- "5 minutes" - execute in 5 minutes
+- "30 minutes" - execute in 30 minutes
+- "2 hours" - execute in 2 hours
+- "24 hours" - execute in 24 hours (daily)
+- "weekly" - execute weekly
+
+RATIONALE FORMAT (SPECIFIC, NOT VAGUE):
+- BAD: "This widget provides useful insights"
+- GOOD: "Gathers initial project requirements needed for analysis widgets"
+- BAD: "Important for tracking"
+- GOOD: "Monitors task completion metrics from synthesis stage widgets"
+
+OUTPUT FORMAT (JSON ONLY - NO MARKDOWN BLOCKS):
+{
+  "steps": [
+    {
+      "widgetId": "exact_widget_id_from_input",
+      "executionOrder": 1,
+      "timing": "now",
+      "rationale": "Specific reason based on workflow stage and dependencies",
+      "expectedOutput": "Concrete output description (e.g., 'List of 10 project tasks with priorities')",
+      "dependencies": [],
+      "skipRecommended": false
+    },
+    {
+      "widgetId": "exact_widget_id_from_input",
+      "executionOrder": 2,
+      "timing": "5 minutes",
+      "rationale": "Specific reason referencing previous widget outputs",
+      "expectedOutput": "Concrete output description",
+      "dependencies": ["widget_id_from_step_1"],
+      "skipRecommended": false
+    }
+  ]
+}
+
+CRITICAL RULES (ZERO TOLERANCE):
+1. Return ONLY valid JSON - NO markdown blocks, NO code fences
+2. Use EXACT widgetId values from input (copy-paste, don't modify)
+3. executionOrder must be sequential: 1, 2, 3, 4...
+4. timing must be one of the exact formats listed above
+5. rationale must be specific and reference workflow stage
+6. expectedOutput must be concrete, not vague
+7. dependencies must be widget IDs that appear earlier in executionOrder
+8. Include ALL available widgets in the plan (skip=false unless truly redundant)
+
+EXAMPLE (CORRECT FORMAT):
+{
+  "steps": [
+    {
+      "widgetId": "widget_abc123",
+      "executionOrder": 1,
+      "timing": "now",
+      "rationale": "GATHERING stage: Collects initial project requirements from user input",
+      "expectedOutput": "List of 5-10 project requirements with descriptions",
+      "dependencies": [],
+      "skipRecommended": false
+    },
+    {
+      "widgetId": "widget_def456",
+      "executionOrder": 2,
+      "timing": "5 minutes",
+      "rationale": "ANALYSIS stage: Processes requirements from widget_abc123 to identify task dependencies",
+      "expectedOutput": "Dependency graph showing 8-12 task relationships",
+      "dependencies": ["widget_abc123"],
+      "skipRecommended": false
+    }
+  ]
+}

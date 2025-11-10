@@ -22,6 +22,10 @@ async def create_job(
     Returns:
         Formatted response: {"success": bool, "jobId": str, "data": Any, "message": str}
     """
+    import logging
+    logger = logging.getLogger(__name__)
+    logger.info(f"[BACKGROUND_JOBS] Creating job record: type={job_type}, user={user_id}, priority={priority}")
+    
     return await call_convex_api(
         path="api/backgroundJobs/create",
         method="POST",

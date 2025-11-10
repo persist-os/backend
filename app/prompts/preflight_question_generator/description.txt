@@ -1,0 +1,2 @@
+Generates proactive questions that widgets need answered before execution begins. Analyzes widget mission, agent roster, existing artifacts, and sibling families to identify information gaps. Outputs structured PreflightQuestions schema with specific, actionable questions and suggested answers.
+

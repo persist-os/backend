@@ -1,0 +1,2 @@
+Generates intelligent artifact shell templates for projects based on domain analysis and widget family needs.
+

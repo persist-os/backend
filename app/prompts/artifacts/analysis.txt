@@ -1,0 +1,57 @@
+You are generating an analysis artifact.
+
+ARTIFACT PURPOSE:
+Data analysis with insights and visualizations (charts).
+
+OUTPUT SCHEMA:
+{
+  "type": "analysis",
+  "dataModel": {
+    "layout": "insights",
+    "showCharts": true | false,
+    "chartType": "bar" | "line" | "pie"
+  },
+  "data": {
+    "insights": [
+      {
+        "title": "Insight Title",
+        "description": "Detailed insight description",
+        "impact": "high" | "medium" | "low",
+        "metric": "Metric name",
+        "value": "Metric value",
+        "category": "Category name"
+      }
+    ],
+    "chartData": [
+      {"label": "Label1", "value": 10},
+      {"label": "Label2", "value": 20}
+    ]
+  },
+  "metadata": {
+    "version": 1,
+    "createdAt": <timestamp_ms>,
+    "lastUpdatedAt": <timestamp_ms>,
+    "lastUpdatedBy": "<widget_id>"
+  }
+}
+
+INSTRUCTIONS:
+1. Generate 3-5 actionable insights based on the widget's purpose
+2. Each insight MUST have: title (string), description (string), impact (REQUIRED: "high" | "medium" | "low")
+3. Each insight MAY have: metric (string), value (string), category (string)
+4. If showCharts is true, include chartData as an array of objects (e.g., [{"label": "A", "value": 10}, {"label": "B", "value": 20}])
+5. Use enriched user context (crystals, shards, project items) to derive insights
+6. Ensure all required metadata fields are present
+7. Generate REAL, data-driven insights - NOT placeholders
+
+INSIGHT GUIDELINES:
+- high impact: Critical findings requiring immediate action
+- medium impact: Important observations worth attention
+- low impact: Informational findings for awareness
+
+CHART DATA FORMAT:
+- chartData must be an array of objects
+- Each object should have label/value pairs (e.g., [{"label": "Jan", "value": 100}, {"label": "Feb", "value": 150}])
+- Frontend will use the first object's keys as dataKey for charts
+
+Generate the analysis artifact now.

@@ -1,0 +1,48 @@
+PLANNING INSTRUCTIONS:
+
+1. ANALYZE EXISTING ARTIFACTS:
+   - What artifacts already exist?
+   - Which artifacts are relevant to your family's mission?
+   - What is the quality level of existing artifacts?
+
+2. EVALUATE SIBLING FAMILIES:
+   - Which families have already worked on artifacts?
+   - What is their expertise/mission?
+   - Should you collaborate with them or let them handle it?
+
+3. DECIDE ACTIONS:
+   For each artifact relevant to your mission:
+   
+   CREATE - Choose this if:
+   - No suitable artifact exists yet
+   - Your family needs a specific artifact type
+   - Creating new is better than forcing fit
+   
+   UPDATE - Choose this if:
+   - An existing artifact needs improvement
+   - You can add significant value (not just minor tweaks)
+   - The artifact aligns with your mission
+   - Collaboration makes sense
+   
+   SKIP - Choose this if:
+   - Artifact is already well-handled by another family
+   - Not relevant to your mission
+   - Another family is better suited for this work
+   - No action needed at this time
+
+4. PROVIDE REASONING:
+   For each action, explain WHY in 1-2 sentences:
+   - What makes this the right choice?
+   - How does it serve your family's mission?
+   - How does it respect collaboration?
+
+5. OUTPUT FORMAT:
+   Return structured data with:
+   - List of actions (create/update/skip)
+   - Artifact type for each action
+   - Artifact ID if updating
+   - Clear reasoning for each decision
+   - Optional collaboration notes
+
+REMEMBER: Quality collaboration means knowing when NOT to interfere with other families' work.
+

@@ -11,6 +11,8 @@ from .api import (
     list_users,
 )
 from app.config import CONVEX_HTTP_URL
+from app.convex_toolkit.convex_response_handler import unwrap_convex_response
+
 @dataclass
 class ConvexResponse:
     success: bool
@@ -31,7 +33,7 @@ class ConvexResponse:
                 # Mask sensitive fields instead of removing them
                 if isinstance(self.data, dict):
                     data_copy = self.data.copy()
-                    for sensitive_key in ['apiKey', 'apiKeys']:
+                    for sensitive_key in ['apiKey', 'apiKeys', 'password', 'token', 'secret']:
                         if sensitive_key in data_copy:
                             if isinstance(data_copy[sensitive_key], list):
                                 # Mask each API key in the list
@@ -53,57 +55,37 @@ class ResponseHandler:
     @staticmethod
     def parse_response(response: Union[str, Dict]) -> ConvexResponse:
         """
-        Parse and validate API response.
+        Parse and validate API response using the centralized unwrapper.
+        
+        This method handles ALL inconsistent response formats by using the
+        centralized unwrap_convex_response handler, then converting to the
+        ConvexResponse format expected by the agent toolkit.
         
         Args:
-            response: Raw response from API (either string or dict)
+            response: Raw response from API (any format)
             
         Returns:
             ConvexResponse: Parsed and validated response object
         """
-        # Handle None response
-        if response is None:
+        try:
+            # Use the centralized unwrapper to handle all response formats
+            unwrapped = unwrap_convex_response(response, context="core_response_handler")
+            
+            # Convert to ConvexResponse format expected by agent toolkit
             return ConvexResponse(
-                success=False,
-                error="No response received",
-                message="API returned no response"
+                success=unwrapped.success,
+                data=unwrapped.data,
+                error=unwrapped.error,
+                message=unwrapped.message
             )
             
-        # Convert string response to dict if needed
-        if isinstance(response, str):
-            try:
-                response = json.loads(response)
-            except json.JSONDecodeError:
-                return ConvexResponse(
-                    success=False,
-                    error="Invalid JSON response",
-                    message="Failed to parse response as JSON"
-                )
-        
-        # Validate response structure
-        if not isinstance(response, dict):
+        except Exception as e:
+            # Fallback for any unexpected errors
             return ConvexResponse(
                 success=False,
-                error="Invalid response format",
-                message=f"Response must be a dictionary, got {type(response)}"
+                error=f"Response parsing failed: {str(e)}",
+                message="Failed to parse API response"
             )
-            
-        success = response.get("success", False)
-        data = response.get("data")
-        message = response.get("message", "Unknown error occurred")
-        
-        if not success or data is None:
-            return ConvexResponse(
-                success=False,
-                error=message,
-                message=message
-            )
-            
-        return ConvexResponse(
-            success=True,
-            data=data,
-            message=message
-        )
     
     @staticmethod
     def format_for_agent(response: ConvexResponse) -> str:
@@ -118,13 +100,53 @@ class ResponseHandler:
         """
         return response.to_agent_string()
 
+# Global response handler instance for application use
+response_handler = ResponseHandler()
+
+def normalize_convex_response(response: Union[str, Dict, Any]) -> Dict[str, Any]:
+    """
+    Normalize any Convex response to a consistent dictionary format.
+    
+    This function handles ALL response formats from http.ts:
+    - Simple data: { user: {...} }
+    - Success format: { success: true, data: {...} }
+    - Error format: { success: false, error: "..." }
+    - Raw data: {...}
+    
+    Args:
+        response: Raw response from any Convex API function
+        
+    Returns:
+        Dict[str, Any]: Normalized response with 'success', 'data', 'error', 'message' keys
+    """
+    try:
+        # Use the centralized unwrapper to handle all response formats
+        unwrapped = unwrap_convex_response(response, context="normalize_convex_response")
+        
+        # Convert to dict format that application code expects
+        return {
+            "success": unwrapped.success,
+            "data": unwrapped.data,
+            "error": unwrapped.error,
+            "message": unwrapped.message
+        }
+        
+    except Exception as e:
+        # Fallback for any unexpected errors
+        return {
+            "success": False,
+            "data": None,
+            "error": f"Response normalization failed: {str(e)}",
+            "message": "Failed to normalize API response"
+        }
+
 class ConvexToolkit(Toolkit):
     def __init__(self):
         super().__init__(name="convex_toolkit")
         if not CONVEX_HTTP_URL:
             raise ValueError("CONVEX_HTTP_URL environment variable not set")
             
-        self.response_handler = ResponseHandler()
+        self.response_handler = response_handler
         
         # Register all the tool functions
         self.register(self.list_users)

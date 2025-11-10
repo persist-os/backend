@@ -1,0 +1,2 @@
+Analyzes user shards and stardust to identify minimal cognitive patterns for lightweight field generation.
+

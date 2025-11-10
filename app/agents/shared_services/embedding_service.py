@@ -67,23 +67,19 @@ class EmbeddingService:
             raise ValueError("GOOGLE_API_KEY environment variable is required")
         
         self.session: Optional[aiohttp.ClientSession] = None
-        self.stats = {
-            "embeddings_generated": 0,
-            "api_calls": 0,
-            "failures": 0,
-            "total_tokens_processed": 0
-        }
+        self._session_lock = asyncio.Lock()
         
         logger.info("EmbeddingService initialized successfully")
     
     async def _get_session(self) -> aiohttp.ClientSession:
-        """Get or create HTTP session with proper configuration."""
-        if self.session is None or self.session.closed:
-            timeout = aiohttp.ClientTimeout(total=30, connect=10)
-            self.session = aiohttp.ClientSession(
-                timeout=timeout,
-                headers={"Content-Type": "application/json"}
-            )
+        """Get or create HTTP session with proper configuration (thread-safe)."""
+        async with self._session_lock:
+            if self.session is None or self.session.closed:
+                timeout = aiohttp.ClientTimeout(total=30, connect=10)
+                self.session = aiohttp.ClientSession(
+                    timeout=timeout,
+                    headers={"Content-Type": "application/json"}
+                )
         return self.session
     
     async def cleanup(self):
@@ -158,30 +154,20 @@ class EmbeddingService:
         Returns:
             EmbeddingResult with embedding vector or error
         """
-        logger.info(f"🔷 EMBEDDING REQUEST | Type: {request.content_type} | Content ID: {request.content_id} | Text Length: {len(request.text)}")
         start_time = asyncio.get_event_loop().time()
         
         try:
             # Preprocess content
-            logger.debug(f"📝 Preprocessing content for {request.content_type}")
             processed_text = self._preprocess_content(
                 request.text, 
                 request.content_type or "generic"
             )
-            logger.info(f"✂️  Processed text length: {len(processed_text)} chars ({len(processed_text.encode('utf-8'))} bytes)")
             
             # Generate embedding via Google API
-            logger.info(f"🌐 Calling Google Embedding API...")
             embedding = await self._call_google_api(processed_text)
-            logger.info(f"✅ Google API returned embedding with dimension: {len(embedding)}")
-            
-            # Update stats
-            self.stats["embeddings_generated"] += 1
-            self.stats["total_tokens_processed"] += len(processed_text)
-            
             processing_time = int((asyncio.get_event_loop().time() - start_time) * 1000)
             
-            logger.info(f"🎉 EMBEDDING SUCCESS | Content ID: {request.content_id} | Dimension: {len(embedding)} | Time: {processing_time}ms")
+            logger.info(f"[EmbeddingService] Generated {request.content_type} embedding - {len(embedding)}d - {processing_time}ms")
             
             return EmbeddingResult(
                 embedding=embedding,
@@ -193,10 +179,8 @@ class EmbeddingService:
             )
             
         except Exception as e:
-            self.stats["failures"] += 1
             processing_time = int((asyncio.get_event_loop().time() - start_time) * 1000)
-            
-            logger.error(f"❌ EMBEDDING FAILED | Content ID: {request.content_id} | Error: {str(e)} | Time: {processing_time}ms")
+            logger.error(f"[EmbeddingService] Failed - {request.content_type} - {str(e)}", exc_info=True)
             return EmbeddingResult(
                 embedding=[],
                 content_id=request.content_id,
@@ -227,29 +211,19 @@ class EmbeddingService:
             "taskType": "RETRIEVAL_DOCUMENT"
         }
         
-        logger.debug(f"📤 Request body: model={request_body['model']}, text_length={len(text)}, task={request_body['taskType']}")
-        
         session = await self._get_session()
         last_error = None
         
         for attempt in range(1, MAX_RETRIES + 1):
             try:
-                self.stats["api_calls"] += 1
-                
-                logger.info(f"🔄 Google API call attempt {attempt}/{MAX_RETRIES}")
-                
                 async with session.post(f"{GOOGLE_API_URL}?key={self.api_key}", json=request_body) as response:
-                    logger.info(f"📥 Google API response status: {response.status}")
-                    
                     if response.status == 200:
                         data = await response.json()
                         
                         if not data.get("embedding") or not data["embedding"].get("values"):
                             raise ValueError("Invalid response structure from Google API")
                         
-                        embedding = data["embedding"]["values"]
-                        logger.info(f"✅ Google API SUCCESS | Dimension: {len(embedding)}")
-                        return embedding
+                        return data["embedding"]["values"]
                     
                     # Handle errors
                     error_text = await response.text()
@@ -257,12 +231,10 @@ class EmbeddingService:
                     
                     # Determine if retryable
                     if response.status >= 500 or response.status == 429:
-                        logger.warning(f"Retryable error on attempt {attempt}: {error_msg}")
                         last_error = Exception(error_msg)
                         
                         if attempt < MAX_RETRIES:
                             delay = 2 ** attempt  # Exponential backoff
-                            logger.info(f"Waiting {delay}s before retry...")
                             await asyncio.sleep(delay)
                             continue
                     
@@ -270,16 +242,13 @@ class EmbeddingService:
                     raise Exception(error_msg)
                     
             except asyncio.TimeoutError:
-                error_msg = f"Timeout on attempt {attempt}"
-                logger.warning(error_msg)
-                last_error = Exception(error_msg)
+                last_error = Exception(f"Timeout on attempt {attempt}")
                 
                 if attempt < MAX_RETRIES:
                     await asyncio.sleep(2 ** attempt)
                     continue
                     
             except Exception as e:
-                logger.error(f"API call failed on attempt {attempt}: {str(e)}")
                 last_error = e
                 
                 if attempt < MAX_RETRIES:
@@ -368,8 +337,6 @@ class EmbeddingService:
         Returns:
             ConvexResponse with operation result
         """
-        logger.info(f"💾 GENERATE & STORE | User: {user_id[:8]}... | Type: {content_type} | Content ID: {content_id} | Title Length: {len(title)} chars")
-        
         try:
             # Generate embedding
             request = EmbeddingRequest(
@@ -380,29 +347,44 @@ class EmbeddingService:
                 title=title
             )
             
-            logger.info(f"🔷 Starting embedding generation...")
             result = await self.generate_embedding(request)
             
             if not result.success:
-                logger.error(f"❌ Embedding generation failed: {result.error}")
                 return ConvexResponse.error_response(f"Failed to generate embedding: {result.error}")
             
+            # Validate required fields before storing
+            if not title or not title.strip():
+                logger.error(f"[EmbeddingService] ❌ Empty title provided for {content_type} {content_id}")
+                return ConvexResponse.error_response("Title cannot be empty for embedding storage")
+            
+            if not content or not content.strip():
+                logger.error(f"[EmbeddingService] ❌ Empty content provided for {content_type} {content_id}")
+                return ConvexResponse.error_response("Content cannot be empty for embedding storage")
+            
             # Store in database via Convex
-            logger.info(f"💿 Storing embedding in Convex database...")
+            logger.info(f"[EmbeddingService] 🔄 Storing embedding for {content_type} {content_id}")
+            logger.info(f"[EmbeddingService] Embedding dimension: {len(result.embedding)}")
+            logger.info(f"[EmbeddingService] Content preview: {content[:100]}...")
+            logger.info(f"[EmbeddingService] Title: {title}")
+            
             store_response = await mutate_vector_search_data(
                 operation="create_embedding_record",
                 user_id=user_id,
                 contentId=content_id,
                 contentType=content_type,
                 embedding=result.embedding,
-                title=title,
-                content=content,
+                title=title.strip(),
+                content=content.strip(),
                 metadata=metadata or {}
             )
             
-            if store_response.get("success"):
-                embedding_id = store_response.get("data", {}).get("id")
-                logger.info(f"✅ STORED IN DB | Embedding ID: {embedding_id} | Dimension: {len(result.embedding)}")
+            logger.info(f"[EmbeddingService] Store response: success={store_response.success}, error={store_response.error}")
+            if store_response.data:
+                logger.info(f"[EmbeddingService] Store response data: {store_response.data}")
+            
+            if store_response.success:
+                embedding_id = store_response.data.get("id") if store_response.data else None
+                logger.info(f"[EmbeddingService] Stored {content_type} - ID: {embedding_id}")
                 return ConvexResponse.success_response({
                     "embeddingId": embedding_id,
                     "contentId": content_id,
@@ -410,18 +392,52 @@ class EmbeddingService:
                     "processingTimeMs": result.processing_time_ms
                 })
             else:
-                error_msg = store_response.get("error", "Failed to store embedding")
-                logger.error(f"❌ Storage failed: {error_msg}")
+                error_msg = store_response.error or "Failed to store embedding"
+                logger.error(f"[EmbeddingService] Storage failed: {error_msg}")
                 return ConvexResponse.error_response(error_msg)
                 
         except Exception as e:
-            logger.error(f"❌ EMBEDDING OPERATION FAILED | Error: {str(e)}")
+            logger.error(f"[EmbeddingService] Operation failed: {str(e)}", exc_info=True)
             return ConvexResponse.error_response(f"Embedding operation failed: {str(e)}")
     
+    async def get_embeddings_by_content_ids(
+        self,
+        user_id: str,
+        content_type: str,
+        content_ids: List[str]
+    ) -> ConvexResponse:
+        """
+        Get existing embeddings by content IDs.
+        
+        Used by clustering to reuse pre-computed shard embeddings instead of regenerating them.
+        
+        Args:
+            user_id: User ID for data isolation
+            content_type: Type of content (shard, crystal, note, conversation)
+            content_ids: List of content IDs to fetch embeddings for
+            
+        Returns:
+            ConvexResponse with list of embeddings
+        """
+        try:
+            from app.convex_toolkit.api.vector_search_convex import get_vector_search_data
+            
+            response = await get_vector_search_data(
+                operation="get_by_content_ids",
+                user_id=user_id,
+                contentType=content_type,
+                contentIds=content_ids
+            )
+            
+            return response
+            
+        except Exception as e:
+            logger.error(f"[EmbeddingService] Failed to get embeddings by content IDs: {str(e)}")
+            return ConvexResponse.error_response(f"Failed to get embeddings by content IDs: {str(e)}")
+
     def get_stats(self) -> Dict[str, Any]:
         """Get service statistics."""
         return {
-            **self.stats,
             "session_active": self.session is not None and not self.session.closed,
             "api_key_configured": bool(self.api_key)
         }

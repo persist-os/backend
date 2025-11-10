@@ -194,9 +194,56 @@ class ConvexResponseHandler:
         
         # Pattern 3: Direct data response (no success wrapper)
         # This happens when Convex returns data directly
+        # 🔴 CRITICAL FIX (TASK 0.1): Extract data from response if it has a "data" key
+        # This fixes the issue where Convex returns {"data": [...]} and we return the entire dict
+        # instead of just the list, causing existing_artifacts to be a dict instead of a list
+        extracted_data = response
+        
+        # Special case: Handle get_project_artifacts context to ensure we always return a list
+        if context == "get_project_artifacts":
+            # Try to extract list from common patterns
+            if "data" in response:
+                data = response["data"]
+                if isinstance(data, list):
+                    extracted_data = data
+                elif isinstance(data, dict):
+                    # Check for nested data
+                    if "data" in data and isinstance(data["data"], list):
+                        extracted_data = data["data"]
+                    else:
+                        # If data is a dict but not a list, log warning and return empty list
+                        logger.warning(
+                            f"[ConvexResponseHandler] get_project_artifacts: Expected list, got dict. "
+                            f"Dict keys: {list(data.keys())}. Returning empty list."
+                        )
+                        extracted_data = []
+                else:
+                    # If data is not a list or dict, return empty list
+                    logger.warning(
+                        f"[ConvexResponseHandler] get_project_artifacts: Unexpected data type: {type(data)}. "
+                        f"Returning empty list."
+                    )
+                    extracted_data = []
+            elif isinstance(response, list):
+                # Response is already a list
+                extracted_data = response
+            else:
+                # Response is a dict without "data" key, return empty list
+                logger.warning(
+                    f"[ConvexResponseHandler] get_project_artifacts: Response is dict without 'data' key. "
+                    f"Dict keys: {list(response.keys())}. Returning empty list."
+                )
+                extracted_data = []
+        elif "data" in response:
+            # For other contexts, extract data normally
+            extracted_data = response["data"]
+            # If extracted data is a dict with its own "data" key, extract that too (double nesting)
+            if isinstance(extracted_data, dict) and "data" in extracted_data and not extracted_data.get("success"):
+                extracted_data = extracted_data["data"]
+        
         return StandardConvexResponse(
             success=True,
-            data=response,
+            data=extracted_data,
             message=f"Retrieved direct data response for {context}"
         )
     
@@ -212,6 +259,19 @@ class ConvexResponseHandler:
         - response.data.conversations
         - Empty successful responses
         """
+        # Special case: Handle get_user_conversations context FIRST
+        if context == "get_user_conversations":
+            # Try conversations field directly
+            if "conversations" in response:
+                logger.debug(f"[ConvexResponseHandler] Found conversations field directly for {context}")
+                return response["conversations"]
+            # Try data.conversations
+            if "data" in response:
+                data = response["data"]
+                if isinstance(data, dict) and "conversations" in data:
+                    logger.debug(f"[ConvexResponseHandler] Found conversations in data field for {context}")
+                    return data["conversations"]
+        
         # First, try the standard 'data' field
         if "data" in response:
             data = response["data"]
@@ -234,13 +294,18 @@ class ConvexResponseHandler:
         if context == "conversations" and "conversations" in response:
             return response["conversations"]
         
+        # Special case: Handle createContentFeedback - returns { success: true, feedbackId }
+        if context == "createContentFeedback" and "feedbackId" in response:
+            logger.debug(f"[ConvexResponseHandler] Found feedbackId field for {context}")
+            return response["feedbackId"]
+        
         # Empty successful response
-        if not any(key in response for key in ["data", "conversations", "crystals", "shards"]):
+        if not any(key in response for key in ["data", "conversations", "crystals", "shards", "feedbackId"]):
             logger.debug(f"[ConvexResponseHandler] Empty successful response for {context}")
             return None
         
         # Fallback: Look for any reasonable data field
-        for possible_data_field in ["crystals", "shards", "items", "results"]:
+        for possible_data_field in ["crystals", "shards", "items", "results", "feedbackId"]:
             if possible_data_field in response:
                 return response[possible_data_field]
         
@@ -310,18 +375,70 @@ def unwrap_convex_id(response: Any, context: str = "id") -> Optional[str]:
     Unwrap a Convex response that should contain an ID string.
     
     Returns None if the response failed or doesn't contain a valid ID.
-    """
-    wrapped = unwrap_convex_response(response, str, context)
-    if not wrapped.success:
-        logger.warning(f"[unwrap_convex_id] Failed to get {context}: {wrapped.error}")
-        return None
     
-    data = wrapped.data
-    if isinstance(data, str) and data:
-        return data
-    else:
-        logger.warning(f"[unwrap_convex_id] Expected non-empty string for {context}, got {data}")
-        return None
+    Handles multiple response formats:
+    - Direct string ID
+    - Dictionary with 'id' or 'eventId' key
+    - Nested response with 'data' containing the ID
+    - Deeply nested response with multiple 'data' fields
+    """
+    # Log the incoming response for debugging
+    logger.info(f"[unwrap_convex_id] Starting with context: {context}")
+    logger.info(f"[unwrap_convex_id] Response type: {type(response).__name__}, content: {response}")
+    
+    # 1. Handle direct string case
+    if isinstance(response, str) and len(response) >= 10:  # Basic check for ID-like strings
+        logger.info(f"[unwrap_convex_id] Returning direct string ID: {response}")
+        return response
+    
+    # 2. Handle StandardConvexResponse object
+    if hasattr(response, 'data') and hasattr(response, 'success'):
+        if not response.success:
+            logger.warning(f"[unwrap_convex_id] Response indicates failure: {response.error}")
+            return None
+        logger.info(f"[unwrap_convex_id] Unwrapping StandardConvexResponse, data type: {type(response.data).__name__}")
+        return unwrap_convex_id(response.data, f"{context}.data")
+    
+    # 3. Handle dictionary case
+    if isinstance(response, dict):
+        # Check for direct ID fields first
+        for field in ['id', 'eventId', 'event_id', 'eventID']:
+            if field in response and isinstance(response[field], str) and response[field]:
+                logger.info(f"[unwrap_convex_id] Found ID in field '{field}': {response[field]}")
+                return response[field]
+        
+        # Check nested 'data' field
+        if 'data' in response:
+            logger.info("[unwrap_convex_id] Found 'data' field, recursing...")
+            return unwrap_convex_id(response['data'], f"{context}.data")
+        
+        # Check for results array with ID
+        if 'results' in response and isinstance(response['results'], list) and response['results']:
+            first_result = response['results'][0]
+            if isinstance(first_result, dict) and 'id' in first_result:
+                logger.info(f"[unwrap_convex_id] Found ID in results[0].id: {first_result['id']}")
+                return first_result['id']
+    
+    # 4. If we have a StandardConvexResponse that wasn't caught above
+    try:
+        wrapped = unwrap_convex_response(response, str, context)
+        if wrapped.success and wrapped.data:
+            logger.info(f"[unwrap_convex_id] Successfully unwrapped response: {wrapped.data}")
+            return wrapped.data
+    except Exception as e:
+        logger.warning(f"[unwrap_convex_id] Error during unwrap_convex_response: {e}")
+    
+    # 5. Last resort: check if the entire response is a valid ID
+    if isinstance(response, str) and len(response) >= 10:
+        logger.info(f"[unwrap_convex_id] Returning response as direct ID: {response}")
+        return response
+    
+    # If we get here, we couldn't find an ID
+    logger.warning(
+        f"[unwrap_convex_id] Could not extract ID from response for {context}. "
+        f"Response type: {type(response).__name__}, Content: {response}"
+    )
+    return None
 
 
 # Migration helpers - these help transition existing code

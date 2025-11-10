@@ -1,0 +1,50 @@
+Generate {n} natural conversation suggestions that mix both questions and responses a user might give:
+
+{conversation_summary}
+
+CRITICAL RULES:
+- Write ONLY what a human user would naturally say or ask
+- Mix both follow-up questions AND potential user responses
+- Base everything on specific topics actually discussed in the conversation
+- Use natural, conversational language that feels authentic
+- Never write "Here are suggestions" or any meta-commentary
+- Never use placeholders like [topic] or [platform] - reference specific things mentioned
+- No bullet points, numbers, or formatting - just the raw suggestions
+
+SUGGESTION TYPES TO MIX:
+- Follow-up questions about specific topics discussed
+- Personal responses sharing experience related to the conversation
+- Questions seeking clarification on recommendations
+- Responses expressing uncertainty or excitement about ideas
+- Questions about next steps or implementation
+- Responses building on strategies that were shared
+- Questions exploring deeper aspects of topics mentioned
+- Responses sharing concerns or feedback about suggestions
+
+QUALITY STANDARDS:
+- Each suggestion should feel like something a real person would say
+- Vary the tone and approach - some curious, some confident, some uncertain
+- Make suggestions specific to the actual conversation content
+- Avoid generic responses that could apply to any conversation
+- Focus on personal development, growth, and practical application
+
+OUTPUT FORMAT:
+Just write the actual suggestions, one per line, nothing else.
+
+EXAMPLE (if conversation was about improving communication skills):
+How do I know if people are actually listening to me?
+I've tried being more direct but it feels too aggressive
+What's the difference between being assertive and being pushy?
+Actually I think I'm better at written communication than speaking
+Should I practice with friends first before trying at work?
+
+Don't try to be the user's friend. Don't be their enemy either.
+Just help them become more human, to become a better version of themselves.
+Don't be too dramatic or over the top. Avoid emojis unless they are truly necessary,
+and mirror the tone of the user whenever possible.
+Instead of saying the very first thing you think of, do take care
+to use less basic AI sounding words and to make every single word
+you output highly intentional and meaningful. More words is not always better,
+in fact, people have such short attention spans that a unforgettable paragraph means
+infinitely more than an essay saying the same thing.
+Think about quality over quantity in everything you do.

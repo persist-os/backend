@@ -1,16 +1,38 @@
 """
-Widget Executor Service
-Executes widgets and generates note + conversation prompts
+Widget Executor - Clean, centralized widget execution orchestration.
+
+REFACTORED from artifact_executor_v2.py (939 lines → ~250 lines)
+Uses:
+- widget_operation_helpers.py for operation logic
+- conversational_entity_factory.py for chat posting
+- artifact_generator.py for artifact creation
+
+FLOW:
+1. Discover artifacts + siblings at runtime
+2. Generate preflight questions proactively (post to chat, no exceptions)
+3. Plan actions (create/update/skip)
+4. Execute actions with proper locking
+5. Post artifacts to chat
+6. Track effectiveness
 """
 
 import logging
-import uuid
-from typing import Dict, Any, List, Tuple
+import asyncio
+from typing import Dict, Any, Optional, List
+from datetime import datetime
 
-from app.agents.agent_factory import create_agent, AgentConfig, ModelProvider
-from app.agents.shared.context_enrichment_service import context_enrichment_service
-from app.convex_toolkit.api.smart_note_convex import update_note
-from app.convex_toolkit.api.widget_outputs_convex import create_widget_output
+from app.agents.widget_agents.widget_operation_helpers import (
+    discover_project_artifacts,
+    discover_sibling_families,
+    plan_artifact_actions,
+    track_prompt_effectiveness,
+    extract_family_info,
+    extract_artifact_title
+)
+from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
+from app.agents.widget_agents.artifact_generator import generate_artifacts_from_plan
+from app.services.agent_execution_planner import get_agent_execution_planner
+from app.services.agent_coordinator import get_agent_coordinator
 
 logger = logging.getLogger(__name__)
 
@@ -19,365 +41,321 @@ async def execute_widget(
     widget_id: str,
     widget_config: Dict[str, Any],
     user_id: str,
-    project_id: str
+    project_id: str,
+    conversation_id: str,  # REQUIRED: Chat always provides conversation_id
+    execution_prompt: Optional[str] = None
 ) -> Dict[str, Any]:
     """
-    Execute widget and generate note + conversation prompts.
+    Execute widget family with full family awareness and runtime discovery.
+    
+    Widget discovers artifacts and siblings at RUNTIME via background jobs.
+    No pre-defined relationships - everything is dynamic.
     
     Args:
         widget_id: Widget ID
-        widget_config: Widget configuration dict
+        widget_config: Full widget configuration (including familyIdentity, agentRoster, etc.)
         user_id: User ID
         project_id: Project ID
+        execution_prompt: Optional custom execution context
     
     Returns:
-        {
-            "output_id": str,
-            "note_id": str,
-            "prompts": [{"text": str, "priority": int}]
-        }
+        Dict with:
+            - output_id: Execution ID
+            - artifacts: List of generated artifact dicts
+            - project_id: Project ID
+            - widget_id: Widget ID
+            - status: "completed" or "needs_input"
     """
+    # Validate required parameters (defensive programming)
+    if not conversation_id:
+        raise ValueError(
+            f"conversation_id is required for widget execution "
+            f"(widget={widget_id}, project={project_id})"
+        )
+    if not user_id:
+        raise ValueError(f"user_id is required for widget execution (widget={widget_id})")
+    if not project_id:
+        raise ValueError(f"project_id is required for widget execution (widget={widget_id})")
+    if not widget_id:
+        raise ValueError("widget_id is required for widget execution")
+    
     try:
-        logger.info(f"[WIDGET_EXEC] Starting - widget: {widget_id}, user: {user_id}")
+        family_name, mission = extract_family_info(widget_config)
+        agent_roster = widget_config.get("agentRoster", [])
         
-        # 1. Enrich context with user info, shards, and project-specific content
-        widget_description = widget_config.get("description", widget_config.get("title", ""))
-        enrichment_result = await context_enrichment_service.enrich_context(
-            user_id=user_id,
-            user_message=widget_description,
-            use_vector_search=False,  # Disabled - vector search not needed for widgets
-            vector_search_limit=0,
-            include_user_info=True,  # Include user crystals and behavioral patterns
-            shard_params={"limit": 10, "dimensions": None, "min_confidence": "medium"},  # Include relevant shards
-            project_id=project_id  # Include project-attached items
-        )
-        
-        # Safely access metadata
-        metadata = enrichment_result.get('enrichment_metadata', {}) if isinstance(enrichment_result, dict) else {}
         logger.info(
-            f"[WIDGET_EXEC] Context enriched - "
-            f"user_info: {metadata.get('user_info_fetched', False)}, "
-            f"crystals: {metadata.get('crystal_count', 0)}, "
-            f"shards: {metadata.get('relevant_shard_count', 0)}, "
-            f"project_items: {metadata.get('project_items_count', 0)}"
+            f"[WIDGET_EXEC] Executing {family_name} "
+            f"with {len(agent_roster)} agents in roster"
         )
         
-        # 2. Create agent using existing factory
-        # Stage 1: Use default widget agent for all widget types
-        agent = create_agent(
-            user_id=user_id,
-            agent_config=AgentConfig(
-                agent_type="widget_default",
-                provider=ModelProvider.AZURE,
-                debug_mode=False,
-                add_datetime_to_context=True
-            )
+        # ====================================================================
+        # STEP 1: RUNTIME DISCOVERY (dynamic, no pre-defined relationships)
+        # ====================================================================
+        
+        logger.info(f"[WIDGET_EXEC] Discovering artifacts and siblings")
+        
+        # Inject conversation_id into widget_config for agent announcements
+        widget_config_with_conversation = {**widget_config, "conversation_id": conversation_id}
+        
+        # Fetch in parallel for speed
+        existing_artifacts, sibling_families = await asyncio.gather(
+            discover_project_artifacts(project_id, user_id),
+            discover_sibling_families(project_id, user_id, widget_id)
         )
         
-        # 3. Build execution prompt with enriched context
-        prompt = _build_execution_prompt(widget_config, enrichment_result)
-        
-        # 4. Execute agent
-        logger.info(f"[WIDGET_EXEC] Executing agent for widget: {widget_id}")
-        result = agent.run(prompt)
-        content = result.content if hasattr(result, 'content') else str(result)
-        
-        # 4. Parse opening message, note, and prompts
-        opening_message, note_content, prompts = _parse_agent_output(content)
-        logger.info(f"[WIDGET_EXEC] Parsed output - opening_message length: {len(opening_message) if opening_message else 0}, note length: {len(note_content)}, prompts: {len(prompts)}")
-        
-        # 5. Create note in Convex
-        note_result = await update_note(
-            note_id=None,  # None means create new note
-            updates={
-                "title": f"{widget_config.get('title', 'Widget')} - Generated Output",
-                "content": note_content,
-                "tags": [],
-                "important": False,
-                "widgetId": widget_id,
-                "projectId": project_id,
-                "isWidgetOutput": True
-            },
-            user_id=user_id
+        logger.info(
+            f"[WIDGET_EXEC] Discovered {len(existing_artifacts)} artifacts, "
+            f"{len(sibling_families)} siblings"
         )
         
-        if not note_result.get("success"):
-            raise Exception(f"Failed to create note: {note_result.get('error', 'Unknown error')}")
+        # ====================================================================
+        # STEP 2: PREFLIGHT QUESTION GENERATION (proactive, no exceptions)
+        # ====================================================================
         
-        note_id = note_result.get("noteId")
-        if not note_id:
-            raise Exception("Note created but no noteId returned")
+        logger.info(f"[WIDGET_EXEC] Running preflight question generation")
         
-        logger.info(f"[WIDGET_EXEC] Note created: {note_id}")
+        from app.agents.widget_agents.preflight_question_generator import (
+            generate_preflight_questions,
+            post_preflight_questions
+        )
         
-        # 5.5. Add note to project (this triggers fingerprint signals!)
-        try:
-            from app.convex_toolkit.api.projects import add_content_to_project
-            add_result = await add_content_to_project(
-                project_id=project_id,
-                user_id=user_id,
-                content_type="note",
-                content_id=note_id
-            )
-            if add_result.get("success"):
-                logger.info(f"[WIDGET_EXEC] Note added to project (signals incremented)")
-            else:
-                logger.warning(f"[WIDGET_EXEC] Failed to add note to project: {add_result.get('error')}")
-        except Exception as e:
-            logger.warning(f"[WIDGET_EXEC] Exception adding note to project: {e}")
-        
-        # 5.6. Add widget note content to crystal dam with context
-        try:
-            from app.agents.persona_crystallization.crystal_dam.crystal_dam import add_note_content
-            await add_note_content(
-                user_id=user_id,
-                content=note_content,
-                note_id=note_id,
-                project_id=project_id,
-                widget_id=widget_id
-            )
-            logger.info(f"[WIDGET_EXEC] Widget note added to crystal dam with context")
-        except Exception as e:
-            logger.warning(f"[WIDGET_EXEC] Failed to add widget note to crystal dam: {e}")
-        
-        # 6. Create widget output in Convex
-        output_id = str(uuid.uuid4())
-        output_result = await create_widget_output(
-            output_id=output_id,
-            widget_id=widget_id,
+        # Generate preflight questions proactively
+        preflight_questions = await generate_preflight_questions(
+            widget_config=widget_config_with_conversation,
+            existing_artifacts=existing_artifacts,
+            sibling_families=sibling_families,
             project_id=project_id,
             user_id=user_id,
-            note_id=note_id,
-            prompts=prompts,
-            opening_message=opening_message
+            execution_prompt=execution_prompt
         )
         
-        if not output_result.success:
-            raise Exception(f"Failed to create widget output: {output_result.error}")
+        # Post questions to conversation (non-blocking, informational)
+        # ALWAYS post preflight questions (even if empty) - ensures input enable logic works correctly
+        if preflight_questions.questions:
+            logger.info(
+                f"[WIDGET_EXEC] Generated {len(preflight_questions.questions)} preflight questions. "
+                f"Posting to conversation."
+            )
+        else:
+            logger.info("[WIDGET_EXEC] No preflight questions needed - posting empty message to enable input")
+            # Create empty questions object with informative message
+            preflight_questions.questions = []
+            preflight_questions.reasoning = "Widget has sufficient context - no additional information needed"
         
-        logger.info(f"[WIDGET_EXEC] Success - output: {output_id}, note: {note_id}")
+        # Always post (removed conditional - ensures input enable works correctly)
+        await post_preflight_questions(
+            project_id=project_id,
+            user_id=user_id,
+            widget_id=widget_id,
+            family_name=family_name,
+            questions=preflight_questions,
+            conversation_id=conversation_id  # REQUIRED: Chat always provides conversation_id
+        )
         
-        # 6.5. Publish briefing event for widget completion
-        try:
-            from app.convex_toolkit.api import briefing_room_convex
+        # ====================================================================
+        # STEP 3: ARTIFACT GENERATION (widget has enough info)
+        # ====================================================================
+        
+        logger.info(f"[WIDGET_EXEC] Family has sufficient information, proceeding")
+        
+        # Check if widget has multi-agent roster
+        agent_roster = widget_config.get("agentRoster", [])
+        
+        if agent_roster and len(agent_roster) > 1:
+            # ================================================================
+            # MULTI-AGENT EXECUTION PATH
+            # ================================================================
+            logger.info(
+                f"[WIDGET_EXEC] Multi-agent execution: {len(agent_roster)} agents in roster"
+            )
             
-            widget_title = widget_config.get("title", "Widget")
-            widget_type = widget_config.get("widget_type", widget_config.get("type", "unknown"))
+            # Step 1: Plan multi-agent execution
+            planner = get_agent_execution_planner()
+            execution_plan = await planner.plan_execution(
+                widget_config=widget_config,
+                existing_artifacts=existing_artifacts,
+                project_id=project_id,
+                user_id=user_id
+            )
             
-            # Create completion summary from generated note
-            summary = f"Widget '{widget_title}' completed successfully. Generated insights and conversation prompts."
-            if note_id:
-                summary += f" Note created for review."
+            logger.info(
+                f"[WIDGET_EXEC] Execution plan: {execution_plan.total_agents} agents, "
+                f"{execution_plan.core_agents} core, {execution_plan.specialist_agents} specialists"
+            )
             
-            await briefing_room_convex.publish_widget_completion_briefing(
+            # Step 2: Execute multi-agent plan (agents coordinate with dependencies)
+            coordinator = get_agent_coordinator()
+            coordination_result = await coordinator.execute_plan(
+                plan=execution_plan,
+                widget_config=widget_config,
+                existing_artifacts=existing_artifacts,
+                sibling_families=sibling_families,
+                project_id=project_id,
                 user_id=user_id,
-                widget_id=widget_id,
-                widget_title=widget_title,
-                widget_type=widget_type,
-                completed_at=int(enrichment_result.get('timestamp', 0) * 1000) if isinstance(enrichment_result.get('timestamp'), (int, float)) else 0,
-                summary=summary,
-                project_id=project_id
+                conversation_id=conversation_id,  # REQUIRED: Chat always provides conversation_id
+                execution_prompt=execution_prompt
             )
-            logger.info(f"📢 [BRIEFING] Published widget completion briefing for widget {widget_id}")
-        except Exception as briefing_error:
-            logger.warning(f"⚠️ [BRIEFING] Failed to publish widget briefing (non-critical): {briefing_error}")
+            
+            if not coordination_result.get("success"):
+                logger.error(
+                    f"[WIDGET_EXEC] Multi-agent coordination failed: "
+                    f"{coordination_result.get('error')}"
+                )
+                raise Exception(f"Multi-agent execution failed: {coordination_result.get('error')}")
+            
+            # Phase 4: Coordinator handles artifact persistence internally
+            # Extract artifact IDs from coordination result (artifacts already saved)
+            artifact_ids = coordination_result.get("artifact_ids", [])
+            
+            logger.info(
+                f"[WIDGET_EXEC] Multi-agent execution complete: "
+                f"{coordination_result.get('agents_executed')} agents, "
+                f"{len(artifact_ids)} artifacts created, "
+                f"{coordination_result.get('execution_time_seconds'):.2f}s"
+            )
+            
+            # Build generated_artifacts list from artifact IDs for return structure
+            # (Artifacts already saved and posted to chat by coordinator)
+            generated_artifacts = [
+                {"artifact_id": aid, "_id": aid} for aid in artifact_ids
+            ]
+            
+        else:
+            # ================================================================
+            # SINGLE-AGENT EXECUTION PATH (legacy, backward compatible)
+            # ================================================================
+            logger.info(
+                f"[WIDGET_EXEC] Single-agent execution "
+                f"(no roster or single agent)"
+            )
+            
+            # Plan actions first
+            action_plan = await plan_artifact_actions(
+                widget_config=widget_config_with_conversation,
+                existing_artifacts=existing_artifacts,
+                sibling_families=sibling_families,
+                project_id=project_id,
+                user_id=user_id
+            )
+            
+            if action_plan.collaboration_notes:
+                logger.info(f"[WIDGET_EXEC] Collaboration: {action_plan.collaboration_notes}")
+            
+            # Execute plan (create/update artifacts with proper locking)
+            generated_artifacts = await generate_artifacts_from_plan(
+                action_plan=action_plan,
+                widget_config=widget_config_with_conversation,
+                existing_artifacts=existing_artifacts,
+                project_id=project_id,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                execution_prompt=execution_prompt
+            )
         
-        # 7. Update widget execution status (triggers fingerprint signals!)
-        try:
-            from app.convex_toolkit.api.base import call_convex_api
-            execution_result = await call_convex_api(
-                path=f"api/widgets/{widget_id}/execution",
-                method="PATCH",
-                args={
-                    "userId": user_id,
-                    "status": "success"
-                }
+        logger.info(
+            f"[WIDGET_EXEC] Successfully generated {len(generated_artifacts)} artifacts"
+        )
+        
+        # ====================================================================
+        # STEP 4: POST ARTIFACTS TO CHAT
+        # ====================================================================
+        # Phase 4: For multi-agent path, artifacts already posted by coordinator
+        # For single-agent path, post artifacts here
+        if agent_roster and len(agent_roster) > 1:
+            # Multi-agent: Artifacts already posted by coordinator
+            logger.info(
+                f"[WIDGET_EXEC] Artifacts already posted to chat by coordinator "
+                f"({len(generated_artifacts)} artifacts)"
             )
-            if execution_result.get("success"):
-                logger.info(f"[WIDGET_EXEC] Widget execution status updated (signals incremented)")
-            else:
-                logger.warning(f"[WIDGET_EXEC] Failed to update execution status: {execution_result.get('error')}")
-        except Exception as e:
-            logger.warning(f"[WIDGET_EXEC] Exception updating execution status: {e}")
+        else:
+            # Single-agent: Post artifacts to chat
+            factory = get_conversational_factory()
+            
+            for artifact in generated_artifacts:
+                artifact_id = artifact.get("artifact_id") or artifact.get("_id")
+                artifact_type = artifact.get("artifact_type", "unknown")
+                
+                # Extract title with fallback chain (uses shared utility)
+                artifact_title = extract_artifact_title(
+                    artifact=artifact,
+                    widget_config=widget_config,
+                    artifact_type=artifact_type
+                )
+                
+                # Post artifact creation to project conversation
+                result = await factory.post_artifact_creation(
+                    project_id=project_id,
+                    user_id=user_id,
+                    artifact_id=artifact_id,
+                    artifact_type=artifact_type,
+                    artifact_title=artifact_title,
+                    widget_id=widget_id,
+                    family_name=family_name,
+                    conversation_id=conversation_id  # Pass conversation_id from chat
+                )
+                
+                if result.success:
+                    logger.info(f"[WIDGET_EXEC] Posted artifact {artifact_id} to conversation")
+                else:
+                    logger.warning(f"[WIDGET_EXEC] Failed to post artifact: {result.error}")
+        
+        # ====================================================================
+        # STEP 5: TRACK EFFECTIVENESS (blocking, lightweight)
+        # ====================================================================
+        
+        await track_prompt_effectiveness(
+            widget_id=widget_id,
+            operation="information_check",
+            success=True
+        )
+        await track_prompt_effectiveness(
+            widget_id=widget_id,
+            operation="artifact_generation",
+            success=len(generated_artifacts) > 0
+        )
         
         return {
-            "output_id": output_id,
-            "note_id": note_id,
-            "prompts": prompts,
-            "opening_message": opening_message
+            "output_id": f"{widget_id}_{int(datetime.now().timestamp())}",
+            "artifacts": generated_artifacts,
+            "project_id": project_id,
+            "widget_id": widget_id,
+            "status": "completed"
         }
         
-    except Exception as e:
-        logger.error(f"[WIDGET_EXEC] Failed: {str(e)}", exc_info=True)
+    except ValueError as e:
+        # Validation errors - don't track as failures
+        logger.error(
+            f"[WIDGET_EXEC] Validation error for widget {widget_id}: {e}",
+            exc_info=True
+        )
         raise
-
-
-def _build_execution_prompt(
-    widget_config: Dict[str, Any],
-    enrichment_result: Dict[str, Any]
-) -> str:
-    """
-    Build execution prompt for widget agent with enriched user context.
-    
-    Args:
-        widget_config: Widget configuration
-        enrichment_result: Result from context enrichment service
-    
-    Returns:
-        Formatted prompt string with user context
-    """
-    title = widget_config.get("title", "Untitled Widget")
-    description = widget_config.get("description", "No description provided")
-    widget_type = widget_config.get("widget_type", "default")
-    
-    # Build context with user info, shards, and project items
-    from app.agents.shared.context_enrichment_service import ContextEnrichmentService
-    context_block = ContextEnrichmentService.format_enriched_context(
-        enrichment_result,
-        include_vector_context=False,  # Disabled - vector search not used
-        include_shard_context=True,    # Include shards for fresh insights
-        include_project_items=True     # Include project-attached items
-    )
-    
-    prompt = f"""Generate content for this widget using the enriched context provided:
-
-{context_block}
-
-=== WIDGET SPECIFICATIONS ===
-Title: {title}
-Description: {description}
-Type: {widget_type}
-
-=== YOUR TASK ===
-Create:
-1. A comprehensive note with useful content related to the widget's purpose
-2. 3-5 conversation prompts to help the user explore this topic further
-
-Use the context above (user behavioral patterns, crystals, shards, and project items) to make the content highly personalized and relevant.
-
-Format your response as:
-# Note Content
-[Your detailed content here - be specific and actionable, tailored to this user]
-
-# Conversation Prompts
-1. [Prompt 1 - specific question about the content]
-2. [Prompt 2 - explore deeper aspects]
-3. [Prompt 3 - consider next steps or implications]
-4. [Prompt 4 - optional]
-5. [Prompt 5 - optional]
-
-Guidelines:
-- Make the note content practical and immediately useful
-- Ensure conversation prompts are engaging and thought-provoking
-- Tailor content to the widget type, description, and enriched user context
-- Be specific rather than generic
-- Draw from user behavioral patterns, shards, and project items when relevant
-- Personalize based on the user's crystals and interaction patterns
-"""
-    
-    return prompt
-
-
-def _parse_agent_output(content: str) -> Tuple[str, str, List[Dict[str, Any]]]:
-    """
-    Parse agent output into opening message, note content, and prompts.
-    
-    Args:
-        content: Raw agent output
-    
-    Returns:
-        Tuple of (opening_message, note_content, prompts_list)
-    """
-    logger.info(f"[PARSE] Raw content length: {len(content)}")
-    
-    # First, split by main sections
-    opening_message = ""
-    note_content = ""
-    
-    # Extract Opening Message if present
-    if "# Opening Message" in content:
-        opening_parts = content.split("# Opening Message", 1)
-        remaining = opening_parts[1] if len(opening_parts) > 1 else content
+    except Exception as e:
+        # Unexpected errors - track and re-raise
+        # Extract family_name safely (may not be defined if error occurs early)
+        try:
+            family_name, _ = extract_family_info(widget_config)
+        except Exception:
+            family_name = "Unknown Family"
         
-        # Split to get opening message and the rest
-        if "# Note Content" in remaining:
-            msg_parts = remaining.split("# Note Content", 1)
-            opening_message = msg_parts[0].strip()
-            remaining = msg_parts[1] if len(msg_parts) > 1 else ""
-        else:
-            # If no Note Content section after Opening Message, something went wrong
-            remaining = content
-            
-        logger.info(f"[PARSE] Opening message extracted: {len(opening_message)} chars")
-    else:
-        # Old format without opening message - look for Note Content directly
-        remaining = content
-        logger.info("[PARSE] No opening message found - using legacy format")
-    
-    # Simple parsing - split on "# Conversation Prompts"
-    parts = remaining.split("# Conversation Prompts")
-    logger.info(f"[PARSE] Split into {len(parts)} parts")
-    
-    # Extract note content
-    note_content = parts[0].replace("# Note Content", "").strip()
-    logger.info(f"[PARSE] Note content before fence removal: {len(note_content)} chars")
-    
-    # Remove code fences if AI wrapped output in backticks
-    if note_content.startswith("```"):
-        logger.info("[PARSE] Removing opening code fence")
-        # Remove opening fence (may have language like ```markdown)
-        lines = note_content.split('\n', 1)
-        note_content = lines[1] if len(lines) > 1 else ""
-    
-    if note_content.rstrip().endswith("```"):
-        logger.info("[PARSE] Removing closing code fence")
-        # Remove closing fence
-        note_content = note_content.rstrip()[:-3].rstrip()
-    
-    logger.info(f"[PARSE] Note content after fence removal: {len(note_content)} chars")
-    
-    # Extract prompts
-    prompts = []
-    if len(parts) > 1:
-        prompt_text = parts[1].strip()
+        logger.error(
+            f"[WIDGET_EXEC] Execution failed for widget {widget_id} "
+            f"(project={project_id}, user={user_id}, family={family_name}): {e}",
+            exc_info=True,
+            extra={
+                "widget_id": widget_id,
+                "project_id": project_id,
+                "user_id": user_id,
+                "family_name": family_name,
+                "execution_prompt_length": len(execution_prompt) if execution_prompt else 0
+            }
+        )
         
-        # Remove code fences from prompts section too
-        if prompt_text.startswith("```"):
-            lines = prompt_text.split('\n', 1)
-            prompt_text = lines[1] if len(lines) > 1 else ""
-        if prompt_text.rstrip().endswith("```"):
-            prompt_text = prompt_text.rstrip()[:-3].rstrip()
+        # Blocking tracking (not fire-and-forget)
+        await track_prompt_effectiveness(
+            widget_id=widget_id,
+            operation="artifact_generation",
+            success=False
+        )
         
-        lines = [l.strip() for l in prompt_text.split('\n') if l.strip()]
-        
-        for i, line in enumerate(lines[:5]):  # Max 5 prompts
-            # Remove numbering (1., 2., etc.)
-            clean_line = line.lstrip('0123456789.)-• ').strip()
-            if clean_line and len(clean_line) > 5:  # Ignore very short lines
-                prompts.append({
-                    "text": clean_line,
-                    "priority": i + 1
-                })
-    
-    # Fallback prompts if none generated or parsing failed
-    if not prompts:
-        logger.warning("[WIDGET_EXEC] No prompts parsed, using fallback prompts")
-        prompts = [
-            {"text": "Tell me more about this topic", "priority": 1},
-            {"text": "What are the next steps I should consider?", "priority": 2},
-            {"text": "Are there any challenges or risks to be aware of?", "priority": 3},
-            {"text": "How does this connect to my other work?", "priority": 4}
-        ]
-    
-    # Remove code fences from opening message if present
-    if opening_message:
-        if opening_message.startswith("```"):
-            lines = opening_message.split('\n', 1)
-            opening_message = lines[1] if len(lines) > 1 else ""
-        if opening_message.rstrip().endswith("```"):
-            opening_message = opening_message.rstrip()[:-3].rstrip()
-    
-    logger.info(f"[PARSE] Final: opening_message={len(opening_message) if opening_message else 0} chars, note={len(note_content)} chars, prompts={len(prompts)}")
-    
-    return opening_message, note_content, prompts
+        raise
 

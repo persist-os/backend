@@ -1,7 +1,11 @@
 from typing import Dict, Any, Optional, List
-import asyncio
 import logging
 from .base import call_convex_api
+from app.services.context_cache_service import context_cache_service
+from app.services.artifact_lock_service import get_artifact_lock_service
+from app.convex_toolkit.convex_response_handler import unwrap_convex_response, unwrap_convex_list
+from app.convex_toolkit.models.base import ConvexResponse
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -10,83 +14,141 @@ async def create_conversation(
     user_id: str, 
     title: str, 
     messages: list,
-    project_id: Optional[str] = None,
     widget_id: Optional[str] = None,
     widget_output_id: Optional[str] = None,
+    # DEPRECATED: project_id and conversation_type are ignored
+    project_id: Optional[str] = None,
     conversation_type: Optional[str] = None
-) -> Dict[str, Any]:
+) -> ConvexResponse[Dict[str, Any]]:
     """
     Create a new conversation in Convex.
+    
+    🎯 ATOMIC INITIALIZATION: This ALWAYS creates all 4 entities:
+    - Project
+    - Assignment Fingerprint
+    - Conversation
+    - ONE Cognitive Field (shared by project & conversation)
     
     Args:
         user_id (str): The ID of the user creating the conversation
         title (str): The title of the conversation
         messages (list): List of messages to initialize the conversation with
-        project_id (Optional[str]): Project this conversation belongs to
         widget_id (Optional[str]): Widget this conversation originated from
         widget_output_id (Optional[str]): Widget output that prompted this conversation
-        conversation_type (Optional[str]): Type of conversation (general, widget_prompt, project_scoped, discovery)
+        project_id (Optional[str]): DEPRECATED - ignored, always creates new project
+        conversation_type (Optional[str]): DEPRECATED - ignored, all conversations are assignments
         
     Returns:
         Dict[str, Any]: The created conversation data
     """
     try:
-        logger.info(f"[create_conversation] Creating conversation for user {user_id} with title: {title}")
-        logger.info(f"[create_conversation] Messages to create: {len(messages)} messages")
-        if project_id:
-            logger.info(f"[create_conversation] Project context: {project_id}")
-        if widget_id:
-            logger.info(f"[create_conversation] Widget context: {widget_id}")
-        
-        # Build args with optional context fields
+        # Build args - only include supported fields
         args = {
             "userId": user_id,
             "title": title,
             "messages": messages
         }
         
-        # Add optional context fields if provided
-        if project_id:
-            args["projectId"] = project_id
+        # Add optional widget context
         if widget_id:
             args["widgetId"] = widget_id
         if widget_output_id:
             args["widgetOutputId"] = widget_output_id
-        if conversation_type:
-            args["conversationType"] = conversation_type
         
-        # Call the Convex API asynchronously
+        # Call the NEW atomic initialization endpoint
         result = await call_convex_api(
-            path=f"api/users/{user_id}/create_conversation",
+            path=f"api/users/{user_id}/initialize_conversation",
             method="POST",
             args=args
         )
-        
-        logger.info(f"[create_conversation] Convex response: {result!r}")
-        
+    
         if not result:
             logger.error(f"[create_conversation] Empty response from Convex API")
-            return {"success": False, "error": "Empty response from Convex"}
+            return ConvexResponse(success=False, error="Empty response from Convex")
             
         if isinstance(result, dict) and result.get("error"):
             logger.error(f"[create_conversation] Convex API error: {result.get('error')}")
+            return ConvexResponse(success=False, error=result.get('error', 'Unknown error'))
+        
+        # Write-through caching: Cache the new conversation after successful creation
+        unwrapped = unwrap_convex_response(result, context="create_conversation")
+        if unwrapped.success:
+            try:
+                # unwrapped.data is now { conversationId, projectId, fingerprintId, cognitiveFieldId }
+                data = unwrapped.data
+                conversation_id = data.get("conversationId") if isinstance(data, dict) else (data if isinstance(data, str) else None)
+                project_id = data.get("projectId") if isinstance(data, dict) else None
+                
+                if conversation_id:
+                    # Cache the new conversation data - use unwrapped.data or result as fallback
+                    cache_data = data if isinstance(data, dict) else result
+                    await context_cache_service.cache_conversation(
+                        conversation_id, 
+                        cache_data,
+                        ttl=context_cache_service.CONVERSATION_TTL
+                    )
+                    logger.debug(f"[create_conversation] Cached new conversation {conversation_id}")
+                
+                # PHASE 2: Generate artifact templates during project creation
+                if project_id:
+                    try:
+                        from app.agents.widget_agents.artifact_first_generator import generate_project_artifacts
+                        from app.convex_toolkit.api.assignment_fingerprint import get_assignment_fingerprint
+                        from app.services.prompt_query_service import PromptQueryService
+                        
+                        # Fetch project fingerprint using PromptQueryService
+                        prompt_query_service = PromptQueryService()
+                        fingerprint = await prompt_query_service.fetch_project_fingerprint(project_id)
+                        
+                        if fingerprint:
+                            # Generate artifact templates
+                            artifact_ids = await generate_project_artifacts(
+                                project_fingerprint=fingerprint,
+                                project_id=project_id,
+                                user_id=user_id,
+                                project_name=title,
+                                project_description=""
+                            )
+                            logger.info(
+                                f"[create_conversation] ✅ Generated {len(artifact_ids)} artifact templates "
+                                f"for project {project_id}"
+                            )
+                        else:
+                            logger.warning(
+                                f"[create_conversation] No fingerprint found for project {project_id}, "
+                                f"skipping artifact generation"
+                            )
+                    except Exception as artifact_error:
+                        # Don't fail project creation if artifact generation fails
+                        logger.warning(
+                            f"[create_conversation] Failed to generate artifact templates: {artifact_error}",
+                            exc_info=True
+                        )
+                        
+            except Exception as cache_error:
+                logger.warning(f"[create_conversation] Failed to cache new conversation: {str(cache_error)}")
+                # Don't fail the operation if caching fails
             
-        return result
+        # Return unwrapped response as ConvexResponse
+        if unwrapped.success:
+            return ConvexResponse(success=True, data=unwrapped.data, message=unwrapped.message)
+        else:
+            return ConvexResponse(success=False, error=unwrapped.error or "Failed to create conversation", message=unwrapped.message)
         
     except Exception as e:
         logger.error(f"[create_conversation] Exception during conversation creation: {str(e)}")
         import traceback
         traceback.print_exc()
-        return {"success": False, "error": str(e)}
+        return ConvexResponse(success=False, error=str(e))
 
 
 async def add_message_to_conversation(
     user_id: str, 
     conversation_id: str, 
     message: Dict[str, Any]
-) -> Dict[str, Any]:
+) -> ConvexResponse[str]:
     """
-    Add a message to an existing conversation in Convex.
+    Add a message to an existing conversation in Convex with write-through caching.
     
     Args:
         user_id (str): The ID of the user adding the message
@@ -94,10 +156,11 @@ async def add_message_to_conversation(
         message (Dict[str, Any]): The message to add
         
     Returns:
-        Dict[str, Any]: The updated conversation data
+        ConvexResponse[str]: The conversation ID on success
     """
     try:
-        logger.info(f"[add_message_to_conversation] Adding message to conversation {conversation_id} for user {user_id}")
+        user_hash = sanitize_user_id_for_log(user_id)
+        logger.info(f"[add_message_to_conversation] Adding message to conversation {conversation_id} for user {user_hash}")
         logger.info(f"[add_message_to_conversation] Message type: {message.get('role', 'unknown')}, length: {len(message.get('content', ''))} chars")
         
         # Call the Convex API asynchronously
@@ -110,28 +173,124 @@ async def add_message_to_conversation(
                 "message": message
             }
         )
-        
-        logger.info(f"[add_message_to_conversation] Convex response: {result!r}")
-        
+    
         if not result:
             logger.error(f"[add_message_to_conversation] Empty response from Convex API")
-            return {"success": False, "error": "Empty response from Convex"}
+            return ConvexResponse(success=False, error="Empty response from Convex")
             
         if isinstance(result, dict) and result.get("error"):
             logger.error(f"[add_message_to_conversation] Convex API error: {result.get('error')}")
+            return ConvexResponse(success=False, error=result.get('error', 'Unknown error'))
+        
+        # Write-through caching: Update cache with new message after successful Convex save
+        unwrapped = unwrap_convex_response(result, context="add_message_to_conversation")
+        if unwrapped.success:
+            try:
+                # Use distributed locking to prevent race conditions in cache updates
+                lock_service = get_artifact_lock_service()
+                lock_key = f"conv:{conversation_id}"
+                async with lock_service.locked_by_artifact_id(lock_key):
+                    # Try to get cached conversation and append new message
+                    cached_conversation = await context_cache_service.get_conversation_cached(conversation_id)
+                    if cached_conversation:
+                        # Incremental update: append new message to cached conversation
+                        messages = cached_conversation.get("messages", [])
+                        messages.append(message)
+                        cached_conversation["messages"] = messages
+                        cached_conversation["messageCount"] = len(messages)
+                        cached_conversation["lastMessageAt"] = message.get("timestamp")
+                        cached_conversation["updatedAt"] = message.get("timestamp")
+                        
+                        # Update cache with modified conversation
+                        await context_cache_service.cache_conversation(
+                            conversation_id,
+                            cached_conversation,
+                            ttl=context_cache_service.CONVERSATION_TTL
+                        )
+                        logger.debug(f"[add_message_to_conversation] Incrementally updated cache for conversation {conversation_id}")
+                    else:
+                        # No cached conversation, invalidate to force fresh load
+                        await context_cache_service.invalidate_conversation_cache(conversation_id)
+                        logger.debug(f"[add_message_to_conversation] No cached conversation found, invalidated cache for {conversation_id}")
+            except Exception as cache_error:
+                logger.warning(f"[add_message_to_conversation] Failed to update cache: {str(cache_error)}")
+                # Don't fail the operation if cache update fails
             
-        return result
+            # Extract conversationId from unwrapped.data (mutation returns conversationId string)
+            conversation_id_result = unwrapped.data if isinstance(unwrapped.data, str) else conversation_id
+            # Convert StandardConvexResponse to ConvexResponse (Gold Standard pattern)
+            return ConvexResponse(
+                success=True,
+                data=conversation_id_result,
+                message=unwrapped.message
+            )
+        else:
+            # Convert StandardConvexResponse to ConvexResponse on error
+            return ConvexResponse(
+                success=False,
+                error=unwrapped.error or "Failed to add message",
+                message=unwrapped.message
+            )
         
     except Exception as e:
         logger.error(f"[add_message_to_conversation] Exception during message addition: {str(e)}")
         import traceback
         traceback.print_exc()
-        return {"success": False, "error": str(e)}
+        return ConvexResponse(success=False, error=str(e))
 
 
-async def get_conversation_by_id(user_id: str, conversation_id: str) -> Dict[str, Any]:
+async def update_conversation_title(
+    user_id: str,
+    conversation_id: str,
+    title: str
+) -> ConvexResponse[bool]:
     """
-    Get a specific conversation by ID from Convex.
+    Update the title of an existing conversation in Convex.
+    
+    Args:
+        user_id (str): The ID of the user who owns the conversation
+        conversation_id (str): The ID of the conversation to update
+        title (str): The new title for the conversation
+        
+    Returns:
+        Dict[str, Any]: The result of the update operation
+    """
+    try:
+        user_hash = sanitize_user_id_for_log(user_id)
+        logger.debug(f"[update_conversation_title] Updating conversation {conversation_id} title for user {user_hash}")
+        
+        result = await call_convex_api(
+            path=f"api/users/{user_id}/update_conversation_title",
+            method="POST",
+            args={
+                "userId": user_id,
+                "conversationId": conversation_id,
+                "title": title
+            }
+        )
+        
+        if not result:
+            logger.error(f"[update_conversation_title] Empty response from Convex API")
+            return ConvexResponse(success=False, error="Empty response from Convex")
+            
+        unwrapped = unwrap_convex_response(result, context="update_conversation_title")
+        if unwrapped.success:
+            return ConvexResponse(success=True, data=True, message=unwrapped.message)
+        else:
+            logger.error(f"[update_conversation_title] Convex API error: {unwrapped.error}")
+            return ConvexResponse(success=False, error=unwrapped.error or "Failed to update conversation title", message=unwrapped.message)
+        
+    except Exception as e:
+        logger.error(f"[update_conversation_title] Exception during title update: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return ConvexResponse(success=False, error=str(e))
+
+
+async def get_conversation_by_id(user_id: str, conversation_id: str) -> ConvexResponse[Dict[str, Any]]:
+    """
+    Get a specific conversation with messages from Convex.
+    Uses getConversation query which properly joins the messages table.
     
     Args:
         user_id (str): The ID of the user who owns the conversation
@@ -141,227 +300,43 @@ async def get_conversation_by_id(user_id: str, conversation_id: str) -> Dict[str
         Dict[str, Any]: The conversation data with all messages or an error message
     """
     try:
-        logger.info(f"[get_conversation_by_id] Fetching conversation {conversation_id} for user {user_id}")
+        user_hash = sanitize_user_id_for_log(user_id)
+        logger.info(f"[get_conversation_by_id] Fetching conversation {conversation_id} for user {user_hash}")
         
-        # PRIMARY APPROACH: Get user conversations and find the specific one
-        # This is more reliable than assuming a direct endpoint exists
-        logger.info(f"[get_conversation_by_id] Fetching user conversations to find conversation {conversation_id}")
-        conversations_result = await get_user_conversations(user_id)
+        # Call the new endpoint that properly fetches messages from separate table
+        result = await call_convex_api(
+            path="api/chat/conversation/get",
+            method="POST",
+            args={"userId": user_id, "conversationId": conversation_id}
+        )
         
-        if not conversations_result.get("success"):
-            logger.error(f"[get_conversation_by_id] Failed to fetch user conversations: {conversations_result.get('error')}")
-            return {"success": False, "error": f"Failed to fetch user conversations: {conversations_result.get('error')}"}
+        # Handle null response (conversation not found or unauthorized)
+        if result is None:
+            logger.warning(f"[get_conversation_by_id] Conversation {conversation_id} not found or unauthorized")
+            return ConvexResponse(success=False, error="Conversation not found or unauthorized")
         
-        conversations = conversations_result.get("conversations", [])
-        logger.info(f"[get_conversation_by_id] Found {len(conversations)} conversations for user {user_id}")
+        # Convex getConversation returns conversation object directly (not wrapped)
+        if isinstance(result, dict) and "messages" in result:
+            message_count = len(result.get("messages", []))
+            logger.info(f"[get_conversation_by_id] Successfully fetched conversation with {message_count} messages")
+            return ConvexResponse(success=True, data=result)
         
-        if not conversations:
-            logger.warning(f"[get_conversation_by_id] No conversations found for user {user_id}")
-            return {"success": False, "error": f"No conversations found for user {user_id}"}
+        # Fallback: handle wrapped response
+        unwrapped = unwrap_convex_response(result, context="get_conversation_by_id")
+        if unwrapped.success and unwrapped.data:
+            message_count = len(unwrapped.data.get("messages", [])) if isinstance(unwrapped.data, dict) else 0
+            logger.info(f"[get_conversation_by_id] Successfully fetched wrapped conversation with {message_count} messages")
+            return ConvexResponse(success=True, data=unwrapped.data, message=unwrapped.message)
         
-        # Debug: Check the type of conversations data
-        logger.info(f"[get_conversation_by_id] Type of first conversation: {type(conversations[0]) if conversations else 'No conversations'}")
-        if conversations:
-            logger.info(f"[get_conversation_by_id] First conversation type: {type(conversations[0])}, size: {len(str(conversations[0]))} chars")
-        
-        # Handle different response formats from Convex
-        target_conversation = None
-        
-        # Case 1: conversations is a list of conversation objects
-        for conv in conversations:
-            if isinstance(conv, dict):
-                if conv.get("_id") == conversation_id:
-                    messages = conv.get("messages", [])
-                    logger.info(f"[get_conversation_by_id] Found conversation {conversation_id} with {len(messages)} messages")
-                    return {"success": True, "conversation": conv}
-            elif isinstance(conv, str):
-                # Case 2: conversations is a list of conversation IDs (strings)
-                if conv == conversation_id:
-                    logger.info(f"[get_conversation_by_id] Found conversation ID {conversation_id}, but need to fetch full conversation data")
-                    target_conversation = conv
-                    break
-            else:
-                logger.warning(f"[get_conversation_by_id] Unexpected conversation type: {type(conv)}")
-        
-        # If we found a conversation ID but not the full data, try direct API call
-        if target_conversation:
-            logger.info(f"[get_conversation_by_id] Attempting direct API call for conversation {target_conversation}")
-            try:
-                result = await call_convex_api(
-                    path=f"api/users/{user_id}/conversations/{target_conversation}",
-                    method="GET"
-                )
-                
-                # Handle various response formats
-                if result and isinstance(result, dict):
-                    # Direct conversation object
-                    if "messages" in result:
-                        logger.info(f"[get_conversation_by_id] Direct API returned conversation with {len(result.get('messages', []))} messages")
-                        return {"success": True, "conversation": result}
-                    
-                    # Wrapped response
-                    if result.get("success"):
-                        conversation = result.get("data") or result.get("conversation")
-                        if conversation:
-                            logger.info(f"[get_conversation_by_id] Direct API returned wrapped conversation with {len(conversation.get('messages', []))} messages")
-                            return {"success": True, "conversation": conversation}
-                    
-                    # Error response
-                    if result.get("error"):
-                        logger.warning(f"[get_conversation_by_id] Direct API returned error: {result.get('error')}")
-            
-            except Exception as direct_api_error:
-                logger.warning(f"[get_conversation_by_id] Direct API call failed: {str(direct_api_error)}")
-        
-        # If we still haven't found it, try alternative approaches
-        logger.warning(f"[get_conversation_by_id] Conversation {conversation_id} not found in standard approaches")
-        
-        # Try alternative endpoint patterns
-        alternative_endpoints = [
-            f"api/conversations/{conversation_id}",
-            f"api/chat/conversations/{conversation_id}",
-            f"api/users/{user_id}/chat/conversations/{conversation_id}"
-        ]
-        
-        for endpoint in alternative_endpoints:
-            try:
-                logger.info(f"[get_conversation_by_id] Trying alternative endpoint: {endpoint}")
-                result = await call_convex_api(path=endpoint, method="GET")
-                
-                if result and isinstance(result, dict):
-                    if "messages" in result:
-                        logger.info(f"[get_conversation_by_id] Alternative endpoint returned conversation with {len(result.get('messages', []))} messages")
-                        return {"success": True, "conversation": result}
-                    
-                    if result.get("success"):
-                        conversation = result.get("data") or result.get("conversation")
-                        if conversation:
-                            logger.info(f"[get_conversation_by_id] Alternative endpoint returned wrapped conversation")
-                            return {"success": True, "conversation": conversation}
-            
-            except Exception as alt_error:
-                logger.debug(f"[get_conversation_by_id] Alternative endpoint {endpoint} failed: {str(alt_error)}")
-                continue
-        
-        # Conversation not found
-        logger.error(f"[get_conversation_by_id] Conversation {conversation_id} not found for user {user_id}")
-        return {"success": False, "error": f"Conversation {conversation_id} not found"}
+        logger.error(f"[get_conversation_by_id] Failed to fetch conversation: {unwrapped.error}")
+        return ConvexResponse(success=False, error=unwrapped.error or "Failed to fetch conversation", message=unwrapped.message)
         
     except Exception as e:
-        error_msg = f"[get_conversation_by_id] Exception while fetching conversation: {str(e)}"
-        logger.error(error_msg)
-        import traceback
-        traceback.print_exc()
-        return {"success": False, "error": error_msg}
+        logger.error(f"[get_conversation_by_id] Exception: {str(e)}", exc_info=True)
+        return ConvexResponse(success=False, error=str(e))
 
 
-async def test_get_conversation_by_id(user_id: str, conversation_id: str) -> Dict[str, Any]:
-    """
-    Test function to debug conversation loading issues.
-    
-    Args:
-        user_id (str): The ID of the user who owns the conversation
-        conversation_id (str): The ID of the conversation to retrieve
-        
-    Returns:
-        Dict[str, Any]: Debug information about the conversation fetching process
-    """
-    debug_info = {
-        "user_id": user_id,
-        "conversation_id": conversation_id,
-        "steps": []
-    }
-    
-    try:
-        # Step 1: Try to get user conversations
-        debug_info["steps"].append("Fetching user conversations...")
-        conversations_result = await get_user_conversations(user_id)
-        
-        if not conversations_result.get("success"):
-            debug_info["steps"].append(f"ERROR: Failed to fetch user conversations: {conversations_result.get('error')}")
-            debug_info["success"] = False
-            return debug_info
-        
-        conversations = conversations_result.get("conversations", [])
-        debug_info["steps"].append(f"Found {len(conversations)} conversations for user")
-        
-        # Step 2: Analyze the conversation data structure
-        debug_info["conversation_count"] = len(conversations)
-        debug_info["conversation_types"] = []
-        debug_info["conversation_data_samples"] = []
-        
-        for i, conv in enumerate(conversations[:3]):  # Only sample first 3
-            conv_type = type(conv).__name__
-            debug_info["conversation_types"].append(conv_type)
-            
-            if isinstance(conv, dict):
-                debug_info["conversation_data_samples"].append({
-                    "index": i,
-                    "type": conv_type,
-                    "keys": list(conv.keys()),
-                    "_id": conv.get("_id", "NO_ID"),
-                    "message_count": len(conv.get("messages", [])),
-                    "sample": str(conv)[:200]
-                })
-            elif isinstance(conv, str):
-                debug_info["conversation_data_samples"].append({
-                    "index": i,
-                    "type": conv_type,
-                    "value": conv,
-                    "is_target": conv == conversation_id
-                })
-            else:
-                debug_info["conversation_data_samples"].append({
-                    "index": i,
-                    "type": conv_type,
-                    "value": str(conv)[:200]
-                })
-        
-        # Step 3: Look for the specific conversation
-        if isinstance(conversations[0], dict) if conversations else False:
-            # Conversations are objects
-            debug_info["conversation_ids"] = [conv.get("_id") for conv in conversations if isinstance(conv, dict)]
-            debug_info["steps"].append(f"Available conversation IDs: {debug_info['conversation_ids']}")
-            
-            for conv in conversations:
-                if isinstance(conv, dict) and conv.get("_id") == conversation_id:
-                    messages = conv.get("messages", [])
-                    debug_info["steps"].append(f"Found target conversation with {len(messages)} messages")
-                    debug_info["conversation_structure"] = {
-                        "keys": list(conv.keys()),
-                        "message_count": len(messages),
-                        "first_message": messages[0] if messages else None,
-                        "last_message": messages[-1] if messages else None
-                    }
-                    debug_info["success"] = True
-                    return debug_info
-        
-        elif isinstance(conversations[0], str) if conversations else False:
-            # Conversations are IDs
-            debug_info["conversation_ids"] = conversations
-            debug_info["steps"].append(f"Available conversation IDs (strings): {debug_info['conversation_ids']}")
-            
-            if conversation_id in conversations:
-                debug_info["steps"].append(f"Found target conversation ID {conversation_id} in list, but full data not available")
-                debug_info["steps"].append("Need to fetch full conversation data from direct API call")
-                debug_info["conversation_id_found"] = True
-                debug_info["success"] = False  # Still not successful since we don't have the full data
-                return debug_info
-        
-        debug_info["steps"].append("Target conversation not found in user conversations")
-        debug_info["success"] = False
-        return debug_info
-        
-    except Exception as e:
-        debug_info["steps"].append(f"Exception: {str(e)}")
-        debug_info["exception_type"] = type(e).__name__
-        debug_info["success"] = False
-        import traceback
-        debug_info["traceback"] = traceback.format_exc()
-        return debug_info
-
-
-async def get_user_conversations(user_id: str, limit: Optional[int] = None) -> Dict[str, Any]:
+async def get_user_conversations(user_id: str, limit: Optional[int] = None) -> ConvexResponse[List[Dict[str, Any]]]:
     """
     Fetch conversations for a specific user from Convex.
     
@@ -373,7 +348,8 @@ async def get_user_conversations(user_id: str, limit: Optional[int] = None) -> D
         Dict[str, Any]: A dictionary containing the conversation history or an error message
     """
     try:
-        logger.info(f"[get_user_conversations] Fetching conversations for user {user_id} with limit={limit}")
+        user_hash = sanitize_user_id_for_log(user_id)
+        logger.info(f"[get_user_conversations] Fetching conversations for user {user_hash} with limit={limit}")
         
         # Prepare query parameters
         path = f"api/users/{user_id}/conversations"
@@ -389,8 +365,9 @@ async def get_user_conversations(user_id: str, limit: Optional[int] = None) -> D
         logger.info(f"[get_user_conversations] Raw Convex response type: {type(result)}, size: {len(str(result))} chars")
         
         if not result:
-            logger.warning(f"[get_user_conversations] No conversations found for user {user_id}")
-            return {"success": True, "conversations": []}
+            user_hash = sanitize_user_id_for_log(user_id)
+            logger.warning(f"[get_user_conversations] No conversations found for user {user_hash}")
+            return ConvexResponse(success=True, data=[])
             
         # Handle different response formats
         conversations = []
@@ -404,7 +381,7 @@ async def get_user_conversations(user_id: str, limit: Optional[int] = None) -> D
         elif isinstance(result, dict):
             if result.get("error"):
                 logger.error(f"[get_user_conversations] Convex API error: {result.get('error')}")
-                return result
+                return ConvexResponse(success=False, error=result.get('error', 'Unknown error'))
             
             # Try different data extraction patterns
             if "conversations" in result:
@@ -433,7 +410,7 @@ async def get_user_conversations(user_id: str, limit: Optional[int] = None) -> D
         
         else:
             logger.error(f"[get_user_conversations] Unexpected response type: {type(result)}")
-            return {"success": False, "error": f"Unexpected response type: {type(result)}"}
+            return ConvexResponse(success=False, error=f"Unexpected response type: {type(result)}")
         
         # Ensure conversations is a list
         if not isinstance(conversations, list):
@@ -447,16 +424,16 @@ async def get_user_conversations(user_id: str, limit: Optional[int] = None) -> D
             conv_types = [type(conv).__name__ for conv in conversations[:3]]
             logger.info(f"[get_user_conversations] Conversation types (first 3): {conv_types}")
         
-        return {"success": True, "conversations": conversations}
+        return ConvexResponse(success=True, data=conversations)
         
     except Exception as e:
         error_msg = f"[get_user_conversations] Exception while fetching conversations: {str(e)}"
         logger.error(error_msg)
         import traceback
         traceback.print_exc()
-        return {"success": False, "error": error_msg}
+        return ConvexResponse(success=False, error=error_msg)
 
-async def get_multiple_conversations(conversation_ids: list, user_id: str) -> Dict[str, Any]:
+async def get_multiple_conversations(conversation_ids: list, user_id: str) -> ConvexResponse[List[Dict[str, Any]]]:
     """
     Batch fetch multiple conversations by their IDs.
     
@@ -470,10 +447,11 @@ async def get_multiple_conversations(conversation_ids: list, user_id: str) -> Di
     from ..convex_response_handler import unwrap_convex_response
     
     try:
-        logger.info(f"[get_multiple_conversations] Fetching {len(conversation_ids)} conversations for user {user_id}")
+        user_hash = sanitize_user_id_for_log(user_id)
+        logger.info(f"[get_multiple_conversations] Fetching {len(conversation_ids)} conversations for user {user_hash}")
         
         if not conversation_ids or not isinstance(conversation_ids, list):
-            return {"success": False, "error": "conversation_ids must be a non-empty list"}
+            return ConvexResponse(success=False, error="conversation_ids must be a non-empty list")
         
         # Call the Convex API asynchronously
         raw_response = await call_convex_api(
@@ -488,18 +466,209 @@ async def get_multiple_conversations(conversation_ids: list, user_id: str) -> Di
         if wrapped.success:
             conversations = wrapped.data if isinstance(wrapped.data, list) else []
             logger.info(f"[get_multiple_conversations] Successfully fetched {len(conversations)} conversations")
-            return {
-                "success": True,
-                "conversations": conversations
-            }
+            return ConvexResponse(success=True, data=conversations, message=wrapped.message)
         else:
             error_msg = wrapped.error or "Failed to fetch multiple conversations"
             logger.error(f"[get_multiple_conversations] Error: {error_msg}")
-            return {"success": False, "error": error_msg}
+            return ConvexResponse(success=False, error=error_msg, message=wrapped.message)
             
     except Exception as e:
         error_msg = f"[get_multiple_conversations] Exception: {str(e)}"
         logger.error(error_msg)
         import traceback
         traceback.print_exc()
-        return {"success": False, "error": error_msg}
+        return ConvexResponse(success=False, error=error_msg)
+
+
+async def update_message_suggestions(
+    user_id: str,
+    message_id: str,
+    suggestions: list
+) -> ConvexResponse[bool]:
+    """
+    Update message suggestions in Convex.
+    
+    Args:
+        user_id (str): The ID of the user who owns the message
+        message_id (str): The ID of the message to update
+        suggestions (list): List of suggestions to save
+        
+    Returns:
+        Dict[str, Any]: The result of the update operation
+    """
+    try:
+        user_hash = sanitize_user_id_for_log(user_id)
+        logger.info(f"[update_message_suggestions] Updating suggestions for message {message_id} for user {user_hash}")
+        
+        result = await call_convex_api(
+            path=f"api/users/{user_id}/update_message_suggestions",
+            method="POST",
+            args={
+                "userId": user_id,
+                "messageId": message_id,
+                "suggestions": suggestions
+            }
+        )
+        
+        if not result:
+            logger.error(f"[update_message_suggestions] Empty response from Convex API")
+            return ConvexResponse(success=False, error="Empty response from Convex")
+            
+        unwrapped = unwrap_convex_response(result, context="update_message_suggestions")
+        if unwrapped.success:
+            logger.info(f"[update_message_suggestions] Successfully updated suggestions for message {message_id}")
+            return ConvexResponse(success=True, data=True, message=unwrapped.message)
+        else:
+            logger.error(f"[update_message_suggestions] Convex API error: {unwrapped.error}")
+            return ConvexResponse(success=False, error=unwrapped.error or "Failed to update message suggestions", message=unwrapped.message)
+        
+    except Exception as e:
+        logger.error(f"[update_message_suggestions] Exception during suggestion update: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return ConvexResponse(success=False, error=str(e))
+
+
+async def get_or_create_project_conversation(
+    project_id: str,
+    user_id: str
+) -> ConvexResponse[str]:
+    """
+    Get existing conversation for a project, or create one if missing (legacy fallback).
+    
+    ⚠️ NOTE: Projects SHOULD be created with conversations atomically via initializeConversation.
+    However, legacy projects or partial failures may exist without conversations.
+    This function provides graceful fallback to ensure the system never fails.
+    
+    Args:
+        project_id: Project ID
+        user_id: User ID
+    
+    Returns:
+        Dict with conversation_id on success (never fails - always creates if missing)
+    """
+    try:
+        # Get the project to find its conversation
+        from .projects import get_project_by_id
+        project = await get_project_by_id(project_id, user_id)
+        
+        if not project:
+            logger.error(f"[get_or_create_project_conversation] Project not found: {project_id}")
+            return ConvexResponse(success=False, error="Project not found")
+        
+        conversation_id = project.get("conversationId")
+        
+        if conversation_id:
+            logger.info(f"[get_or_create_project_conversation] Found existing conversation {conversation_id} for project {project_id}")
+            return ConvexResponse(success=True, data=conversation_id)
+        
+        # Project exists but has no conversation - create one gracefully (legacy fallback)
+        logger.warning(
+            f"[get_or_create_project_conversation] ⚠️ Project {project_id} has no conversation - "
+            f"creating conversation as fallback (legacy project or partial initialization failure)"
+        )
+        
+        # Create conversation linked to existing project
+        project_name = project.get("name", "Untitled Project")
+        
+        # Call Convex mutation to create conversation for existing project
+        result = await call_convex_api(
+            path="api/chat/createConversationForProject",
+            method="POST",
+            args={
+                "userId": user_id,
+                "projectId": project_id,
+                "title": project_name,
+                "messages": []
+            }
+        )
+        
+        unwrapped = unwrap_convex_response(result, context="get_or_create_project_conversation")
+        
+        if unwrapped.success:
+            data = unwrapped.data or {}
+            created_conversation_id = data.get("conversationId") if isinstance(data, dict) else data
+            
+            if created_conversation_id:
+                logger.info(
+                    f"[get_or_create_project_conversation] ✅ Created conversation {created_conversation_id} "
+                    f"for legacy project {project_id}"
+                )
+                return ConvexResponse(success=True, data=created_conversation_id)
+            else:
+                logger.error(f"[get_or_create_project_conversation] Created conversation but no ID in response: {data}")
+                # Fallback: Try to get conversation from project again (might have been set)
+                project_retry = await get_project_by_id(project_id, user_id)
+                if project_retry and project_retry.get("conversationId"):
+                    logger.info(f"[get_or_create_project_conversation] Found conversation after retry: {project_retry.get('conversationId')}")
+                    return ConvexResponse(success=True, data=project_retry.get("conversationId"))
+                return ConvexResponse(success=False, error="Failed to get conversation ID from creation response")
+        else:
+            logger.error(
+                f"[get_or_create_project_conversation] Failed to create conversation: {unwrapped.error}"
+            )
+            # Last resort: Try direct Convex call as fallback
+            try:
+                from .chat_convex import create_conversation
+                fallback_result = await create_conversation(
+                    user_id=user_id,
+                    title=project_name,
+                    messages=[],
+                    project_id=project_id  # This will be ignored but try anyway
+                )
+                # Extract conversation ID from fallback result
+                if fallback_result.success:
+                    fallback_data = fallback_result.data or {}
+                    fallback_conv_id = fallback_data.get("conversationId") if isinstance(fallback_data, dict) else fallback_data
+                    if fallback_conv_id:
+                        logger.warning(f"[get_or_create_project_conversation] Used fallback create_conversation, got: {fallback_conv_id}")
+                        return ConvexResponse(success=True, data=fallback_conv_id)
+            except Exception as fallback_error:
+                logger.error(f"[get_or_create_project_conversation] Fallback also failed: {fallback_error}")
+            
+            return ConvexResponse(success=False, error=f"Failed to create conversation: {unwrapped.error}")
+        
+    except Exception as e:
+        logger.error(f"[get_or_create_project_conversation] Exception: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        # Last resort: Return error but log it clearly
+        return ConvexResponse(success=False, error=f"Unexpected error: {str(e)}")
+
+
+
+async def get_recent_messages(
+    conversation_id: str,
+    limit: int = 10
+) -> ConvexResponse[List[Dict[str, Any]]]:
+    """
+    Get recent messages from conversation (for PostAction).
+    
+    Args:
+        conversation_id: Convex conversation _id
+        limit: Max messages to return
+        
+    Returns:
+        Dict with message list
+    """
+    try:
+        response = await call_convex_api(
+            path="api/chat/getRecentMessages",
+            method="POST",
+            args={
+                "conversationId": conversation_id,
+                "limit": limit
+            }
+        )
+        unwrapped = unwrap_convex_response(response, context="get_recent_messages")
+        
+        if unwrapped.success:
+            messages = unwrapped.data if isinstance(unwrapped.data, list) else []
+            return ConvexResponse(success=True, data=messages, message=unwrapped.message)
+        else:
+            logger.error(f"[get_recent_messages] Failed: {unwrapped.error}")
+            return ConvexResponse(success=False, error=unwrapped.error or "Failed to get recent messages", message=unwrapped.message)
+            
+    except Exception as e:
+        logger.error(f"[get_recent_messages] Exception: {str(e)}", exc_info=True)
+        return ConvexResponse(success=False, error=f"Failed: {str(e)}")

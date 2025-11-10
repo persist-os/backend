@@ -6,10 +6,11 @@ from fastapi.security import HTTPBearer, APIKeyHeader, HTTPAuthorizationCredenti
 import os
 import queue
 import logging
+import asyncio
 from fastapi import Request, Depends, HTTPException, status
 
 from app.routes import chat, smart_note, api_keys, ambient_insights, feedback, markdown
-from app.routes import smart_notes_inline, onboarding, project_discovery, user
+from app.routes import smart_notes_inline, user
 from app.routes.text_refinement import router as text_refinement_router
 from app.routes.file_upload import router as file_upload_router
 from app.routes.embeddings import router as embeddings_router
@@ -17,7 +18,11 @@ from app.routes.background_jobs import router as background_jobs_router
 from app.routes.chatgpt_import import router as chatgpt_import_router
 from app.routes.content_sharing import router as content_sharing_router
 from app.routes.convergence_testing import router as convergence_testing_router
+from app.routes.convergence_config import router as convergence_config_router
+from app.routes.intelligence_processing import router as intelligence_processing_router
+from app.routes.multi_agent_testing import router as multi_agent_testing_router
 from app.services.session_file_manager import session_file_manager
+
 
 from app.subscription import endpoints as subscription_endpoints
 from app.docs_config import setup_docs
@@ -26,8 +31,12 @@ import httpx
 from app.utility.async_resource_manager import get_shutdown_manager
 
 # Configure logging at the start
+# Get log level from environment variable (default: INFO for production)
+LOG_LEVEL_STR = os.getenv("LOG_LEVEL", "INFO").upper()
+LOG_LEVEL = getattr(logging, LOG_LEVEL_STR, logging.INFO)
+
 logging.basicConfig(
-    level=logging.INFO,
+    level=LOG_LEVEL,
     format='%(asctime)s [%(name)s] %(levelname)s: %(message)s',
     datefmt='%Y-%m-%d %H:%M:%S'
 )
@@ -81,12 +90,56 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"Error cleaning up session files on startup: {e}")
     
+    # === SYNC SUBSCRIPTION PLANS TO CONVEX ===
+    logger.info("[STARTUP] Syncing subscription plans to Convex")
+    try:
+        from app.subscription.utility.price_config import PRICE_CONFIG
+        from app.convex_toolkit.api.subscription_plans_convex import sync_plans
+        
+        # Transform price config to plan format for Convex
+        plans_to_sync = []
+        sort_order = {"free": 0, "basic": 1, "pro": 2}
+        
+        for plan_key, plan_data in PRICE_CONFIG.items():
+            for interval_key, interval_data in plan_data.items():
+                plans_to_sync.append({
+                    "planKey": plan_key,
+                    "planName": plan_key.capitalize(),
+                    "interval": "month" if interval_key == "monthly" else "year",
+                    "priceId": interval_data["flat_price_id"],
+                    "productId": interval_data["product_id"],
+                    "meteredPriceId": interval_data.get("metered_price_id"),
+                    "amount": interval_data["flat_fee"],
+                    "currency": interval_data["currency"],
+                    "includedRequests": interval_data["included_requests"],
+                    "overage": interval_data["overage_rate"],
+                    "features": [
+                        f"{interval_data['included_requests']} requests/{'year' if interval_key == 'yearly' else 'month'}",
+                        f"${interval_data['overage_rate']:.3f} per additional request" if interval_data['overage_rate'] > 0 else "No overage charges",
+                        "Priority support" if plan_key == "pro" else "Standard support",
+                        "All features included"
+                    ],
+                    "isMetered": interval_data.get("metered_price_id") is not None,
+                    "active": True,
+                    "sortOrder": sort_order.get(plan_key, 99)
+                })
+        
+        sync_result = await sync_plans(plans_to_sync)
+        if sync_result.get("success"):
+            logger.info(f"[STARTUP] ✅ Synced {sync_result.get('syncedCount', 0)} plans to Convex")
+        else:
+            logger.error(f"[STARTUP] ❌ Failed to sync plans: {sync_result.get('error')}")
+    except Exception as e:
+        logger.error(f"[STARTUP] ❌ Error syncing plans to Convex: {e}")
+        # Continue startup even if plan sync fails
+    
     # === BACKGROUND JOB SYSTEM STARTUP ===
     logger.info("[STARTUP] Initializing background job system")
     
     try:
         from app.background_jobs.redis_job_queue import get_redis_job_queue
         from app.background_jobs.worker_pool import get_worker_pool
+        from app.background_jobs.delayed_job_scheduler import get_delayed_job_scheduler
         
         # 🚀 Auto-discovery: Import executors package to trigger decorator registration
         # All executors in executors/ directory are automatically discovered and registered!
@@ -115,7 +168,12 @@ async def lifespan(app: FastAPI):
         await worker_pool.start()
         logger.info("[STARTUP] ✅ Background job workers started")
         
-        # 4. Recover stuck jobs from previous restarts
+        # 4. Start delayed job scheduler
+        scheduler = get_delayed_job_scheduler()
+        scheduler_task = asyncio.create_task(scheduler.start())
+        logger.info("[STARTUP] ✅ Delayed job scheduler started")
+        
+        # 5. Recover stuck jobs from previous restarts
         try:
             from app.background_jobs.job_recovery import recover_stuck_jobs
             recovery_result = await recover_stuck_jobs(max_age_minutes=10)
@@ -128,17 +186,47 @@ async def lifespan(app: FastAPI):
         logger.error(f"[STARTUP] ❌ Failed to initialize background job system: {e}")
         # Continue startup even if background jobs fail (graceful degradation)
     
+    # === CONVERGENCE RUNTIME INITIALIZATION ===
+    try:
+        from app.services.convergence_runtime_service import (
+            convergence_runtime_service,
+            CHAT_CONTEXT_ARMS,
+        )
+        await convergence_runtime_service.configure_system("chat", CHAT_CONTEXT_ARMS)
+        logger.info("[STARTUP] ✅ Configured Convergence runtime for agent_type='chat'")
+    except Exception as e:
+        logger.error(f"[STARTUP] ❌ Failed to configure Convergence runtime: {e}", exc_info=True)
+        # Continue startup even if Convergence runtime fails (graceful degradation)
+    
+    # === ADAPTIVE MODEL SELECTOR INITIALIZATION ===
+    try:
+        from app.services.adaptive_model_selector import (
+            adaptive_model_selector,
+            INITIAL_CHAT_MODEL_ARMS,
+        )
+        await adaptive_model_selector.configure_system("chat", INITIAL_CHAT_MODEL_ARMS)
+        logger.info("[STARTUP] ✅ Configured Adaptive Model Selector for agent_type='chat'")
+    except Exception as e:
+        logger.error(f"[STARTUP] ❌ Failed to configure Adaptive Model Selector: {e}", exc_info=True)
+        # Continue startup even if model selector fails (graceful degradation)
+    
     yield
     
     # === BACKGROUND JOB SYSTEM SHUTDOWN ===
     logger.info("[SHUTDOWN] Stopping background job system")
     try:
         from app.background_jobs.worker_pool import get_worker_pool
-        from app.background_jobs.redis_job_queue import get_redis_job_queue
+        from app.background_jobs.delayed_job_scheduler import get_delayed_job_scheduler
         
+        # Stop worker pool
         worker_pool = get_worker_pool()
         await worker_pool.stop()
         logger.info("[SHUTDOWN] ✅ Workers stopped")
+        
+        # Stop delayed job scheduler
+        scheduler = get_delayed_job_scheduler()
+        scheduler.stop()
+        logger.info("[SHUTDOWN] ✅ Delayed job scheduler stopped")
         
         # Note: Redis connection is managed by the global redis client
         
@@ -251,11 +339,11 @@ async def add_security_headers(request: Request, call_next):
         response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; script-src 'self';"
     return response
 
-# --- Debug logging for project fingerprint payloads (captures even on 422) ---
+# --- Debug logging for assignment fingerprint payloads (captures even on 422) ---
 @app.middleware("http")
-async def log_project_fingerprint_payload(request: Request, call_next):
+async def log_assignment_fingerprint_payload(request: Request, call_next):
     try:
-        if request.url.path == "/api/v1/project-fingerprint/generate" and request.method == "POST":
+        if request.url.path == "/api/v1/assignment-fingerprint/generate" and request.method == "POST":
             raw = await request.body()
             try:
                 import json
@@ -272,9 +360,9 @@ async def log_project_fingerprint_payload(request: Request, call_next):
                     "contents_ok": (all(isinstance(m.get("content"), str) for m in transcript) if isinstance(transcript, list) else None),
                     "timestamps_ok": (all((m.get("timestamp") is None) or isinstance(m.get("timestamp"), (int, float)) for m in transcript) if isinstance(transcript, list) else None),
                 }
-                logging.getLogger("app.routes.project_fingerprint").info(f"[generate:payload] {preview}")
+                logging.getLogger("app.routes.assignment_fingerprint").info(f"[generate:payload] {preview}")
             except Exception as e:
-                logging.getLogger("app.routes.project_fingerprint").warning(f"[generate:payload] parse error: {e}; raw_len={len(raw)}")
+                logging.getLogger("app.routes.assignment_fingerprint").warning(f"[generate:payload] parse error: {e}; raw_len={len(raw)}")
 
             async def receive():
                 return {"type": "http.request", "body": raw, "more_body": False}
@@ -311,7 +399,6 @@ async def health_check():
 # --- Routers ---
 # Main 
 app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
-app.include_router(onboarding.router)
 app.include_router(smart_note.router, prefix="/api/v1")
 app.include_router(smart_notes_inline.router, prefix="/api/v1")
 app.include_router(text_refinement_router, tags=["Text Refinement"])
@@ -333,13 +420,14 @@ app.include_router(ambient_insights.router, prefix="/api/v1")
                    
 # --- Feedback System ---
 app.include_router(feedback.router, prefix="/api/v1/feedback", tags=["Feedback"])
-
-# Project Discovery routes (unified live fingerprint discovery system)
-app.include_router(project_discovery.router, tags=["Project Discovery"])
-
 # Project Widgets routes
 from app.routes.project_widgets import router as project_widgets_router
 app.include_router(project_widgets_router, tags=["Project Widgets"])
+
+# Execution Plans routes (AI-generated widget execution plans)
+# TODO: Re-enable when execution_plans route is implemented
+# from app.routes.execution_plans import router as execution_plans_router
+# app.include_router(execution_plans_router)
 
 # Widget Runner routes (widget execution and outputs)
 from app.routes.widget_runner import router as widget_runner_router
@@ -349,22 +437,21 @@ app.include_router(widget_runner_router, tags=["Widget Runner"])
 from app.routes.system_health import router as system_health_router
 app.include_router(system_health_router, prefix="/api/v1", tags=["System Health"])
 
-# Crystal Formation routes
-from app.routes.crystal_formation import router as crystal_formation_router
-app.include_router(crystal_formation_router, tags=["Crystal Formation"])
+# Cognitive Field Formation routes
+from app.routes.cognitive_field_formation import router as cognitive_field_formation_router
+app.include_router(cognitive_field_formation_router, tags=["Cognitive Field Formation"])
 
-# Intelligence routes (crystal analysis and insights)
-from app.routes.intelligence import router as intelligence_router
-app.include_router(intelligence_router, tags=["Intelligence"])
+from app.routes.stardust import router as stardust_router
+app.include_router(stardust_router, tags=["Stardust"])
 
-# Background Tasks routes
-from app.routes.background_tasks import router as background_tasks_router
-app.include_router(background_tasks_router, tags=["Background Tasks"])
+
+# Intelligence processing test routes
+app.include_router(intelligence_processing_router, tags=["Intelligence Processing"])
 
 # ChatGPT Import routes
 app.include_router(chatgpt_import_router, tags=["ChatGPT Import"])
 
-# Chat routes (with context crystal_intelligence)
+# Chat routes (with context cognitive_field_intelligence)
 from app.routes.chat import router as chat_router
 app.include_router(chat_router, tags=["Chat"])
 
@@ -382,7 +469,13 @@ app.include_router(content_sharing_router, prefix="/api/v1/content-sharing", tag
 
 # Convergence Testing Routes (internal, for optimization)
 app.include_router(convergence_testing_router, tags=["Convergence Testing"])
+app.include_router(convergence_config_router, prefix="/api/v1/convergence", tags=["Convergence Config"])
+app.include_router(multi_agent_testing_router, tags=["Multi-Agent Testing"])
 
 # Translation routes (AI-powered translation with caching)
 from app.routes.translation import router as translation_router
 app.include_router(translation_router, tags=["Translation"])
+
+# Widget Scheduling routes (user control over widget execution schedules)
+from app.routes.widget_scheduling import router as widget_scheduling_router
+app.include_router(widget_scheduling_router, prefix="/api/v1", tags=["Widget Scheduling"])

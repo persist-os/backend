@@ -1,378 +1,316 @@
 """
-Project Widgets Agent Runner and Orchestration Logic.
+Project Widgets Agent Runner - SINGLE WIDGET MODE ONLY
 
-Handles the complete widget generation workflow:
-- Executes agent to generate widgets
-- Saves/updates widgets in Convex  
-- Returns consistent response format
+Clean, minimal runner for ONE widget family at a time.
+- NO batch generation
+- NO artifact shells (widgets create/update artifacts themselves)
+- NO legacy complexity
 """
 
 import logging
-import traceback
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional
 from datetime import datetime
 
-from agno.agent import Agent
-from app.agents.project_widgets.agent import project_widgets_agent
-from app.models.project_widgets import (
-    ProjectWidgetsConfig,
-    ProjectWidgetsResponse,
-    config_to_convex_format
-)
+from app.agents.agent_factory import run_agent
+from app.models.project_widgets import ProjectWidgetsResponse
+from app.models.widget_family import WidgetFamily
 from app.convex_toolkit.api.project_widgets_convex import create_project_widgets
-
+from app.agents.project_widgets.context_builder import prepare_fingerprint_context
+from app.utility.json_repair import repair_and_parse_json
 
 logger = logging.getLogger(__name__)
 
 
-class ProjectWidgetsRunner:
-    """Orchestrates the complete project widgets workflow."""
+async def generate_single_widget_family(
+    widget_need: Dict[str, Any],
+    assignment_fingerprint: Dict[str, Any],
+    project_id: str,
+    fingerprint_id: str,
+    user_id: str
+) -> ProjectWidgetsResponse:
+    """
+    Generate ONE widget family based on identified need.
     
-    def __init__(self):
-        self.agent = project_widgets_agent
+    Orchestrator → Widget Generator communication:
+    - Orchestrator drives the VISION (via widget_need and orchestrator_vision)
+    - Widget generator figures out the DETAILS (agent roster, config, structure)
     
-    async def generate_and_save_widgets(
-        self,
-        project_fingerprint: Dict[str, Any],
-        project_id: str,
-        fingerprint_id: str,
-        user_id: str,
-        user_preferences: Optional[Dict[str, Any]] = None
-    ) -> ProjectWidgetsResponse:
-        """
-        Complete workflow: Generate widgets using AI agent and save to Convex.
-        
-        Args:
-            project_fingerprint: Complete project fingerprint data
-            project_id: ID of the project
-            fingerprint_id: ID of the fingerprint
-            user_id: ID of the user
-            user_preferences: Optional user preferences for customization
-            
-        Returns:
-            ProjectWidgetsResponse with success status and widget data
-        """
-        try:
-            logger.info(f"Starting widget generation and save for project: {project_id}")
-            
-            # Step 1: Generate widgets using AI agent
-            logger.info("Step 1: Generating widgets with AI agent...")
-            widgets_config = await self._generate_widgets(
-                project_fingerprint, project_id, fingerprint_id, user_preferences
-            )
-            
-            # Step 2: Add user_id and ensure project/fingerprint IDs are correct
-            logger.info("Step 2: Setting user_id and validating IDs...")
-            widgets_config.user_id = user_id
-            widgets_config.project_id = project_id  # Ensure correct project ID
-            widgets_config.fingerprint_id = fingerprint_id  # Ensure correct fingerprint ID
-            
-            # Step 3: Save to Convex
-            logger.info("Step 3: Saving widgets to Convex...")
-            widgets_id = await self._save_widgets_to_convex(widgets_config)
-            
-            logger.info(f"Widget generation and save completed successfully. Widgets ID: {widgets_id}")
-            return ProjectWidgetsResponse(
-                success=True,
-                widgets_config=widgets_config,
-                widgets_id=widgets_id,
-                metadata={
-                    "generated_at": datetime.now().isoformat(),
-                    "project_id": project_id,
-                    "fingerprint_id": fingerprint_id,
-                    "user_id": user_id,
-                    "agent_version": "1.0.0",
-                    "widget_count": len(widgets_config.widgets)
-                }
-            )
-            
-        except Exception as e:
-            logger.error(f"Failed to generate and save widgets: {str(e)}")
-            logger.error(traceback.format_exc())
-            return ProjectWidgetsResponse(
-                success=False,
-                error=str(e),
-                metadata={
-                    "generated_at": datetime.now().isoformat(),
-                    "project_id": project_id,
-                    "fingerprint_id": fingerprint_id,
-                    "user_id": user_id,
-                    "agent_version": "1.0.0"
-                }
-            )
+    Args:
+        widget_need: Need assessment from orchestrator (type, priority, rationale, orchestrator_vision)
+        assignment_fingerprint: Assignment context (not just project)
+        project_id: Project ID
+        fingerprint_id: Fingerprint ID
+        user_id: User ID
     
-    async def _generate_widgets(
-        self,
-        project_fingerprint: Dict[str, Any],
-        project_id: str,
-        fingerprint_id: str,
-        user_preferences: Optional[Dict[str, Any]] = None
-    ) -> ProjectWidgetsConfig:
-        """Generate widgets using the AI agent only."""
-        # Prepare the widget generation context
-        widget_context = self._prepare_widget_context(
-            project_fingerprint,
-            project_id,
-            fingerprint_id,
-            user_preferences
+    Returns:
+        ProjectWidgetsResponse with single widget family
+    """
+    try:
+        logger.info(
+            f"[SingleWidget] Generating {widget_need.get('widget_type')} "
+            f"for project {project_id}"
         )
         
-        # Execute the agent
-        logger.info(f"Agent context: project_id={project_id}, fingerprint_id={fingerprint_id}")
-        logger.info(f"Widget context length: {len(widget_context)} characters")
+        # Build agent input with assignment context and orchestrator's vision
+        agent_input = _format_single_widget_input(
+            widget_need=widget_need,
+            assignment_fingerprint=assignment_fingerprint,
+            project_id=project_id,
+            fingerprint_id=fingerprint_id
+        )
         
-        # Execute the agent (handle both sync and async RunOutput)
-        maybe_result = self.agent.run(
-            input=f"Generate personalized widgets for this project fingerprint:\n\n{widget_context}",
-            context={
-                "project_id": project_id,
-                "fingerprint_id": fingerprint_id
+        # Generate single widget family with STRUCTURED OUTPUT SCHEMA
+        # ✅ PROPER agent_factory.py usage: run_agent with all context
+        result = await run_agent(
+            user_id=user_id,
+            input=agent_input,
+            agent_type="project_widgets",
+            project_id=project_id,
+            output_schema=WidgetFamily,  # ✅ ENFORCE CORRECT JSON FORMAT
+            stream=False,
+            # Pass additional context for telemetry and tracking
+            widget_config={"widget_type": widget_need.get("widget_type")},
+            template_context={
+                "orchestrator_vision": widget_need.get("orchestrator_vision"),
+                "capabilities": widget_need.get("capabilities", [])
             }
         )
-        try:
-            import inspect
-            result = await maybe_result if inspect.isawaitable(maybe_result) else maybe_result
-        except TypeError:
-            # Fallback if library returns non-awaitable RunOutput
-            result = maybe_result
         
-        logger.info(f"Agent execution completed. Result type: {type(result)}")
+        # Parse single widget family
+        widget_family = _parse_single_widget(result)
         
-        # Process and validate the result
-        widgets_config = self._process_agent_result(result)
-        logger.info(f"Number of widgets generated: {len(widgets_config.widgets)}")
+        if not widget_family:
+            raise ValueError("Agent did not generate a valid widget family")
         
-        return widgets_config
+        # Save to Convex (single widget)
+        save_result = await _save_single_widget(
+            widget_family=widget_family,
+            project_id=project_id,
+            fingerprint_id=fingerprint_id,
+            user_id=user_id
+        )
+        
+        # Extract layout ID and widget ID from save result
+        widgets_id = save_result.get("layoutId") if isinstance(save_result, dict) else save_result
+        widget_id = save_result.get("widgetId") if isinstance(save_result, dict) else None
+        
+        widget_type = widget_family.get('widget_type') or widget_family.get('family_type')
+        logger.info(
+            f"[SingleWidget] ✅ Created {widget_type} "
+            f"(layout_id: {widgets_id}, widget_id: {widget_id})"
+        )
+        
+        return ProjectWidgetsResponse(
+            success=True,
+            widgets_id=widgets_id,  # Layout ID from Convex
+            widget_id=widget_id,  # Actual widget ID (Convex ID)
+            metadata={
+                "generated_at": datetime.now().isoformat(),
+                "project_id": project_id,
+                "fingerprint_id": fingerprint_id,
+                "user_id": user_id,
+                "widget_type": widget_family.get("family_type"),
+                "single_widget_mode": True,
+                "orchestrator_driven": bool(widget_need.get("orchestrator_vision"))
+            }
+        )
+        
+    except Exception as e:
+        logger.error(f"[SingleWidget] FAILED: {e}", exc_info=True)
+        return ProjectWidgetsResponse(
+            success=False,
+            error=str(e),
+            metadata={
+                "generated_at": datetime.now().isoformat(),
+                "project_id": project_id,
+                "widget_need": widget_need
+            }
+        )
+
+
+def _format_single_widget_input(
+    widget_need: Dict[str, Any],
+    assignment_fingerprint: Dict[str, Any],
+    project_id: str,
+    fingerprint_id: Optional[str]
+) -> str:
+    """
+    Format agent input for single widget generation.
     
-    async def _save_widgets_to_convex(self, widgets_config: ProjectWidgetsConfig) -> str:
-        """Save widgets configuration to Convex."""
-        try:
-            logger.info(f"Saving widgets to Convex for project {widgets_config.project_id}")
-            
-            # Convert to Convex-compatible format
-            convex_data = config_to_convex_format(widgets_config)
-            
-            # Add timestamp
-            convex_data["generated_at"] = datetime.now().isoformat()
-            
-            logger.info(f"Prepared Convex data with {len(widgets_config.widgets)} widgets")
-            
-            # Call Convex API to create/update widgets
-            widgets_id = await create_project_widgets(convex_data)
-            
-            if not widgets_id:
-                raise Exception("Convex did not return a widgets ID")
-            
-            logger.info(f"Successfully saved widgets to Convex with ID: {widgets_id}")
-            return widgets_id
-            
-        except Exception as e:
-            logger.error(f"Failed to save widgets to Convex: {str(e)}")
-            raise Exception(f"Failed to save widgets: {str(e)}")
+    Orchestrator → Widget Generator Communication:
+    - Orchestrator provides VISION (what and why)
+    - Widget generator provides DETAILS (how and structure)
+    """
     
-    def _prepare_widget_context(
-        self,
-        project_fingerprint: Dict[str, Any],
-        project_id: str,
-        fingerprint_id: str,
-        user_preferences: Optional[Dict[str, Any]]
-    ) -> str:
-        """Prepare the widget generation context for the agent."""
-        
-        # Debug: Log the fingerprint data being processed
-        logger.info(f"[WIDGET CONTEXT DEBUG] Project ID: {project_id}")
-        logger.info(f"[WIDGET CONTEXT DEBUG] Fingerprint ID: {fingerprint_id}")
-        logger.info(f"[WIDGET CONTEXT DEBUG] Project name length: {len(project_fingerprint.get('name', ''))} chars")
-        logger.info(f"[WIDGET CONTEXT DEBUG] Project domain length: {len(project_fingerprint.get('domain', ''))} chars")
-        logger.info(f"[WIDGET CONTEXT DEBUG] Project description length: {len(project_fingerprint.get('description', ''))} chars")
-        
-        context_parts = []
-        
-        # Add project information
-        context_parts.append(f"PROJECT ID: {project_id}")
-        context_parts.append(f"FINGERPRINT ID: {fingerprint_id}")
-        context_parts.append(f"PROJECT NAME: {project_fingerprint.get('name', 'Unknown')}")
-        context_parts.append(f"PROJECT DESCRIPTION: {project_fingerprint.get('description', 'No description')}")
-        context_parts.append("")
-        
-        # Add project characteristics
-        context_parts.append("PROJECT CHARACTERISTICS:")
-        context_parts.append(f"- Domain: {project_fingerprint.get('domain', 'Unknown')}")
-        context_parts.append(f"- Complexity Level: {project_fingerprint.get('complexity_level', 'Unknown')}")
-        context_parts.append(f"- Collaboration Style: {project_fingerprint.get('collaboration_style', 'Unknown')}")
-        context_parts.append(f"- Time Horizon: {project_fingerprint.get('time_horizon', 'Unknown')}")
-        context_parts.append(f"- Primary Pattern: {project_fingerprint.get('primary_pattern', 'Unknown')}")
-        context_parts.append("")
-        
-        # Add working style
-        working_style = project_fingerprint.get('working_style', [])
-        if working_style:
-            context_parts.append("WORKING STYLE:")
-            for style in working_style:
-                context_parts.append(f"- {style}")
-            context_parts.append("")
-        
-        # Add intentions
-        context_parts.append("PROJECT INTENTIONS:")
-        context_parts.append(f"- Core Intention: {project_fingerprint.get('core_intention', 'Not specified')}")
-        context_parts.append(f"- Success Vision: {project_fingerprint.get('success_vision', 'Not specified')}")
-        context_parts.append(f"- Value Creation: {project_fingerprint.get('value_creation', 'Not specified')}")
-        context_parts.append("")
-        
-        # Add personal growth areas
-        personal_growth = project_fingerprint.get('personal_growth', [])
-        if personal_growth:
-            context_parts.append("PERSONAL GROWTH AREAS:")
-            for growth in personal_growth:
-                context_parts.append(f"- {growth}")
-            context_parts.append("")
-        
-        # Add timeline information
-        context_parts.append("TIMELINE INFORMATION:")
-        context_parts.append(f"- Natural Rhythm: {project_fingerprint.get('natural_rhythm', 'Unknown')}")
-        context_parts.append(f"- Flexibility Preference: {project_fingerprint.get('flexibility_preference', 'Unknown')}")
-        
-        key_phases = project_fingerprint.get('key_phases', [])
-        if key_phases:
-            context_parts.append("- Key Phases:")
-            for phase in key_phases:
-                context_parts.append(f"  * {phase.get('name', 'Unknown')}: {phase.get('essence', 'No description')}")
-        context_parts.append("")
-        
-        # Add deliverables
-        tangible_deliverables = project_fingerprint.get('tangible_deliverables', [])
-        if tangible_deliverables:
-            context_parts.append("TANGIBLE DELIVERABLES:")
-            for deliverable in tangible_deliverables:
-                context_parts.append(f"- {deliverable}")
-            context_parts.append("")
-        
-        intangible_benefits = project_fingerprint.get('intangible_benefits', [])
-        if intangible_benefits:
-            context_parts.append("INTANGIBLE BENEFITS:")
-            for benefit in intangible_benefits:
-                context_parts.append(f"- {benefit}")
-            context_parts.append("")
-        
-        # Add interface preferences
-        context_parts.append("INTERFACE PREFERENCES:")
-        context_parts.append(f"- Cognitive Load: {project_fingerprint.get('cognitive_load_preference', 'Unknown')}")
-        context_parts.append(f"- Information Density: {project_fingerprint.get('information_density', 'Unknown')}")
-        context_parts.append(f"- Feedback Frequency: {project_fingerprint.get('feedback_frequency', 'Unknown')}")
-        
-        motivation_style = project_fingerprint.get('motivation_style', [])
-        if motivation_style:
-            context_parts.append("- Motivation Styles:")
-            for style in motivation_style:
-                context_parts.append(f"  * {style}")
-        context_parts.append("")
-        
-        # Add constraints and dependencies
-        user_constraints = project_fingerprint.get('user_constraints', [])
-        if user_constraints:
-            context_parts.append("USER CONSTRAINTS:")
-            for constraint in user_constraints:
-                context_parts.append(f"- {constraint}")
-            context_parts.append("")
-        
-        external_dependencies = project_fingerprint.get('external_dependencies', [])
-        if external_dependencies:
-            context_parts.append("EXTERNAL DEPENDENCIES:")
-            for dependency in external_dependencies:
-                context_parts.append(f"- {dependency}")
-            context_parts.append("")
-        
-        # Add dynamic dimensions
-        dynamic_dimensions = project_fingerprint.get('dynamic_dimensions', [])
-        if dynamic_dimensions:
-            context_parts.append("DYNAMIC DIMENSIONS:")
-            for dimension in dynamic_dimensions:
-                context_parts.append(f"- {dimension.get('dimension_name', 'Unknown')}: {dimension.get('dimension_type', 'Unknown')}")
-            context_parts.append("")
-        
-        # Add user preferences if available
-        if user_preferences:
-            context_parts.append("USER PREFERENCES:")
-            for key, value in user_preferences.items():
-                context_parts.append(f"- {key}: {value}")
-            context_parts.append("")
-        
-        return "\n".join(context_parts)
+    # Use assignment fingerprint
+    context = prepare_fingerprint_context(
+        assignment_fingerprint=assignment_fingerprint,
+        project_id=project_id,
+        fingerprint_id=fingerprint_id or "unknown"
+    )
     
-    def _process_agent_result(self, result: Any) -> ProjectWidgetsConfig:
-        """Process and validate the agent result."""
-        
-        # Handle Agno v2.0 RunOutput object
-        if hasattr(result, 'content') and hasattr(result, 'metadata'):
-            # This is a RunOutput object from Agno v2.0
-            logger.info(f"Processing Agno v2.0 RunOutput: content type={type(result.content)}")
-            
-            if isinstance(result.content, ProjectWidgetsConfig):
-                return result.content
-            elif isinstance(result.content, dict):
-                return ProjectWidgetsConfig(**result.content)
-            else:
-                # Try to parse JSON if it's a string
-                try:
-                    import json
-                    if isinstance(result.content, str):
-                        data = json.loads(result.content)
-                        return ProjectWidgetsConfig(**data)
-                    else:
-                        return ProjectWidgetsConfig(**result.content)
-                except (json.JSONDecodeError, TypeError, ValueError) as e:
-                    logger.error(f"Failed to parse agent result: {e}")
-                    # Return a minimal valid config
-                    return ProjectWidgetsConfig(
-                        project_id="unknown",
-                        fingerprint_id="unknown", 
-                        user_id="unknown",
-                        widgets=[]
-                    )
-        elif isinstance(result, ProjectWidgetsConfig):
-            # Direct Pydantic model
-            return result
-        elif isinstance(result, dict):
-            return ProjectWidgetsConfig(**result)
+    orchestrator_vision = widget_need.get('orchestrator_vision', '')
+    orchestrator_section = f"""
+
+ORCHESTRATOR'S VISION:
+{orchestrator_vision}
+
+The orchestrator analyzed the conversation and determined this widget is needed.
+Your job: Design the widget family structure to fulfill this vision.
+""" if orchestrator_vision else ""
+    
+    return f"""Generate ONE widget family to address this specific need:
+
+WIDGET NEED:
+- Type: {widget_need.get('widget_type')}
+- Priority: {widget_need.get('priority')}
+- Mission: {widget_need.get('rationale')}
+- Capabilities: {', '.join(widget_need.get('capabilities', []))}
+{orchestrator_section}
+ASSIGNMENT CONTEXT:
+{context}
+
+INSTRUCTIONS:
+1. Generate ONLY the requested widget type
+2. Design agent roster (roles, personalities, responsibilities)
+3. Configure family identity (mission, collaboration style, quality standards)
+4. Include complete config with all required fields
+5. NO artifacts (widgets will create those themselves during execution)
+6. Focus on fulfilling the orchestrator's vision with intelligent design
+
+The orchestrator drives WHAT and WHY.
+You design HOW (structure, agents, coordination).
+
+Return a single widget family configuration."""
+
+
+def _parse_single_widget(run_output: Any) -> Optional[Dict[str, Any]]:
+    """
+    Parse agent output to extract single widget family.
+    
+    With output_schema=WidgetFamily, agent returns a Pydantic model directly.
+    This eliminates JSON parsing errors.
+    """
+    try:
+        # Extract content from run_output (AgentInvocationResult)
+        if hasattr(run_output, 'run_output') and hasattr(run_output.run_output, 'content'):
+            content = run_output.run_output.content
+        elif hasattr(run_output, 'content'):
+            content = run_output.content
         else:
-            # Fallback for unknown types
-            logger.warning(f"Unexpected result type: {type(result)}, creating minimal config")
-            return ProjectWidgetsConfig(
-                project_id="unknown",
-                fingerprint_id="unknown",
-                user_id="unknown", 
-                widgets=[]
-            )
+            logger.error(f"[SingleWidget] Unexpected run_output structure: {type(run_output)}")
+            return None
+        
+        # If output_schema was used, content is a Pydantic WidgetFamily instance
+        if isinstance(content, WidgetFamily):
+            logger.info(f"[SingleWidget] ✅ Received structured WidgetFamily from agent")
+            # Convert Pydantic model to dict (use by_alias=True for camelCase)
+            widget_family = content.model_dump(by_alias=True)
+            widget_type = widget_family.get('widgetType') or widget_family.get('widget_type')
+            logger.info(f"[SingleWidget] Parsed: {widget_type}")
+            return widget_family
+        
+        # Fallback: String content (shouldn't happen with output_schema)
+        if isinstance(content, str):
+            logger.warning(f"[SingleWidget] Received string instead of structured output - attempting JSON repair")
+            parsed = repair_and_parse_json(content)
+            
+            if not parsed:
+                logger.error(f"[SingleWidget] Failed to parse widget JSON")
+                return None
+            
+            # Handle various formats
+            if isinstance(parsed, dict):
+                if "widget_id" in parsed or "widgetId" in parsed:
+                    return parsed
+                elif "widget_families" in parsed and parsed["widget_families"]:
+                    logger.warning("[SingleWidget] OLD batch format - using first family")
+                    return parsed["widget_families"][0]
+            
+            logger.error(f"[SingleWidget] No valid widget family in parsed output")
+            return None
+        
+        logger.error(f"[SingleWidget] Unexpected content type: {type(content)}")
+        return None
+        
+    except Exception as e:
+        logger.error(f"[SingleWidget] Parse error: {e}", exc_info=True)
+        return None
 
 
-# Create a global instance for easy access
-project_widgets_runner = ProjectWidgetsRunner()
+async def _save_single_widget(
+    widget_family: Dict[str, Any],
+    project_id: str,
+    fingerprint_id: str,
+    user_id: str
+) -> str:
+    """Save single widget family to Convex."""
+    
+    widget_type = widget_family.get('widget_type') or widget_family.get('widgetType') or widget_family.get('family_type')
+    logger.info(f"[SingleWidget] Saving {widget_type} to Convex...")
+    
+    # Enrich widget config with default artifact type
+    from app.agents.widget_agents.widget_operation_helpers import get_default_artifact_type
+    
+    default_artifact_type = get_default_artifact_type(widget_type)
+    widget_family['defaultArtifactType'] = default_artifact_type
+    
+    # Also enrich agents that don't have artifactType assigned
+    agent_roster = widget_family.get('agentRoster', []) or widget_family.get('agent_roster', [])
+    for agent in agent_roster:
+        if not agent.get('artifactType') and not agent.get('artifact_type'):
+            agent['artifactType'] = default_artifact_type
+            logger.info(f"[SingleWidget] Assigned default artifact type '{default_artifact_type}' to agent {agent.get('agentId')}")
+    
+    # Build widgets_data dict in the format create_project_widgets expects
+    widgets_data = {
+        "projectId": project_id,
+        "fingerprintId": fingerprint_id,
+        "userId": user_id,
+        "widgets": [widget_family],  # ✅ Convex expects "widgets", not "widgetFamilies"
+        # Note: No timestamps - Convex sets createdAt/updatedAt programmatically
+    }
+    
+    # create_project_widgets returns dict with layoutId, widgetIds, and widgetId
+    result = await create_project_widgets(widgets_data)
+    
+    logger.info(f"[SingleWidget] Saved widgets: {result}")
+    
+    return result  # Return full result dict with layoutId and widgetId
 
+
+# ============================================================================
+# DEPRECATED: Batch generation entry point (kept for testing only)
+# ============================================================================
 
 async def generate_and_save_project_widgets(
-    project_fingerprint: Dict[str, Any],
+    assignment_fingerprint: Dict[str, Any],
     project_id: str,
     fingerprint_id: str,
     user_id: str,
     user_preferences: Optional[Dict[str, Any]] = None
 ) -> ProjectWidgetsResponse:
     """
-    Convenience function to generate and save project widgets.
+    DEPRECATED: Batch widget generation.
     
-    Args:
-        project_fingerprint: Complete project fingerprint data
-        project_id: ID of the project
-        fingerprint_id: ID of the fingerprint
-        user_id: ID of the user
-        user_preferences: Optional user preferences for customization
-        
-    Returns:
-        ProjectWidgetsResponse with success status and widget data
+    Use generate_single_widget_family() instead.
+    This exists only for manual testing via /api/v1/project-widgets/generate.
     """
-    return await project_widgets_runner.generate_and_save_widgets(
-        project_fingerprint=project_fingerprint,
+    logger.warning(
+        "[runner.py] DEPRECATED batch generation called - "
+        "use generate_single_widget_family() instead"
+    )
+    
+    # Fallback: generate a single default widget for testing
+    return await generate_single_widget_family(
+        widget_need={
+            "widget_type": "task_tracker",
+            "priority": "medium",
+            "rationale": "Default widget for manual testing",
+            "capabilities": ["tracker", "structured_list"]
+        },
+        assignment_fingerprint=assignment_fingerprint,
         project_id=project_id,
         fingerprint_id=fingerprint_id,
-        user_id=user_id,
-        user_preferences=user_preferences
+        user_id=user_id
     )

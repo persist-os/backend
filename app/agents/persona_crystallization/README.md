@@ -63,8 +63,8 @@ Chat/Note Input → Crystal Dam → Shard Generation → Crystal Formation → I
 # Chat API integration (non-blocking)
 asyncio.create_task(add_chat_content(user_id, conversation_text, session_id))
 
-# Dam triggers shard generation automatically
-await process_batch_to_shards_unified(user_id, batch_content, enable_formation_check=True)
+# Dam triggers dual species extraction automatically
+await process_batch_to_dual_species_unified(user_id, batch_content, enable_formation_check=True)
 
 # Formation eligibility check is handled automatically by the unified processor
 ```
@@ -122,18 +122,15 @@ managed_shards = [await process_shard_with_management(...) for shard in complete
 matches = await find_crystal_matches(user_id, new_crystal, context_query)
 
 if matches and match_score >= 0.75:
-    # Evolve existing crystal
-    evolved_crystal = await evolve_existing_crystal(existing, new, shards, run_id)
-else:
     # Create new crystal
     new_crystal = await create_new_crystal_with_management(...)
 ```
 
-**Evolution Tracking:**
+**Natural Selection System:**
 
-- Complete history with timestamps and triggering shards
-- Intelligent content merging (insights, analysis, quotes)
-- Programmatic field updates (usage, evidence strength, time span)
+- Uses Convergence SDK for lifecycle management
+- Automatic fitness-based evolution
+- No manual evolution tracking needed
 
 ---
 
@@ -335,7 +332,6 @@ persona_crystallization/
 │   └── crystal_agent.py               # LLM synthesis
 ├── crystal_management_system.py       # Evolution & caps
 ├── crystal_matching.py                # Vector search matching
-├── crystal_evolution.py               # Evolution tracking
 ├── formation_orchestrator.py          # Automated triggering
 ├── background_formation_service.py    # Batch processing
 └── shard_management_system.py         # Shard lifecycle
@@ -343,4 +339,4 @@ persona_crystallization/
 
 **Status: 🟢 PRODUCTION READY**
 
-The system is complete, tested, and handles the full pipeline from chat input to intelligent crystal evolution with comprehensive error handling and performance optimization.
+The system is complete, tested, and handles the full pipeline from chat input to intelligent crystal formation with comprehensive error handling and performance optimization.

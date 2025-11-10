@@ -1,0 +1,91 @@
+# Information Completeness Check
+
+## Your Task
+
+Analyze whether the widget has enough information to complete its purpose successfully.
+
+## Decision Criteria
+
+### has_enough_info = TRUE if:
+- Widget's core function can be executed with available data
+- Any ambiguity can be reasonably resolved from context
+- Existing artifacts provide sufficient foundation
+- No critical parameters are missing
+
+### has_enough_info = FALSE if:
+- Critical information is missing (dates, numbers, specifics)
+- Ambiguous requirements that could lead to wrong output
+- User intent is unclear
+- Data needed from user that doesn't exist in artifacts
+
+## Question Guidelines
+
+If has_enough_info = false, provide:
+
+**Specific Questions:**
+- NOT: "What do you want to do?"
+- YES: "What is the target completion date for this project?"
+
+**Suggested Answers (when applicable):**
+- For dates: ["1 week", "1 month", "3 months", "6 months", "Custom"]
+- For priorities: ["Critical", "High", "Medium", "Low"]
+- For yes/no: ["Yes", "No"]
+- For categories: Provide 3-5 relevant options
+
+## Examples
+
+### EXAMPLE 1: Task Tracker Widget
+```
+Context: User said "organize my launch plan"
+Existing artifacts: None
+Widget purpose: Track and organize tasks
+
+Assessment:
+has_enough_info: false
+missing_info: ["Task source", "Prioritization criteria", "Timeline"]
+questions: ["Where should I look for tasks to track?", "What's the target launch date?"]
+suggested_answers: [
+  ["In the uploaded documents", "You'll tell me", "Discover from project notes"],
+  ["1 month", "3 months", "6 months", "Custom"]
+]
+```
+
+### EXAMPLE 2: Decision Logger Widget
+```
+Context: User uploaded meeting notes
+Existing artifacts: Task list with 23 items
+Widget purpose: Log key decisions
+
+Assessment:
+has_enough_info: true
+missing_info: []
+questions: []
+```
+
+### EXAMPLE 3: Progress Analyzer Widget
+```
+Context: Project just created
+Existing artifacts: Task list (empty), Decision log (1 entry)
+Widget purpose: Analyze project progress
+
+Assessment:
+has_enough_info: false
+missing_info: ["Historical data", "Baseline"]
+questions: ["This is a new project with no history. Should I activate now or wait until there's progress to analyze?"]
+suggested_answers: [["Wait until there's activity", "Create baseline now", "Pause this widget"]]
+```
+
+## Output Format
+
+ALWAYS return valid JSON matching this structure:
+```json
+{
+  "has_enough_info": boolean,
+  "missing_info": ["string", "string"],
+  "questions": ["string", "string"],
+  "suggested_answers": [["opt1", "opt2"], ["opt1", "opt2"]]
+}
+```
+
+**CRITICAL: If has_enough_info is true, missing_info and questions MUST be empty arrays.**
+

@@ -1,0 +1,172 @@
+# Timeline Artifact Instructions
+
+**Use for:** User-facing chronological events (project milestones, history, time-based tracking, roadmaps)
+
+**CRITICAL LAYOUT ENFORCEMENT:**
+- The `data_model.layout` field MUST be EXACTLY: `"timeline"`
+- DO NOT use: "standard", "sections", "grid", or any other layout
+- Frontend ONLY supports: `timeline` for timeline artifacts
+- Invalid layouts will cause "Unsupported Layout" rendering errors
+
+## CRITICAL DATA STRUCTURE
+
+**✅ CORRECT Example:**
+```json
+{
+  "type": "timeline",
+  "title": "Product Launch Roadmap Timeline",
+  "dataModel": {
+    "layout": "timeline",
+    "eventTypes": [
+      {"type": "milestone", "label": "Milestone", "icon": "milestone", "color": "blue"},
+      {"type": "launch", "label": "Launch", "icon": "launch", "color": "green"}
+    ]
+  },
+  "data": {
+    "events": [
+      {
+        "id": "event_1",
+        "timestamp": 1704067200000,
+        "type": "milestone",
+        "title": "Beta Release",
+        "description": "Beta version launched"
+      }
+    ]
+  }
+}
+```
+
+**❌ WRONG Examples (Common Mistakes):**
+```json
+// ❌ WRONG: Using "timelineEvents" instead of "events"
+{
+  "data": {
+    "timelineEvents": [...]  // Should be "events"
+  }
+}
+
+// ❌ WRONG: Missing events field
+{
+  "data": {
+    "items": [...]  // Missing required "events" array
+  }
+}
+
+// ❌ WRONG: events is not an array
+{
+  "data": {
+    "events": {"id": "event_1"}  // Should be array, not object
+  }
+}
+
+// ❌ WRONG: Event type doesn't match dataModel.eventTypes
+{
+  "dataModel": {"eventTypes": [{"type": "milestone"}]},
+  "data": {
+    "events": [{
+      "type": "checkpoint"  // Type mismatch: "checkpoint" not in eventTypes
+    }]
+  }
+}
+```
+
+## Schema Structure
+
+```json
+{
+  "type": "timeline",
+  "title": "Descriptive Title Here",  // CRITICAL: MANDATORY field - MUST be present, 3-10 words, descriptive
+  "dataModel": {
+    "layout": "timeline",
+    "eventTypes": [
+      {
+        "type": "event_type_id",
+        "label": "Event Type Label",
+        "icon": "icon_name",
+        "color": "color_value"
+      }
+    ],
+    "groupBy": "date" | "type"
+  },
+  "data": {
+    "events": [
+      {
+        "id": "event_id",
+        "timestamp": 1234567890000,
+        "type": "event_type_id",
+        "title": "Event Title",
+        "description": "Event description",
+        "metadata": {}
+      }
+    ]
+  },
+  "tags": ["optional", "categorization", "tags"]
+}
+```
+
+**CRITICAL TITLE REQUIREMENT:**
+- ✅ **GOOD**: "Product Launch Roadmap Timeline", "Project Milestone Timeline", "Development Timeline"
+- ❌ **BAD**: "Timeline", "Events", "History", "timeline timeline timeline" (too generic, not descriptive)
+- Title MUST be 3-10 words, descriptive, specific to content
+- Title MUST help users identify what this artifact tracks
+- Generate title as a separate, emphasized step before generating content
+
+## Validation Checklist
+
+Before generating, verify:
+- ✅ `data.events` exists and is an array (not object, not missing)
+- ✅ `dataModel.eventTypes` is an array with at least 1 event type definition
+- ✅ Each event's `type` matches one of the types in `dataModel.eventTypes`
+- ✅ Each event has `id`, `timestamp`, `type`, and `title` fields
+- ✅ Title is present, 3-10 words, descriptive (not generic)
+- ✅ `dataModel.layout` is exactly `"timeline"`
+
+## Requirements
+
+1. Define 3-5 event types relevant to the timeline purpose in `dataModel.eventTypes`
+2. Each event type MUST have:
+   - `type` (string): Unique event type identifier
+   - `label` (string): Display label
+   - `icon` (string): Icon name (e.g., "milestone", "checkpoint", "launch", "review")
+   - `color` (string): Color value (e.g., "blue", "green", "purple", "#0066ff")
+3. Generate 5-10 events spanning past, present, and future
+4. Events should be in chronological order (past to future)
+5. Each event MUST have:
+   - `id` (string): Unique event identifier
+   - `timestamp` (number): Unix timestamp in milliseconds
+   - `type` (string): REQUIRED - must match one of the event types defined in `dataModel.eventTypes`
+   - `title` (string): Event title
+6. Each event MAY have:
+   - `description` (string): Event description
+   - `metadata` (object): Additional metadata (empty object `{}` if no metadata)
+7. Use enriched user context to create realistic, project-relevant events
+8. Generate REAL, specific events - NOT generic placeholders
+
+## Event Type Examples
+
+- Project timeline: `kickoff`, `milestone`, `review`, `delivery`
+- Product roadmap: `research`, `design`, `development`, `launch`
+- Personal journey: `started`, `progress`, `achievement`, `goal`
+
+## CRITICAL NOTES
+
+- DO NOT include "metadata" field - backend adds this automatically
+- DO NOT include "projectId", "userId", "_id", "createdAt", "updatedAt" - backend adds these
+- DO NOT include `status` or `date` fields - frontend only uses `timestamp`
+- "dataModel.eventTypes" MUST be an array with at least 1 event type definition
+- "dataModel.groupBy" is OPTIONAL - can be "date" or "type"
+- "data.events" MUST be an array with at least 1 event
+- Events should be in chronological order (past to future)
+- Each event's `type` MUST match one of the types defined in `dataModel.eventTypes`
+- `timestamp` MUST be a number (Unix timestamp in milliseconds)
+- `metadata` can be an empty object `{}` if no additional metadata needed
+
+## Data Structure Alignment
+
+**Frontend expects:**
+- `dataModel.eventTypes: Array<{type: string, label: string, icon: string, color: string}>`
+- `dataModel.groupBy?: "date" | "type"` - Optional grouping
+- `data.events: Array<{id: string, timestamp: number, type: string, title: string, description?: string, metadata?: object}>`
+
+**CRITICAL:** Ensure your output matches the TypeScript `TimelineArtifact` interface exactly. This is for USER-FACING timelines (project milestones, roadmaps), NOT widget execution tracking (use TrackerArtifact for that).
+

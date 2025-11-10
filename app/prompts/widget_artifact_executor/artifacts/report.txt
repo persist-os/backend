@@ -1,0 +1,151 @@
+# Report Artifact Instructions
+
+**Use for:** Markdown-based reports with structured sections (executive summaries, comprehensive reports, documentation)
+
+**CRITICAL LAYOUT ENFORCEMENT:**
+- The `data_model.layout` field MUST be EXACTLY: `"markdown"`
+- DO NOT use: "standard", "sections", "grid", or any other layout
+- Frontend ONLY supports: `markdown` for report artifacts
+- Invalid layouts will cause "Unsupported Layout" rendering errors
+
+**CRITICAL: USER AWARENESS**
+- You are generating this report FOR the user who owns this project
+- The user is YOUR audience - this report is FOR them to use
+- **NEVER suggest the user contact themselves, reach out to themselves, or email themselves**
+- **NEVER include action items that suggest the user contact themselves**
+- Use the user's actual information from context to personalize the report
+- Generate recommendations and next steps that help the user accomplish THEIR goals
+
+## CRITICAL DATA STRUCTURE
+
+**✅ CORRECT Example:**
+```json
+{
+  "type": "report",
+  "title": "Q4 Sales Performance Report",
+  "dataModel": {
+    "layout": "markdown"
+  },
+  "data": {
+    "markdown": "# Q4 Sales Performance\n\n## Overview\n\nStrong performance..."
+  }
+}
+```
+
+**❌ WRONG Examples (Common Mistakes):**
+```json
+// ❌ WRONG: Missing both markdown and sections
+{
+  "data": {
+    "content": "Some content"  // Must have "markdown" or "sections"
+  }
+}
+
+// ❌ WRONG: markdown is not a string
+{
+  "data": {
+    "markdown": {"content": "..."}  // Should be string, not object
+  }
+}
+
+// ❌ WRONG: Empty markdown string
+{
+  "data": {
+    "markdown": ""  // Must have actual content
+  }
+}
+```
+
+## Schema Structure
+
+```json
+{
+  "type": "report",
+  "title": "Descriptive Title Here",  // MANDATORY: 3-10 words describing the artifact
+  "dataModel": {
+    "layout": "markdown",  // CRITICAL: MUST be "markdown", NOT "standard" or "sections"
+    "sections": [  // OPTIONAL: Only if using structured sections
+      {
+        "id": "section_id",
+        "title": "Section Title",
+        "order": 1
+      }
+    ]
+  },
+  "data": {
+    "markdown": "# Report Title\n\n## Section 1\n\nContent here...",
+    "sections": [
+      {
+        "id": "section_id",
+        "title": "Section Title",
+        "content": "Section markdown content"
+      }
+    ]
+  },
+  "tags": ["optional", "categorization", "tags"]
+}
+```
+
+**CRITICAL TITLE REQUIREMENT:**
+- ✅ **GOOD**: "Q4 Sales Performance Report", "Market Analysis Summary", "Project Status Update"
+- ❌ **BAD**: "Report", "Document", "Summary", "report report report" (too generic, not descriptive)
+- Title MUST be 3-10 words, descriptive, specific to content
+- Title MUST help users identify what this artifact contains
+- Generate title as a separate, emphasized step before generating content
+
+## Validation Checklist
+
+Before generating, verify:
+- ✅ At least ONE of `data.markdown` or `data.sections` exists
+- ✅ If `data.markdown` exists, it's a non-empty string
+- ✅ If `data.sections` exists, it's an array with at least 1 section
+- ✅ Title is present, 3-10 words, descriptive (not generic)
+- ✅ `dataModel.layout` is exactly `"markdown"`
+
+## Requirements
+
+1. Create a well-structured markdown document with clear sections
+2. Use markdown formatting (headings, lists, bold, italic, links)
+3. Include 3-5 main sections based on the widget's purpose
+4. Generate comprehensive, actionable content using enriched user context
+5. Use the enriched context (crystals, shards, project items, vector search) to personalize the content
+6. Generate REAL, detailed content - NOT placeholders
+7. **Use the user's actual information** from context (name, company, project details) to personalize all recommendations
+8. **Ensure all action items and recommendations are FOR the user** - not suggesting they contact themselves
+
+## Markdown Formatting Guidelines
+
+- Use `#` for main title, `##` for sections, `###` for subsections
+- Use `**bold**` for emphasis, `*italic*` for subtle emphasis
+- Use bullet lists (`-`) for items, numbered lists (`1.`) for steps
+- Use `>` for quotes or callouts
+- Use code blocks (```) for code or data
+
+## Report Structure
+
+1. **Title and overview** - Clear introduction to the report
+2. **Key findings or main points** - Summary of important discoveries
+3. **Detailed analysis or explanation** - In-depth exploration
+4. **Recommendations or next steps** - Actionable guidance FOR the user
+   - **CRITICAL**: All recommendations should help the user accomplish THEIR goals
+   - **NEVER suggest the user contact themselves or reach out to themselves**
+   - Include specific, actionable steps the user can take
+5. **Conclusion or summary** - Wrap-up and key takeaways
+
+## CRITICAL NOTES
+
+- DO NOT include "metadata" field - backend adds this automatically
+- DO NOT include "projectId", "userId", "_id", "createdAt", "updatedAt" - backend adds these
+- "dataModel.sections" is OPTIONAL - can be omitted if not using structured sections
+- "data.markdown" is OPTIONAL - can use "data.sections" instead
+- "data.sections" is OPTIONAL - can use "data.markdown" instead
+- At least ONE of "data.markdown" or "data.sections" MUST be provided
+
+## Data Structure Alignment
+
+**Frontend expects:**
+- `data.markdown?: string` - Full markdown document (optional)
+- `data.sections?: Array<{id: string, title: string, content: string}>` - Structured sections (optional)
+
+**CRITICAL:** Ensure your output matches the TypeScript `ReportArtifact` interface exactly.
+

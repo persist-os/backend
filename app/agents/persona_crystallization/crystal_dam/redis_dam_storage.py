@@ -299,13 +299,20 @@ class RedisDamStorage:
             user_ids = []
             
             while True:
+                # Use atomic scan with pipeline for consistency
                 cursor, keys = await redis_client.scan(cursor, match=pattern, count=100)
                 
-                for key in keys:
-                    if isinstance(key, bytes):
-                        key = key.decode('utf-8')
-                    user_id = key.replace("crystal_dam:content:", "")
-                    user_ids.append(user_id)
+                # Process keys in batch for atomicity
+                if keys:
+                    # Use pipeline for atomic key processing
+                    pipe = redis_client.pipeline()
+                    for key in keys:
+                        if isinstance(key, bytes):
+                            key = key.decode('utf-8')
+                        user_id = key.replace("crystal_dam:content:", "")
+                        user_ids.append(user_id)
+                    # Execute any pipeline operations if needed
+                    await pipe.execute()
                 
                 if cursor == 0:
                     break

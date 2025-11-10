@@ -1,0 +1,42 @@
+Compare these two {entity_type} entities and determine if they represent the SAME underlying concept:
+
+**Entity A (NEW):**
+- Name: {candidate_name}
+- Description: {candidate_description}
+- Confidence: {candidate_confidence}
+- Stage: {candidate_stage}
+
+**Entity B (EXISTING):**
+- Name: {existing_name}
+- Description: {existing_description}
+- Confidence: {existing_confidence}
+- Stage: {existing_stage}
+
+**Evaluation Criteria:**
+
+1. **Semantic Equivalence**: Do these represent the same concept expressed differently?
+   - Examples: "ML project" = "machine learning system", "coding hobby" = "programming interest"
+   - Consider synonyms, abbreviations, and different phrasings
+
+2. **Specificity Levels**: Are these general vs specific versions of the same concept?
+   - Example: "creative pursuits" encompasses "watercolor painting"
+   - The more specific entity provides detail about the general pattern
+
+3. **Context and Domain**: Do they operate in the same behavioral/psychological domain?
+   - Different contexts may warrant separate entities
+   - Same domain with different expressions likely indicates duplication
+
+**Consolidation Decision:**
+
+If you determine these are duplicates (confidence ≥ 0.80), provide:
+- **consolidated_name**: A merged name that captures both entities (favor the more descriptive/specific name)
+- **consolidated_description**: A merged description that preserves unique details from both
+- **suggested_stage**: The more advanced lifecycle stage of the two entities
+
+**Quality Standards:**
+- Be conservative: Only mark as duplicate if confidence is high (≥ 0.80)
+- Preserve unique information: Merged descriptions should include details from both entities
+- Favor specificity: Choose more specific names and descriptions when merging
+- Explain reasoning: Provide clear reasoning for your decision
+
+Return your analysis as a structured JSON response.

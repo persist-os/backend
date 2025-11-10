@@ -21,10 +21,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.models.crystal_models import (
-    CrystalShard, Crystal, CrystalShardAI,
-    SourceType, ExtractionMethod, ShardStatus,
+    Crystal, SourceType, ExtractionMethod,
     ConfidenceLevel, LinguisticIntensity, EmotionalWeight, Specificity
 )
+from app.models.shard_models import CrystalShard, CrystalShardAI, ShardStatus
 
 # ==================== SESSION FIXTURES ====================
 
@@ -105,8 +105,8 @@ def create_test_shard(test_user_id):
             user_id=test_user_id,
             source_type=SourceType.conversation,
             extraction_method=ExtractionMethod.direct_quote,
-            created_timestamp=int(time.time() * 1000),
-            status=status,
+            created_at=int(time.time() * 1000),
+            shard_status=status,
             convex_id=convex_id or f"shard_{uuid.uuid4().hex[:8]}",
             source="test_conversation",
             source_ids=["test_source_1"]
@@ -172,15 +172,8 @@ def create_test_crystal(test_user_id):
             createdAt=now,
             updatedAt=now,
             last_used=now,
-            last_evolution=now,
             usage_count=1,
-            observation_count=len(shard_ids) if shard_ids else 0,
-            evolution_history=[{
-                "timestamp": now,
-                "change_type": "created",
-                "description": "Test crystal creation",
-                "triggering_shard_id": shard_ids[0] if shard_ids else "test_shard"
-            }]
+            observation_count=len(shard_ids) if shard_ids else 0
         )
     
     return _create_crystal
@@ -346,7 +339,7 @@ def assert_shard_status():
 def assert_shard_reserved():
     """Helper to assert shard is properly reserved."""
     def _assert(shard: CrystalShard, formation_run_id: str):
-        assert shard.status == ShardStatus.reserved, f"Shard not reserved: {shard.status}"
+        assert shard.shard_status == ShardStatus.reserved, f"Shard not reserved: {shard.shard_status}"
         assert shard.reserved_by_formation == formation_run_id, (
             f"Shard reserved by wrong formation: {shard.reserved_by_formation}"
         )
@@ -357,7 +350,7 @@ def assert_shard_reserved():
 def assert_shard_consumed():
     """Helper to assert shard is properly consumed."""
     def _assert(shard: CrystalShard, crystal_id: str):
-        assert shard.status == ShardStatus.used_for_crystal, f"Shard not consumed: {shard.status}"
+        assert shard.shard_status == ShardStatus.used_for_crystal, f"Shard not consumed: {shard.shard_status}"
         assert shard.used_in_crystal_id == crystal_id, (
             f"Shard consumed by wrong crystal: {shard.used_in_crystal_id}"
         )

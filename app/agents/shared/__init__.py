@@ -7,9 +7,11 @@ Provides reusable components for all agent types:
 """
 
 from .context_enrichment_service import context_enrichment_service, ContextEnrichmentService
+from .run_event_logger import run_agent_with_events
 
 __all__ = [
     "context_enrichment_service",
-    "ContextEnrichmentService"
+    "ContextEnrichmentService",
+    "run_agent_with_events"
 ]
 

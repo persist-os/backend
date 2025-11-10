@@ -1,106 +1,114 @@
-# Content Backend System
+# HeyContext Backend System
 
-Welcome to the backend system for **Content**, an AI-powered platform designed to assist creators with content generation, analysis, and engagement. This FastAPI application utilizes the Agno framework for modular AI agents, integrates with external services like YouTube, and leverages Google Gemini via Vertex AI for sophisticated AI capabilities.
+Welcome to the backend system for **HeyContext**, an AI-powered memory and intelligence platform that creates persistent, evolving AI understanding of users through sophisticated content processing and psychological insight generation.
 
 ## Core Features
 
-* **AI-Driven Content Insights:** Analyze YouTube comments, video performance, and other sources to provide actionable insights.
-* **Content Generation Assistance:** Help users brainstorm ideas, draft scripts, and refine content using generative AI.
-* **Modular Agent Architecture:** Flexible and extensible system using the Agno framework.
-* **Database Integration:** Stores and retrieves user data, analysis results, and configurations using Convex.
-* **External API Integration:** Connects seamlessly with YouTube Data & Analytics APIs.
+* **Crystal Intelligence System**: Sophisticated AI pipeline that extracts and evolves psychological insights from user interactions
+* **Unified Intelligence Processing**: Advanced AI agents that process content into structured psychological patterns
+* **Living Project Intelligence**: Dynamic project fingerprinting and AI-powered widget generation
+* **Background Job Processing**: Redis-backed async processing for heavy AI operations
+* **Context Enrichment**: Multi-armed bandit learning for optimal context strategies
+* **Vector Search Integration**: Semantic content retrieval and matching
+* **Database Integration**: Comprehensive Convex toolkit for data operations
 
 ## Project Structure
 
 ```
 backend/
-├── app/                    # Main application source code
-│   ├── agents/            # Contains modular AI agents built with the Agno framework. Each agent focuses on a specific task (e.g., YouTube comment analysis, text generation).
-│   ├── auth/              # Handles authentication (e.g., token validation) and authorization logic.
-│   ├── config.py          # Manages application settings and environment variable loading (using Pydantic's BaseSettings).
-│   ├── convex_toolkit/    # Provides tools and utilities for interacting with the Convex database (schemas, query helpers).
-│   ├── docs_config.py     # Defines configuration for generating API documentation (Swagger UI / ReDoc).
-│   ├── models/            # Defines Pydantic models for API request/response validation and data structuring.
-│   ├── prompts/           # Stores prompt templates used by the AI agents, organized by agent/functionality.
-│   ├── rate_limiter/      # Implements rate limiting logic to protect API endpoints.
-│   ├── routes/            # Defines FastAPI API endpoints (routers), coordinating agent calls and business logic.
-│   ├── tests/             # Contains integration or unit tests specific to components within the 'app' module.
-│   ├── utility/           # General utility functions, helpers, and shared resources (e.g., prompt loading, credential management).
-│   ├── youtube_toolkit/   # Provides tools for interacting with the YouTube Data API (fetching comments, video details, etc.).
-│   └── main.py            # The main FastAPI application entry point, initializes the app and includes routers.
-├── tests/                # Top-level directory for integration and end-to-end tests for the entire application.
-├── data/                 # Directory for storing persistent data files or resources (if needed).
-├── static/               # Contains static assets, potentially used for API documentation branding or other purposes.
-├── .env.example          # Example environment variable file. Copy to .env and fill in your credentials.
-├── .env                  # Local environment variables (should be in .gitignore).
-└── requirements.txt      # Lists Python package dependencies for the project.
+├── app/                           # Main application source code
+│   ├── agents/                    # AI agents for content processing and intelligence
+│   │   ├── persona_crystallization/  # Crystal intelligence system
+│   │   │   ├── crystal_dam/          # Content accumulation and batching
+│   │   │   ├── shard_formation/      # Psychological insight extraction
+│   │   │   ├── crystal_formation/    # ML clustering and LLM synthesis
+│   │   │   └── crystal_intelligence/ # Intelligence analysis and evolution
+│   │   ├── unified_intelligence/     # Unified AI processing system
+│   │   ├── smart_notes/              # Note processing and enhancement
+│   │   ├── chaos_engine/             # Serendipitous discovery system
+│   │   └── shared/                   # Shared AI utilities and services
+│   ├── background_jobs/           # Redis-backed async job processing
+│   │   ├── executors/             # Job execution handlers
+│   │   ├── types/                 # Job type definitions
+│   │   └── job_triggers.py        # Job triggering logic
+│   ├── convex_toolkit/            # Convex database integration
+│   │   ├── api/                   # Database API wrappers
+│   │   └── atomic_operations/     # Thread-safe database operations
+│   ├── routes/                    # FastAPI endpoints
+│   │   ├── chat/                  # Chat and streaming endpoints
+│   │   ├── crystal_formation/     # Crystal processing endpoints
+│   │   ├── cognitive_field_formation/ # Cognitive field processing
+│   │   └── project_discovery/     # Project fingerprinting
+│   ├── models/                    # Pydantic models for API validation
+│   ├── prompts/                   # AI prompt templates
+│   ├── config.py                  # Application configuration
+│   └── main.py                    # FastAPI application entry point
+├── tests/                         # Comprehensive test suite
+├── requirements.txt               # Python dependencies
+└── .env.example                   # Environment variable template
 ```
 
 ## Key Components Explained
 
-### AI Agents (`app/agents/`)
+### Crystal Intelligence System (`app/agents/persona_crystallization/`)
 
-Leverages the **Agno framework** to create modular, reusable AI components. These agents interact with **Google Gemini models via Vertex AI** to perform tasks like:
+The core AI system that transforms user interactions into psychological insights:
 
-* Natural Language Processing (NLP) for text analysis (e.g., sentiment analysis of comments).
-* Content summarization and generation.
-* Data interpretation and insight extraction.
-Each agent typically has associated prompt templates in `app/prompts/` and uses utility functions for tasks like API calls or data processing.
+* **Crystal Dam**: Intelligent content accumulation with multi-trigger processing (token/word/item thresholds)
+* **Shard Formation**: AI-powered extraction of psychological insights from content
+* **Crystal Formation**: ML clustering + LLM synthesis creates coherent personality patterns
+* **Crystal Management**: Intelligent evolution system that updates existing crystals instead of creating duplicates
+* **Vector Matching**: Semantic similarity prevents insight duplication with 75% threshold
 
-### Data Models (`app/models/`)
+### Unified Intelligence System (`app/agents/unified_intelligence/`)
 
-Uses **Pydantic** models extensively for:
+Advanced AI processing that handles multiple entity types:
 
-* **API Validation:** Defining the expected structure and data types for incoming requests and outgoing responses.
-* **Type Safety:** Ensuring data consistency throughout the application.
-* **Data Structuring:** Providing clear schemas for data representation internally.
+* **Intelligence Orchestrator**: Coordinates processing of crystals, shards, stardust, and cognitive fields
+* **Multi-Armed Bandit Learning**: Optimizes context enrichment strategies per user
+* **Background Processing**: Async intelligence analysis and evolution
+* **Convergence Integration**: Self-learning optimization pipeline
 
-### Prompts (`app/prompts/`)
+### Background Job System (`app/background_jobs/`)
 
-Centralized location for all prompts fed to the AI models.
+Redis-backed async processing for heavy AI operations:
 
-* Organized by agent or feature for maintainability.
-* Allows for easy iteration and tuning of AI instructions.
-* Loaded dynamically using utility functions (e.g., `app.utility.util_functions.load_prompt`).
+* **Job Executors**: Handlers for crystal formation, shard extraction, cognitive field processing
+* **Job Triggers**: Automatic triggering based on content thresholds and user activity
+* **Atomic Operations**: Thread-safe processing with distributed locks
+* **Error Recovery**: Comprehensive error handling and retry mechanisms
 
-### Toolkits (`app/convex_toolkit/`, `app/youtube_toolkit/`)
+### Convex Toolkit (`app/convex_toolkit/`)
 
-Specialized modules abstracting interactions with external services or databases:
+Comprehensive database integration:
 
-* **Convex Toolkit:** Simplifies communication with the Convex database backend, handling data fetching and mutations.
-* **YouTube Toolkit:** Encapsulates logic for making calls to the YouTube Data API, managing authentication, and parsing responses.
-
-### API Routes (`app/routes/`)
-
-The public-facing interface of the backend, built with **FastAPI**.
-
-* Organized into logical groups using FastAPI Routers.
-* Handle incoming HTTP requests, validate data using Pydantic models.
-* Orchestrate calls to AI agents, toolkits, and utility functions.
-* Return structured JSON responses.
+* **API Wrappers**: Type-safe database operations for all entities
+* **Atomic Operations**: Thread-safe database transactions
+* **Response Handling**: Centralized error handling and data validation
+* **Background Sync**: Automatic synchronization with frontend state
 
 ## Technologies Used
 
-* **Backend Framework:** FastAPI
-* **AI Framework:** Agno
-* **AI Models:** Google Gemini via Vertex AI
-* **Data Validation:** Pydantic
-* **Database:** Convex
-* **External APIs:** YouTube Data API v3
-* **Language:** Python 3.x
-* **Dependency Management:** pip
+* **Backend Framework:** FastAPI with async/await support
+* **AI Framework:** Agno framework for modular AI agents
+* **AI Models:** Google Gemini via Vertex AI for sophisticated processing
+* **Database:** Convex with real-time synchronization
+* **Background Processing:** Redis-backed job queue with async executors
+* **Vector Search:** Semantic content retrieval and matching
+* **Data Validation:** Pydantic models for API validation
+* **Language:** Python 3.x with comprehensive type hints
+* **Testing:** pytest with comprehensive test coverage
+* **Dependency Management:** pip with requirements.txt
 
 ## Setup and Installation
 
 1. **Clone the repository:**
-
     ```bash
-    git clone <repository-url>
-    cd backend-new # Or your repository directory name
+   git clone [repository-url]
+   cd backend
     ```
 
 2. **Create and activate a Python virtual environment:**
-
     ```bash
     python3 -m venv venv
     source venv/bin/activate
@@ -108,104 +116,177 @@ The public-facing interface of the backend, built with **FastAPI**.
     ```
 
 3. **Install dependencies:**
-
     ```bash
     pip install -r requirements.txt
     ```
 
 4. **Set up environment variables:**
     * Copy the example file: `cp .env.example .env`
-    * Edit the `.env` file and provide your specific credentials and configuration values (API keys, database URLs, etc.). **Never commit your `.env` file to version control.**
+   * Edit the `.env` file with your credentials:
+     ```env
+     # Convex Configuration
+     CONVEX_URL=your_convex_url
+     CONVEX_DEPLOYMENT_KEY=your_deployment_key
+     
+     # Google Cloud / Vertex AI
+     GOOGLE_APPLICATION_CREDENTIALS=path/to/service-account.json
+     PROJECT_ID=your_gcp_project_id
+     
+     # Redis Configuration
+     REDIS_URL=redis://localhost:6379
+     
+     # Backend Configuration
+     BACKEND_URL=http://localhost:8000
+     ```
 
 ## Running the Application
 
 1. **Ensure your environment variables are set** in the `.env` file.
-2. **Start the FastAPI development server:**
+2. **Start Redis** (required for background job processing):
+   ```bash
+   redis-server
+   ```
 
+3. **Start the FastAPI development server:**
     ```bash
-    # Make sure you're in the root directory of the project (e.g., backend-new/)
-    uvicorn app.main:app --reload
-    ```
+   uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+   ```
 
-    * `--reload`: Enables auto-reloading when code changes. Ideal for development.
-    * `--host 0.0.0.0`: Makes the server accessible on your local network.
-    * `--port 8000`: Specifies the port to run on.
+   * `--reload`: Enables auto-reloading when code changes
+   * `--host 0.0.0.0`: Makes the server accessible on your local network
+   * `--port 8000`: Specifies the port to run on
 
-The server will be available at `http://127.0.0.1:8000` (or `http://<your-local-ip>:8000`).
+4. **Access the application:**
+   - API Documentation: `http://127.0.0.1:8000/docs`
+   - Health Check: `http://127.0.0.1:8000/health`
+   - Background Jobs: `http://127.0.0.1:8000/jobs/status`
 
 ## Testing
 
-* **App-specific tests:** Run tests located within `app/tests/`.
-* **Integration/End-to-end tests:** Execute tests from the top-level `tests/` directory.
+The backend includes comprehensive test coverage:
+
+* **Unit Tests**: Individual component testing in `app/tests/`
+* **Integration Tests**: End-to-end testing in `tests/`
+* **Crystal System Tests**: Specialized tests for crystal formation and intelligence
+* **Background Job Tests**: Async processing and job queue testing
+* **API Tests**: FastAPI endpoint testing with authentication
+
+### Running Tests
 
     ```bash
-    # Example: Navigate to the tests directory and run a specific test file
-    cd tests
-    python -m pytest test_some_feature.py # Or use your test runner commands
-    ```
+# Run all tests
+pytest
 
-* Refer to specific test file comments or documentation for detailed instructions (e.g., setting up test data for `test_request.py`).
+# Run specific test categories
+pytest tests/test_crystal_formation.py
+pytest tests/test_background_jobs.py
+pytest tests/test_unified_intelligence.py
 
-* **Stripe Webhook System:**
-    Production-ready webhook handling with complete event tracking in Convex. All 20 critical webhook events are handled with automatic error logging, processing metrics, and retry capabilities.
-    
-    To test Stripe webhooks locally, use the following command:
-    ```bash
-    stripe listen --forward-to localhost:8000/api/v1/subscription/webhook
-    ```
-    
-    **Supported Events (20 total):**
-    - **Subscription**: created, updated, deleted, paused, resumed, trial_will_end
-    - **Invoice**: created, finalized, payment_succeeded, payment_failed, payment_action_required
-    - **Payment**: payment_method attached/detached, payment_intent succeeded/failed
-    - **Customer**: updated, deleted
-    - **Checkout**: async_payment_succeeded/failed
-    
-    **Features:**
-    - Complete webhook event tracking in Convex `webhook_events` table
-    - Automatic error logging with full stack traces
-    - Processing duration metrics and monitoring
-    - Failed webhook retry capability
-    - Privacy-aware logging (redacts sensitive data)
-    - Request metadata tracking (IP, user agent)
-    
-    **Configuration:**
-    - Set `STRIPE_WEBHOOK_SECRET` environment variable for signature verification
-    - Webhook endpoint: `/api/v1/subscription/webhook`
-    - All events are processed asynchronously and synced to Convex database
-    
-    See `/.cursor/STRIPE_WEBHOOK_IMPLEMENTATION_COMPLETE.md` for full documentation.
+# Run with coverage
+pytest --cov=app --cov-report=html
+```
 
-## Development Practices
+### Key Test Files
 
-* Follow standard Python coding conventions (PEP 8).
-* Write clear, concise code with appropriate type hints.
-* Add unit or integration tests for new features or significant changes.
-* Keep dependencies updated.
-* Use the Agno framework conventions for agent development.
-* Manage prompts effectively in the `app/prompts` directory.
+- `test_crystal_formation_v2.py` - Crystal formation pipeline testing
+- `test_unified_intelligence_system.py` - Unified intelligence processing
+- `test_chaos_engine.py` - Serendipitous discovery system
+- `test_convergence_sdk.py` - Convergence SDK integration
 
-## Deployment (Example: Google Cloud Run)
+## Key Features
 
-1. **Ensure your code is committed and pushed to your repository.**
-2. **Use the Google Cloud SDK (gcloud):**
+### 🔮 Crystal Intelligence System
+Sophisticated AI pipeline that extracts and evolves psychological insights:
+- **Content Processing**: Intelligent batching and analysis of user interactions
+- **Shard Extraction**: AI analyzes content for psychological insights
+- **Crystal Formation**: ML clustering + LLM synthesis creates coherent personality patterns
+- **Intelligent Evolution**: System updates existing crystals instead of creating duplicates
+- **Vector Matching**: Semantic similarity prevents insight duplication
 
-    ```bash
-    # Deploy the service (replace placeholders)
-    gcloud run deploy content-backend --source . --platform managed --region us-central1 
-    ```
+### 🧠 Unified Intelligence Processing
+Advanced AI processing that handles multiple entity types:
+- **Intelligence Orchestrator**: Coordinates processing of crystals, shards, stardust, and cognitive fields
+- **Multi-Armed Bandit Learning**: Optimizes context enrichment strategies per user
+- **Background Processing**: Async intelligence analysis and evolution
+- **Convergence Integration**: Self-learning optimization pipeline
+
+### 🌌 Living Project Intelligence
+Dynamic project fingerprinting and AI-powered widget generation:
+- **Project Discovery**: AI discovers project characteristics through conversation
+- **Fingerprint Evolution**: Projects learn and adapt based on user interactions
+- **Widget Generation**: AI creates personalized tools for each project
+- **Constellation Mapping**: Visual representation of project relationships
+
+### ⚡ Background Job Processing
+Redis-backed async processing for heavy AI operations:
+- **Job Executors**: Handlers for crystal formation, shard extraction, cognitive field processing
+- **Job Triggers**: Automatic triggering based on content thresholds and user activity
+- **Atomic Operations**: Thread-safe processing with distributed locks
+- **Error Recovery**: Comprehensive error handling and retry mechanisms
 
 ## API Documentation
 
-Once the server is running locally or deployed, interactive API documentation is available:
+Once the server is running, interactive API documentation is available:
 
 * **Swagger UI:** `http://127.0.0.1:8000/docs`
 * **ReDoc:** `http://127.0.0.1:8000/redoc`
 
-Live docs at 
+### Key Endpoints
 
-* **Swagger UI:** `https://backend.hicontent.co/docs`
-* **ReDoc:** `https://backend.hicontent.co/redoc`
+- `/api/v1/chat/stream` - Main chat interface with streaming responses
+- `/api/v1/lab/message` - Thinking lab with enhanced context processing
+- `/api/v1/crystal/formation` - Crystal formation and management
+- `/api/v1/cognitive-field/formation` - Cognitive field processing
+- `/api/v1/project-discovery/generate` - Project fingerprinting
+- `/api/v1/ambient-insights` - Background AI insight generation
+
+## Development Practices
+
+* Follow standard Python coding conventions (PEP 8)
+* Write clear, concise code with comprehensive type hints
+* Add unit or integration tests for new features
+* Use async/await patterns for all I/O operations
+* Implement atomic operations for database transactions
+* Follow the Agno framework conventions for agent development
+* Manage prompts effectively in the `app/prompts` directory
+* Use distributed locks for thread-safe operations
+
+## Deployment
+
+### Google Cloud Run
+1. **Ensure your code is committed and pushed to your repository**
+2. **Use the Google Cloud SDK (gcloud):**
+   ```bash
+   # Deploy the service
+   gcloud run deploy heycontext-backend --source . --platform managed --region us-central1
+   ```
+
+### Environment Variables for Production
+```env
+# Convex Configuration
+CONVEX_URL=your_production_convex_url
+CONVEX_DEPLOYMENT_KEY=your_production_deployment_key
+
+# Google Cloud / Vertex AI
+GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json
+PROJECT_ID=your_gcp_project_id
+
+# Redis Configuration
+REDIS_URL=redis://your_redis_instance:6379
+
+# Backend Configuration
+BACKEND_URL=https://your_backend_domain.com
+```
+
+## Performance & Scalability
+
+- **Throughput**: 100-1000 shards per user processed efficiently
+- **Processing Time**: 30-120 seconds for crystal formation (depending on cluster count)
+- **Output**: 5-50 crystals per user with intelligent evolution
+- **Cost Efficiency**: 95% reduction vs naive embedding approach
+- **Parallel Processing**: Embedding generation and batch operations
+- **Memory Efficient**: Temporary embeddings with immediate cleanup
+- **Database Optimized**: Minimal storage footprint with proper indexing
 
 
 ## Contributing

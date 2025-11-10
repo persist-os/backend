@@ -2,9 +2,13 @@
 Context processors for different types of chat contexts.
 Extracted from chat.py to improve code organization and reduce duplication.
 """
+import logging
 from typing import Dict, Any, List, Optional, Tuple
 import re
 from app.convex_toolkit.api.smart_note_convex import get_note_by_id
+from app.utility.log_sanitizer import sanitize_user_id_for_log
+
+logger = logging.getLogger(__name__)
 
 
 class MentionsContextProcessor:
@@ -42,9 +46,7 @@ class MentionsContextProcessor:
             return result
             
         except Exception as e:
-            print(f"[MentionsContextProcessor] Error processing @ mentions context: {str(e)}")
-            import traceback
-            traceback.print_exc()
+            logger.error(f"[MentionsContextProcessor] Error processing @ mentions context: {str(e)}", exc_info=True)
             return {
                 "response": "I encountered an error processing the referenced content. Please try again.",
                 "status": "error",
@@ -87,9 +89,7 @@ Please help them understand and work with this content, considering the relation
             return context_message
             
         except Exception as e:
-            print(f"[MentionsContextProcessor] Error creating context message: {str(e)}")
-            import traceback
-            traceback.print_exc()
+            logger.error(f"[MentionsContextProcessor] Error creating context message: {str(e)}", exc_info=True)
             return None
 
 
@@ -102,12 +102,12 @@ class AIInsightsContextProcessor:
             return None
             
         try:
-            print(f"[AIInsightsContextProcessor] Processing AI Insights context")
+            logger.info(f"[AIInsightsContextProcessor] Processing AI Insights context")
             
             full_insight = request.content_context['fullInsight']
             action_step = request.content_context.get('actionStep')
             
-            self._log_ai_insights_debug_info(request.content_context, full_insight, action_step)
+            # Removed excessive debug logging - only log essential info
             
             context_message = self._build_ai_insights_context_message(full_insight, action_step, request.query)
             
@@ -133,40 +133,13 @@ class AIInsightsContextProcessor:
             return result
             
         except Exception as e:
-            print(f"[AIInsightsContextProcessor] Error processing AI insights context: {str(e)}")
-            import traceback
-            traceback.print_exc()
+            logger.error(f"[AIInsightsContextProcessor] Error processing AI insights context: {str(e)}", exc_info=True)
             return {
                 "response": "I encountered an error processing the AI insights content. Please try again.",
                 "status": "error",
                 "session_id": request.session_id,
                 "metadata": {"error": str(e)}
             }
-    
-    def _log_ai_insights_debug_info(self, content_context: Dict, full_insight: Dict, action_step: Any):
-        """Log debug information for AI insights processing."""
-        print(f"[AIInsightsContextProcessor] 🔍 [AI INSIGHTS DEBUG] Full content_context structure:")
-        print(f"  - Keys: {list(content_context.keys())}")
-        print(f"  - Platform: {content_context.get('platform')}")
-        print(f"  - Content ID: {content_context.get('content_id')}")
-        print(f"  - Title: {content_context.get('title')}")
-        print(f"  - Has fullInsight: {bool(content_context.get('fullInsight'))}")
-        print(f"  - Has actionStep: {bool(content_context.get('actionStep'))}")
-        print(f"  - Original Platform: {content_context.get('originalPlatform')}")
-        print(f"  - Additional Context: {content_context.get('additionalContext')}")
-        
-        print(f"[AIInsightsContextProcessor] 🔍 [AI INSIGHTS DEBUG] Full insight structure:")
-        print(f"  - Keys: {list(full_insight.keys()) if full_insight else 'none'}")
-        print(f"  - Title: {full_insight.get('title', 'N/A')}")
-        print(f"  - Impact: {full_insight.get('impact', 'N/A')}")
-        print(f"  - Why Now count: {len(full_insight.get('whyNow', []))}")
-        print(f"  - Action Steps count: {len(full_insight.get('actionSteps', []))}")
-        print(f"  - Expected Outcome: {full_insight.get('expectedOutcome', 'N/A')}")
-        print(f"  - Source Details count: {len(full_insight.get('sourceDetails', []))}")
-        print(f"  - Related Items count: {len(full_insight.get('relatedItems', []))}")
-        print(f"  - Thread Details count: {len(full_insight.get('threadDetails', []))}")
-        
-        print(f"[AIInsightsContextProcessor] 🔍 [AI INSIGHTS DEBUG] Action step: {action_step}")
     
     def _build_ai_insights_context_message(self, full_insight: Dict, action_step: Any, query: str) -> str:
         """Build the context message for AI insights."""
@@ -206,7 +179,7 @@ class MentionResolver:
         if not mentions:
             return [], message
         
-        print(f"[MentionResolver] Found {len(mentions)} @ mentions: {mentions}")
+        # Removed verbose debug logging - not needed for production
         
         resolved_content = []
         
@@ -215,11 +188,10 @@ class MentionResolver:
                 content_data = await self._resolve_content_by_id(mention.strip(), user_id)
                 if content_data:
                     resolved_content.append(content_data)
-                    print(f"[MentionResolver] Resolved content: {content_data.get('platform')} - {content_data.get('title', 'Untitled')}")
                 else:
-                    print(f"[MentionResolver] Could not resolve content for: {mention}")
+                    logger.warning(f"[MentionResolver] Could not resolve content for: {mention}")
             except Exception as e:
-                print(f"[MentionResolver] Error resolving content {mention}: {str(e)}")
+                logger.error(f"[MentionResolver] Error resolving content {mention}: {str(e)}", exc_info=True)
                 continue
         
         # Create a cleaned message with titles instead of IDs for better readability
@@ -255,7 +227,7 @@ class MentionResolver:
                 content_type = parts[0]
                 actual_id = parts[1]
             
-            print(f"[MentionResolver] Resolving {content_type}:{actual_id} for user {user_id}")
+            # Removed verbose debug logging - only log errors
             
             # Resolve based on content type
             if content_type == 'note':
@@ -276,17 +248,15 @@ class MentionResolver:
             
             elif content_type == 'insight':
                 # Insights have format: insight:analysisId:index
-                print(f"[MentionResolver] Insight content resolution not yet implemented for: {actual_id}")
+                logger.warning(f"[MentionResolver] Insight content resolution not yet implemented for: {actual_id}")
                 return None
             
             else:
-                print(f"[MentionResolver] Unknown content type: {content_type}")
+                logger.warning(f"[MentionResolver] Unknown content type: {content_type}")
                 return None
                 
         except Exception as e:
-            print(f"[MentionResolver] Error resolving content {content_id}: {str(e)}")
-            import traceback
-            traceback.print_exc()
+            logger.error(f"[MentionResolver] Error resolving content {content_id}: {str(e)}", exc_info=True)
             return None
         
         return None

@@ -20,14 +20,16 @@ class WidgetRunRequest(BaseModel):
     user_id: str = Field(..., min_length=1, description="User ID")
     widget_id: str = Field(..., min_length=1, description="Widget ID")
     project_id: str = Field(..., min_length=1, description="Project ID")
+    execution_prompt: str | None = Field(None, description="Optional custom user prompt for widget execution")
 
 
 class WidgetRunResponse(BaseModel):
-    """Widget execution response."""
+    """Widget execution response with artifacts."""
     success: bool
     output_id: str
-    note_id: str
-    prompts: List[Dict[str, Any]]
+    artifacts: List[Dict[str, Any]]
+    artifact_ids: List[str]
+    artifact_count: int
     user_id: str
 
 
@@ -39,21 +41,35 @@ class WidgetStatusResponse(BaseModel):
     user_id: str
 
 
+class WidgetRateRequest(BaseModel):
+    """Widget output rating request."""
+    user_id: str = Field(..., min_length=1, description="User ID")
+    output_id: str = Field(..., min_length=1, description="Widget output ID")
+    rating: int = Field(..., ge=0, le=1, description="Rating: 0 = thumbs down, 1 = thumbs up")
+    feedback_text: str | None = Field(None, description="Optional feedback text")
+
+
+class WidgetRateResponse(BaseModel):
+    """Widget rating response."""
+    success: bool
+    message: str
+
+
 @router.post("/run", response_model=WidgetRunResponse)
 async def run_widget(request: WidgetRunRequest, http_request: Request):
     """
-    Execute widget and generate note + conversation prompts.
+    Execute widget and generate artifacts.
     
     Flow:
     1. Authenticate user
     2. Fetch widget configuration
     3. Execute widget agent
-    4. Generate note and prompts
-    5. Store in Convex
-    6. Return outputs
+    4. Generate artifacts based on widget output_artifacts specification
+    5. Store artifacts in Convex
+    6. Return artifact data
     
     Returns:
-        Widget execution result with output_id, note_id, and prompts
+        Widget execution result with output_id, artifacts, and artifact_ids
     """
     logger.info(f"Widget run request: widget={request.widget_id}, user={request.user_id}")
     
@@ -90,4 +106,50 @@ async def get_widget_status(
     )
     
     return result
+
+
+@router.post("/rate", response_model=WidgetRateResponse)
+async def rate_widget_output(request: WidgetRateRequest, http_request: Request):
+    """
+    Rate a widget output with thumbs up/down and optional feedback.
+    
+    Flow:
+    1. Authenticate user
+    2. Verify output ownership
+    3. Update rating in Convex
+    4. Return success
+    
+    Args:
+        request: Rating request with user_id, output_id, rating, and optional feedback_text
+    
+    Returns:
+        Success response with message
+    """
+    logger.info(
+        f"Widget rating request: output={request.output_id}, "
+        f"user={request.user_id}, rating={request.rating}, "
+        f"has_feedback={bool(request.feedback_text)}"
+    )
+    
+    from app.convex_toolkit.api.widget_outputs_convex import rate_widget_output as rate_output
+    
+    result = await rate_output(
+        user_id=request.user_id,
+        output_id=request.output_id,
+        rating=request.rating,
+        feedback_text=request.feedback_text
+    )
+    
+    if not result.success:
+        logger.error(f"Widget rating failed: {result.error}")
+        return WidgetRateResponse(
+            success=False,
+            message=f"Rating failed: {result.error}"
+        )
+    
+    logger.info(f"Widget rating successful: output={request.output_id}")
+    return WidgetRateResponse(
+        success=True,
+        message="Rating saved successfully"
+    )
 

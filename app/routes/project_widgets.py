@@ -11,8 +11,9 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from app.auth.auth_service import auth_service
-from app.agents.project_widgets.runner import generate_and_save_project_widgets
+from app.agents.project_widgets.runner import generate_single_widget_family
 from app.models.project_widgets import ProjectWidgetsResponse
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -20,11 +21,10 @@ router = APIRouter(prefix="/api/v1/project-widgets", tags=["project-widgets"])
 
 
 class GenerateWidgetsRequest(BaseModel):
-    """Request model for generating project widgets."""
+    """Request model for generating a single widget family."""
     project_id: str = Field(..., description="ID of the project")
-    fingerprint_id: str = Field(..., description="ID of the fingerprint to use")
-    fingerprint_data: Optional[Dict[str, Any]] = Field(None, description="Fingerprint data (optional)")
-    user_preferences: Optional[Dict[str, Any]] = Field(None, description="User preferences for customization")
+    widget_description: str = Field(..., description="Natural language description of the desired widget family")
+    user_id: Optional[str] = Field(None, description="User ID (extracted from auth if not provided)")
 
 
 @router.post("/generate", response_model=ProjectWidgetsResponse)
@@ -33,46 +33,56 @@ async def generate_widgets(
     http_request: Request,
 ) -> ProjectWidgetsResponse:
     """
-    Generate and save personalized widgets for a project.
+    Generate a single widget family based on natural language description.
     
-    This is a thin wrapper that:
+    Manual widget generation endpoint - allows users to spawn widgets directly.
+    
+    This endpoint:
     1. Authenticates the user
-    2. Fetches fingerprint data if needed
-    3. Delegates to the agent runner for generation and saving
+    2. Parses the natural language description into a widget need
+    3. Delegates to the single-widget runner for generation
     """
     try:
         # Authenticate the request
         auth_result = await auth_service.authenticate_request(http_request)
         user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
-        logger.info(f"Processing widget generation request for project {request.project_id} by user {user_id}")
+        logger.info(f"[SPAWN_WIDGET] Manual widget generation for project {request.project_id} by user {sanitize_user_id_for_log(user_id)}")
+        logger.info(f"[SPAWN_WIDGET] Description: {request.widget_description[:100]}...")
 
-        # Get fingerprint data if not provided
-        fingerprint_data = request.fingerprint_data
-        if not fingerprint_data and request.fingerprint_id:
-            try:
-                from app.convex_toolkit.api.project_fingerprint import get_fingerprint
-                fingerprint_data = await get_fingerprint(request.fingerprint_id, user_id)
-                logger.info(f"Retrieved fingerprint data from Convex")
-            except Exception as e:
-                logger.error(f"Failed to fetch fingerprint data: {str(e)}")
-                return ProjectWidgetsResponse(
-                    success=False,
-                    error=f"Failed to fetch fingerprint data: {str(e)}"
-                )
+        # Get fingerprint data from project (1:1 relationship)
+        fingerprint_data = None
+        fingerprint_id = None
+        try:
+            from app.convex_toolkit.api.assignment_fingerprint import get_assignment_fingerprint
+            fingerprint_response = await get_assignment_fingerprint(request.project_id, user_id)  # ✅ Only project_id and user_id
+            fingerprint = fingerprint_response.data if fingerprint_response.success else None
+            if fingerprint:
+                fingerprint_data = fingerprint  # Full fingerprint data
+                fingerprint_id = fingerprint.get("_id") or fingerprint.get("fingerprintId")
+                logger.info(f"[SPAWN_WIDGET] Retrieved fingerprint ID: {fingerprint_id}")
+            else:
+                logger.warning(f"[SPAWN_WIDGET] No fingerprint found for project {request.project_id}")
+                # Create empty fingerprint data for backward compatibility
+                fingerprint_data = {}
+        except Exception as e:
+            logger.warning(f"[SPAWN_WIDGET] Error fetching fingerprint: {e}")
+            fingerprint_data = {}
 
-        if not fingerprint_data:
-            return ProjectWidgetsResponse(
-                success=False,
-                error="No fingerprint data available for widget generation"
-            )
+        # Parse description into a widget need
+        # For now, use a simple approach - let the agent figure out capabilities
+        widget_need = {
+            "mission": request.widget_description,
+            "capabilities": [],  # Agent will determine these
+            "priority": 5
+        }
 
-        # Delegate to agent runner for complete workflow
-        result = await generate_and_save_project_widgets(
-            project_fingerprint=fingerprint_data,
+        # Delegate to single-widget runner
+        result = await generate_single_widget_family(
+            widget_need=widget_need,
+            assignment_fingerprint=fingerprint_data,  # ✅ Pass full fingerprint data
             project_id=request.project_id,
-            fingerprint_id=request.fingerprint_id,
-            user_id=user_id,
-            user_preferences=request.user_preferences
+            fingerprint_id=fingerprint_id or "",
+            user_id=user_id
         )
 
         logger.info(f"Widget generation completed with success={result.success}")

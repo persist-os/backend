@@ -9,6 +9,7 @@ from typing import Dict, Any, Optional, List
 import logging
 from .base import call_convex_api, format_api_response
 from ..convex_response_handler import unwrap_convex_response, unwrap_convex_list, unwrap_convex_dict
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -23,80 +24,41 @@ async def create_project(
     description: Optional[str] = None,
     note_ids: Optional[List[str]] = None,
     conversation_ids: Optional[List[str]] = None,
-    crystal_ids: Optional[List[str]] = None,
+    cognitive_field_ids: Optional[List[str]] = None,
     shard_ids: Optional[List[str]] = None
 ) -> Dict[str, Any]:
     """
-    Create a new project.
+    ⚠️ DEPRECATED: Create a standalone project.
+    
+    CRITICAL: This function is DEPRECATED and will raise an error.
+    Projects MUST be created atomically with conversations via create_conversation().
+    
+    This function violates LAW IV (Atomicity) and creates INCOMPLETE projects
+    without conversations, breaking orchestrator functionality.
+    
+    Migration: Replace all create_project() calls with create_conversation() from chat_convex.py.
+    The new function creates Project + Conversation + Fingerprint + Cognitive Field atomically.
     
     Args:
         user_id: The user's ID
         name: Project name
-        description: Optional project description
-        note_ids: Optional list of note IDs to attach
-        conversation_ids: Optional list of conversation IDs to attach
-        crystal_ids: Optional list of crystal IDs to attach
-        shard_ids: Optional list of shard IDs to attach
+        description: Optional project description (DEPRECATED - ignored)
+        note_ids: Optional list of note IDs (DEPRECATED - ignored)
+        conversation_ids: Optional list of conversation IDs (DEPRECATED - ignored)
+        cognitive_field_ids: Optional list of cognitive field IDs (DEPRECATED - ignored)
+        shard_ids: Optional list of shard IDs (DEPRECATED - ignored)
         
     Returns:
         Dict containing success status and project_id
+        
+    Raises:
+        ValueError: Always raises - function is deprecated
     """
-    try:
-        logger.info(f"[create_project] Creating project '{name}' for user {user_id}")
-        
-        # Build args, excluding None values to match Convex optional fields
-        args = {
-            "userId": user_id,
-            "name": name,
-        }
-        
-        # Only include optional fields if they're not None (Convex expects optional fields to be omitted, not null)
-        if description is not None:
-            args["description"] = description
-        if note_ids is not None and len(note_ids) > 0:
-            args["noteIds"] = note_ids
-        if conversation_ids is not None and len(conversation_ids) > 0:
-            args["conversationIds"] = conversation_ids
-        if crystal_ids is not None and len(crystal_ids) > 0:
-            args["crystalIds"] = crystal_ids
-        if shard_ids is not None and len(shard_ids) > 0:
-            args["shardIds"] = shard_ids
-
-        result = await call_convex_api(
-            path="api/projects/create",
-            method="POST",
-            args=args
-        )
-        
-        # Use the centralized response handler to unwrap the nested data properly
-        wrapped_response = unwrap_convex_response(result, context="create_project")
-        
-        if wrapped_response.success:
-            # Extract project_id from the properly unwrapped data
-            data = wrapped_response.data
-            project_id = None
-            
-            if isinstance(data, dict):
-                project_id = data.get('projectId') or data.get('_id')
-            elif isinstance(data, str):
-                project_id = data  # Sometimes the ID is returned directly
-                
-            logger.info(f"[create_project] Success: project_id={project_id}")
-            return format_api_response(
-                success=True,
-                data={'project_id': project_id},
-                error=None
-            )
-        else:
-            return format_api_response(
-                success=False,
-                data=None,
-                error=wrapped_response.error
-            )
-        
-    except Exception as e:
-        logger.error(f"[create_project] Exception: {str(e)}")
-        return format_api_response(success=False, error=f"Failed to create project: {str(e)}")
+    raise ValueError(
+        "create_project is DEPRECATED. Use create_conversation() instead. "
+        "Projects must be created atomically with conversations to ensure complete state. "
+        "See app/convex_toolkit/api/chat_convex.py:create_conversation() for the correct pattern."
+    )
 
 
 async def get_project_by_id(project_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -133,10 +95,15 @@ async def get_project_by_id(project_id: str, user_id: Optional[str] = None) -> O
         
         # Use the centralized response handler to unwrap the nested data properly
         wrapped_response = unwrap_convex_response(result, context="get_project_by_id")
-        return wrapped_response.data if wrapped_response.success else None
+        if wrapped_response.success:
+            logger.info(f"[get_project_by_id] Successfully retrieved project {project_id}, type: {type(wrapped_response.data)}")
+            return wrapped_response.data
+        else:
+            logger.warning(f"[get_project_by_id] Failed to retrieve project {project_id}: {wrapped_response.error}")
+            return None
         
     except Exception as e:
-        logger.error(f"[get_project_by_id] Exception: {str(e)}")
+        logger.error(f"[get_project_by_id] Exception retrieving project {project_id}: {str(e)}", exc_info=True)
         return None
 
 
@@ -152,7 +119,7 @@ async def get_projects_by_user(user_id: str, limit: Optional[int] = 50) -> List[
         List of user's projects
     """
     try:
-        logger.info(f"[get_projects_by_user] Getting projects for user {user_id}")
+        logger.info(f"[get_projects_by_user] Getting projects for user {sanitize_user_id_for_log(user_id)}")
         
         result = await call_convex_api(
             path="api/projects/getByUser",
@@ -217,7 +184,7 @@ async def get_recent_projects(user_id: str, limit: Optional[int] = 10) -> List[D
         List of recent projects
     """
     try:
-        logger.info(f"[get_recent_projects] Getting recent projects for user {user_id}")
+        logger.info(f"[get_recent_projects] Getting recent projects for user {sanitize_user_id_for_log(user_id)}")
         
         result = await call_convex_api(
             path="api/projects/getRecent",
@@ -253,7 +220,7 @@ async def add_content_to_project(
     Args:
         project_id: The project ID
         user_id: The user's ID
-        content_type: Type of content (note, conversation, crystal, shard, analysis)
+        content_type: Type of content (note, conversation, cognitive_field, shard, analysis)
         content_id: The content ID
         
     Returns:
@@ -413,7 +380,11 @@ async def delete_project(project_id: str, user_id: str) -> Dict[str, Any]:
 async def get_or_create_project_for_discovery(
     user_id: str,
     project_name: str,
-    project_description: Optional[str] = None
+    project_description: Optional[str] = None,
+    note_ids: Optional[List[str]] = None,
+    conversation_ids: Optional[List[str]] = None,
+    cognitive_field_ids: Optional[List[str]] = None,
+    shard_ids: Optional[List[str]] = None
 ) -> Dict[str, Any]:
     """
     Get existing project or create new one for discovery.
@@ -423,12 +394,20 @@ async def get_or_create_project_for_discovery(
         user_id: The user's ID
         project_name: Name of the project
         project_description: Optional description
+        note_ids: Optional list of note IDs to attach
+        conversation_ids: Optional list of conversation IDs to attach
+        cognitive_field_ids: Optional list of cognitive field IDs to attach
+        shard_ids: Optional list of shard IDs to attach
         
     Returns:
         Dict with success status and project data
     """
     try:
-        logger.info(f"[get_or_create_project_for_discovery] Getting/creating project '{project_name}' for user {user_id}")
+        logger.info(f"[get_or_create_project_for_discovery] Getting/creating project '{project_name}' for user {sanitize_user_id_for_log(user_id)}")
+        
+        # Log attached items if provided
+        if note_ids or conversation_ids or cognitive_field_ids or shard_ids:
+            logger.info(f"[get_or_create_project_for_discovery] Attaching items: notes={len(note_ids or [])}, convs={len(conversation_ids or [])}, fields={len(cognitive_field_ids or [])}, shards={len(shard_ids or [])}")
         
         # First, try to find existing project by name
         user_projects = await get_projects_by_user(user_id, limit=100)
@@ -455,12 +434,90 @@ async def get_or_create_project_for_discovery(
                 }
             )
         
-        # Create new project
-        logger.info(f"[get_or_create_project_for_discovery] Creating new project")
-        create_result = await create_project(user_id, project_name, project_description)
+        # Create new project atomically with conversation, fingerprint, and cognitive field
+        logger.info(f"[get_or_create_project_for_discovery] Creating new project atomically")
+        from .chat_convex import create_conversation
         
-        if create_result.get('success'):
-            project_id = create_result['data']['project_id']
+        create_result = await create_conversation(
+            user_id=user_id,
+            title=project_name,
+            messages=[]
+        )
+        
+        if create_result.success:
+            # Extract IDs from atomic initialization result
+            data = create_result.data if isinstance(create_result.data, dict) else {}
+            if not data:
+                return format_api_response(
+                    success=False,
+                    error="Invalid response format from conversation creation"
+                )
+            
+            project_id = data.get('projectId')
+            conversation_id = data.get('conversationId')
+            fingerprint_id = data.get('fingerprintId')
+            cognitive_field_id = data.get('cognitiveFieldId')
+            
+            if not project_id:
+                return format_api_response(
+                    success=False,
+                    error="Failed to get project ID from conversation creation"
+                )
+            
+            logger.info(f"[get_or_create_project_for_discovery] Created project {project_id} with conversation {conversation_id}, fingerprint {fingerprint_id}")
+            
+            # Add attached content to project (if provided)
+            if note_ids or conversation_ids or cognitive_field_ids or shard_ids:
+                logger.info(f"[get_or_create_project_for_discovery] Adding attached content to project")
+                # Use the function defined in this same file
+                
+                # Add notes
+                for note_id in (note_ids or []):
+                    try:
+                        await add_content_to_project(
+                            project_id=project_id,
+                            user_id=user_id,
+                            content_type="note",
+                            content_id=note_id
+                        )
+                    except Exception as e:
+                        logger.warning(f"[get_or_create_project_for_discovery] Failed to add note {note_id}: {e}")
+                
+                # Add conversations
+                for conv_id in (conversation_ids or []):
+                    try:
+                        await add_content_to_project(
+                            project_id=project_id,
+                            user_id=user_id,
+                            content_type="conversation",
+                            content_id=conv_id
+                        )
+                    except Exception as e:
+                        logger.warning(f"[get_or_create_project_for_discovery] Failed to add conversation {conv_id}: {e}")
+                
+                # Add cognitive fields (crystals)
+                for field_id in (cognitive_field_ids or []):
+                    try:
+                        await add_content_to_project(
+                            project_id=project_id,
+                            user_id=user_id,
+                            content_type="crystal",
+                            content_id=field_id
+                        )
+                    except Exception as e:
+                        logger.warning(f"[get_or_create_project_for_discovery] Failed to add cognitive field {field_id}: {e}")
+                
+                # Add shards
+                for shard_id in (shard_ids or []):
+                    try:
+                        await add_content_to_project(
+                            project_id=project_id,
+                            user_id=user_id,
+                            content_type="shard",
+                            content_id=shard_id
+                        )
+                    except Exception as e:
+                        logger.warning(f"[get_or_create_project_for_discovery] Failed to add shard {shard_id}: {e}")
             
             # Get the full project data
             project_data = await get_project_by_id(project_id, user_id)
@@ -474,7 +531,10 @@ async def get_or_create_project_for_discovery(
                 }
             )
         else:
-            return create_result
+            return format_api_response(
+                success=False,
+                error=create_result.error or "Failed to create conversation"
+            )
         
     except Exception as e:
         logger.error(f"[get_or_create_project_for_discovery] Exception: {str(e)}")

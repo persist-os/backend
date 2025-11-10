@@ -28,8 +28,7 @@ logger = logging.getLogger(__name__)
 JOB_TIMEOUTS = {
     # Crystal Dam & Intelligence Jobs (can process large batches)
     JobType.SHARD_EXTRACTION.value: 900,      # 15 minutes (batch processing)
-    JobType.CRYSTAL_FORMATION.value: 600,     # 10 minutes (LLM synthesis)
-    
+    JobType.COGNITIVE_FIELD_FORMATION.value: 600,     # 10 minutes (LLM synthesis)
     # Import Jobs (process potentially large datasets)
     JobType.CHATGPT_IMPORT.value: 300,        # 5 minutes (streaming, no large batches)
     
@@ -44,7 +43,11 @@ JOB_TIMEOUTS = {
     # Widget Jobs (long-running AI agents)
     "widget_execution": 1200,                  # 20 minutes (research, analysis)
     "widget_research": 900,                    # 15 minutes
-    "widget_analysis": 900,                    # 15 minutes
+    "widget_analysis": 900,                   # 15 minutes
+    
+    # Chaos Generation Jobs (LLM generation with multiple arms)
+    JobType.CHAOS_GENERATION.value: 300,      # 5 minutes (LLM generation with multiple arms)
+    JobType.COGNITIVE_FIELD_MERGE.value: 300,  # 5 minutes (usage-based merge evaluation)
     
     # Default for unknown job types
     "default": 600,                            # 10 minutes
@@ -124,22 +127,8 @@ class AsyncWorker:
         user_id = job['user_id']
         payload = job['payload']
         
-        # Check if job has a delay (process_after timestamp)
-        process_after = job.get('process_after')
-        if process_after:
-            import time
-            process_after_time = float(process_after)
-            current_time = time.time()
-            
-            if current_time < process_after_time:
-                # Too early - reject job to retry later
-                wait_time = process_after_time - current_time
-                logger.info(
-                    f"[WORKER-{self.worker_id}] Job {job_id} not ready yet "
-                    f"(wait {wait_time:.1f}s), rejecting for retry"
-                )
-                await self.queue.reject_job(redis_message_id)
-                return
+        # No delay checking needed - delayed jobs are handled by the scheduler
+        # and only ready jobs reach the main stream
         
         logger.info(f"[WORKER-{self.worker_id}] Executing {job_type} job {job_id}")
         start_time = datetime.now()
@@ -350,4 +339,3 @@ def get_worker_pool() -> WorkerPool:
     if _worker_pool is None:
         _worker_pool = WorkerPool(num_workers=3)
     return _worker_pool
-

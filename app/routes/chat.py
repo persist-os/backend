@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from typing import List, Dict, Any, Optional
 import logging
+import json
 
 from app.agents.chat_engine.services.chat_api_service import chat_api_service
 from app.utility.log_sanitizer import sanitize_user_id_for_log
@@ -31,8 +32,8 @@ class ChatRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=10000)
     
     # Optional parameters
+    is_first_message: bool = Field(default=False)
     session_id: Optional[str] = None
-    is_first_message: bool = Field(default=True)
     store_conversation: bool = Field(default=True)
     
     # Context parameters
@@ -99,6 +100,68 @@ async def send_message(request: ChatRequest, http_request: Request):
             "status": "error",
             "error": str(e)
         }
+
+
+@router.post("/stream")
+async def stream_message(request: ChatRequest, http_request: Request):
+    """
+    🎯 STREAMING CHAT ENDPOINT (Real-time SSE)
+    
+    Returns Server-Sent Events (SSE) stream with real-time response chunks.
+    Uses Agno's native streaming capabilities (agent.arun(stream=True)).
+    
+    Event format:
+    - data: {"type": "content", "data": "chunk text"}
+    - data: {"type": "complete", "data": {"session_id": "...", "metadata": {...}}}
+    - data: {"type": "error", "data": "error message"}
+    """
+    from fastapi.responses import StreamingResponse
+    
+    try:
+        user_hash = sanitize_user_id_for_log(request.user_id)
+        logger.info(f"Processing streaming chat request (user_hash: {user_hash}, query_length: {len(request.query)})")
+        
+        # Convert simple request to comprehensive ChatRequestModel
+        comprehensive_request = ChatRequestModel(
+            user_id=request.user_id,
+            query=request.query,
+            session_id=request.session_id,
+            is_first_message=request.is_first_message,
+            notepad_context=request.notepad_context,
+            content_context=request.content_context or {},
+            vector_search_metadata=request.vector_search_metadata or {},
+            file_attachments=request.file_attachments,
+            project_id=request.project_id,
+            widget_id=request.widget_id,
+            widget_output_id=request.widget_output_id,
+            conversation_type=request.conversation_type
+        )
+        
+        # Delegate to comprehensive chat API service (streaming version)
+        stream_generator = chat_api_service.handle_chat_request_stream(comprehensive_request, http_request)
+        
+        # Return SSE stream
+        return StreamingResponse(
+            stream_generator,
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no"
+            }
+        )
+        
+    except Exception as e:
+        user_hash = sanitize_user_id_for_log(request.user_id)
+        error_message = str(e)
+        logger.error(f"Streaming chat processing failed (user_hash: {user_hash}): {error_message}")
+        
+        # Return error as SSE event
+        async def error_stream():
+            error_data = json.dumps({"type": "error", "data": error_message})
+            yield f"data: {error_data}\n\n"
+        
+        return StreamingResponse(error_stream(), media_type="text/event-stream")
 
 
 @router.get("/health")

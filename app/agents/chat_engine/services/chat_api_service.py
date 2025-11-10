@@ -12,16 +12,13 @@ from fastapi import Request, HTTPException, status
 
 logger = logging.getLogger(__name__)
 from app.models.chat_models import (
-    ChatRequest, IntentAnalysisRequest, IntentAnalysisResponse, 
-    GradeContextRequest, GradeContextResponse
+    ChatRequest, IntentAnalysisRequest, IntentAnalysisResponse
 )
 from app.auth.auth_service import auth_service
-from app.convex_toolkit.api.chat_convex import test_get_conversation_by_id
+from app.convex_toolkit.api.chat_convex import get_conversation_by_id
 from app.agents.chat_engine.services.intent_analysis_service import intent_analysis_service
-from app.agents.chat_engine.services.context_grading_service import context_grading_service
 from app.agents.chat_engine.chat_utilities.chat_request_builder import ChatRequestBuilder
 from app.agents.chat_engine.chat_orchestrator import ChatOrchestrator
-from app.agents.persona_crystallization.crystal_dam.crystal_dam import add_chat_content
 from app.utility.log_sanitizer import log_request_metadata, sanitize_user_id_for_log
 
 
@@ -30,7 +27,6 @@ class ChatAPIService:
     
     def __init__(self):
         self.intent_service = intent_analysis_service
-        self.grading_service = context_grading_service
         self.request_builder = ChatRequestBuilder()
         self.chat_orchestrator = ChatOrchestrator()
     
@@ -118,24 +114,6 @@ class ChatAPIService:
         # Delegate to business logic service
         return await self.intent_service.analyze_query_intent(request)
     
-    async def handle_context_grading(self, request: GradeContextRequest, http_request: Request) -> GradeContextResponse:
-        """
-        Handle context grading request with authentication and validation.
-        
-        Args:
-            request: The context grading request
-            http_request: The FastAPI request object
-            
-        Returns:
-            GradeContextResponse
-        """
-        # Normalize identity once and authenticate
-        request.user_id = self.get_user_id_str(request)
-        await self.authenticate_and_authorize(http_request, request.user_id)
-        
-        # Delegate to business logic service
-        return await self.grading_service.grade_context_relevance(request)
-    
     async def handle_chat_request(self, request: ChatRequest, http_request: Request) -> Dict[str, Any]:
         """
         Handle main chat request with authentication, validation, and processing.
@@ -152,16 +130,6 @@ class ChatAPIService:
             request.user_id = self.get_user_id_str(request)
             await self.authenticate_and_authorize(http_request, request.user_id)
             
-            # Log sanitized request metadata
-            log_entry = log_request_metadata(
-                component="ChatAPIService",
-                event="chat_request",
-                user_id=request.user_id,
-                has_session=bool(getattr(request, 'session_id', None)),
-                query_length=len(request.query) if request.query else 0
-            )
-            print(log_entry)
-            
             # Build and validate the request using the modular approach
             built_request = await self.request_builder.build_chat_request(request, http_request)
             
@@ -175,62 +143,78 @@ class ChatAPIService:
             # Process the chat request using the orchestrator
             result = await self.chat_orchestrator.process_chat_request(request)
             
-            # Format the conversation with both user message and assistant response
-            conversation_text = f"""User: {request.query}
-
-Assistant: {result.get('response')}"""
-            
-            # Add the complete conversation to the crystal dam (fire-and-forget to avoid blocking response)
-            conversation_id = result.get('session_id') or request.session_id
-            asyncio.create_task(add_chat_content(
-                request.user_id, 
-                conversation_text, 
-                conversation_id,
-                project_id=request.project_id,
-                widget_id=request.widget_id
-            ))
-            
             # Generate embedding for the conversation (fire-and-forget)
             try:
                 from app.agents.shared_services.embedding_service import generate_content_embedding
                 
                 conversation_id = result.get('session_id') or request.session_id
-                user_hash = sanitize_user_id_for_log(request.user_id)
-                logger.info(f"🚀 [CHAT SERVICE] Triggering embedding generation (user_hash: {user_hash})")
-                logger.info(f"   💬 Conversation length: {len(conversation_text)} chars")
+                
+                # Format the conversation for embedding generation
+                conversation_text = f"""User: {request.query}
+
+Assistant: {result.get('response')}"""
                 
                 asyncio.create_task(generate_content_embedding(
                     user_id=request.user_id,
-                    content_id=f"conversations:{conversation_id}",
+                    content_id=conversation_id,
                     content_type="conversation",
                     title=f"Conversation {conversation_id[:8]}" if conversation_id else "New Conversation",
                     content=conversation_text,
                     store_in_db=True
                 ))
-                logger.info(f"✅ [CHAT SERVICE] Successfully triggered embedding task (user_hash: {user_hash})")
             except Exception as embed_error:
-                logger.warning(f"⚠️  [CHAT SERVICE] Failed to trigger embedding: {embed_error}")
+                logger.warning(f"[ChatAPIService] Failed to trigger embedding: {embed_error}")
                 # Don't fail the request if embedding fails
             
-            # Reduced logging noise; one success marker
-            log_entry = log_request_metadata(
-                component="ChatAPIService",
-                event="chat_processed",
-                user_id=request.user_id
-            )
-            print(log_entry)
             return result
 
         except Exception as e:
-            print(f"[ChatAPIService] Error processing request: {e}")
-            import traceback
-            traceback.print_exc()
+            logger.error(f"[ChatAPIService] Error processing request: {e}", exc_info=True)
             return {
                 "response": "Something went wrong. Please try again later.", 
                 "status": "error",
                 "session_id": getattr(request, 'session_id', None),
                 "error": str(e)
             }
+    
+    async def handle_chat_request_stream(self, request: ChatRequest, http_request: Request):
+        """
+        Handle streaming chat request with authentication, validation, and real-time response streaming.
+        
+        Args:
+            request: The chat request
+            http_request: The FastAPI request object
+            
+        Yields:
+            SSE-formatted chunks: data: {json}\n\n
+        """
+        import json
+        
+        try:
+            # Normalize identity once and authenticate
+            request.user_id = self.get_user_id_str(request)
+            await self.authenticate_and_authorize(http_request, request.user_id)
+            
+            # Build and validate the request using the modular approach
+            built_request = await self.request_builder.build_chat_request(request, http_request)
+            
+            # Check if validation failed
+            if isinstance(built_request, dict) and built_request.get("status") == "error":
+                error_data = json.dumps({"type": "error", "data": built_request.get("error", "Validation failed")})
+                yield f"data: {error_data}\n\n"
+                return
+            
+            # Use the validated request
+            request = built_request
+            
+            # Stream the chat response using the orchestrator
+            async for chunk in self.chat_orchestrator.process_chat_request_stream(request):
+                yield chunk
+
+        except Exception as e:
+            logger.error(f"[ChatAPIService] Error processing streaming request: {e}", exc_info=True)
+            error_data = json.dumps({"type": "error", "data": str(e)})
+            yield f"data: {error_data}\n\n"
     
     async def handle_test_conversation_loading(self, conversation_id: str, http_request: Request) -> Dict[str, Any]:
         """
@@ -250,13 +234,19 @@ Assistant: {result.get('response')}"""
             else:
                 user_id = await auth_service.authenticate_request(http_request)
             
-            # Test conversation loading
-            debug_info = await test_get_conversation_by_id(user_id, conversation_id)
+            # Get conversation (replaced test function with production function)
+            conversation_response = await get_conversation_by_id(user_id, conversation_id)
             
-            return {
-                "status": "success",
-                "debug_info": debug_info
-            }
+            if conversation_response.success:
+                return {
+                    "status": "success",
+                    "conversation": conversation_response.data
+                }
+            else:
+                return {
+                    "status": "error",
+                    "error": conversation_response.error
+                }
             
         except Exception as e:
             return {

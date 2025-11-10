@@ -1,0 +1,1 @@
+Analyzes assignment context and outputs structured JSON decisions (OrchestratorDecision schema). Runs asynchronously in background after chat responds. Service layer executes widget creation/updates programmatically based on decisions.

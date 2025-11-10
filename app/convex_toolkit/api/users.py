@@ -1,6 +1,7 @@
 from typing import Dict, Any, Optional, List
 from .base import call_convex_api
 import logging
+from app.utility.log_sanitizer import sanitize_user_id_for_log
 
 logger = logging.getLogger(__name__)
 import asyncio
@@ -18,7 +19,7 @@ async def get_user_by_id(user_id: str) -> Dict[str, Any]:
     Get a user by their ID from the Convex backend.
     """
     path = f"api/users/{user_id}"
-    print(f"Fetching user data from Convex for user_id: {user_id}")
+    logger.debug(f"Fetching user data from Convex for user_id: {sanitize_user_id_for_log(user_id)}")
     return await call_convex_api(path, method="GET")
 
 
