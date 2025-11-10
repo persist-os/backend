@@ -363,9 +363,12 @@ class CrystalDam:
                 
                 try:
                     # Enqueue to job queue for async processing
+                    # DEPRIORITIZED: Crystal dam updates are background work
+                    from app.background_jobs.types.job_types import JobPriority
                     job_id = await trigger_shard_extraction(
                         user_id=user_id,
                         batch_content=batch_content,
+                        priority=JobPriority.LOW,  # DEPRIORITIZED: Crystal dam updates are background work
                         validate_convex_ids=True
                     )
                     

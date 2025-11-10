@@ -1073,7 +1073,9 @@ Your entire output is posted to chat as your progress update.
                 shards=shards or [],
                 stardust=stardust or [],
                 existing_field=existing_field,
-                force_all_layers=force_all_layers
+                force_all_layers=force_all_layers,
+                conversation_id=conversation_id,
+                project_id=project_id
             )
             
             if formation_result.success:

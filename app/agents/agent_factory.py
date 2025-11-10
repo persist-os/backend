@@ -42,6 +42,7 @@ from app.agents.agent_utils import (
 from app.agents.agent_builder import build_agent_kwargs
 from app.models.agent_invocation_models import AgentInvocationConfig, AgentInvocationResult, ContextProfile
 from app.agents.model_providers import ProviderConfig
+from app.utility.async_resource_manager import get_shutdown_manager
 
 logger = logging.getLogger(__name__)
 
@@ -438,6 +439,15 @@ async def run_agent(
         return result
         
     except Exception as primary_error:
+        # Check if system is shutting down - don't attempt fallbacks
+        shutdown_manager = get_shutdown_manager()
+        if shutdown_manager._is_shutting_down:
+            logger.warning(
+                f"[AgentFactory] System is shutting down, skipping fallback chain for "
+                f"{agent_config.provider}/{agent_config.model_id}"
+            )
+            raise primary_error
+        
         # Get multi-level fallback chain for provider
         fallback_chain = _get_fallback_chain(agent_config.provider)
         last_error = primary_error
@@ -449,6 +459,13 @@ async def run_agent(
         
         # Try each fallback provider in sequence
         for fallback_index, fallback_config in enumerate(fallback_chain):
+            # Check shutdown state before each fallback attempt
+            if shutdown_manager._is_shutting_down:
+                logger.warning(
+                    f"[AgentFactory] Shutdown detected during fallback {fallback_index + 1}, aborting chain"
+                )
+                break
+            
             fallback_provider = fallback_config["provider"]
             fallback_model_id = fallback_config["model_id"]
             
