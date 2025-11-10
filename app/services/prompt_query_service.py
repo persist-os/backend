@@ -481,9 +481,13 @@ class PromptQueryService:
         
         # Try cache first
         try:
+            from app.rate_limiter.redis_client import execute_with_retry
             redis_client = await get_redis_client()
             if redis_client:
-                cached = await redis_client.get(cache_key)
+                cached = await execute_with_retry(
+                    lambda client: client.get(cache_key),
+                    client=redis_client
+                )
                 if cached:
                     blocks_data = json.loads(cached)
                     blocks = [PromptBlock(**b) for b in blocks_data]
@@ -499,13 +503,13 @@ class PromptQueryService:
         # Cache for next time
         if response.success and response.data:
             try:
+                from app.rate_limiter.redis_client import execute_with_retry
                 redis_client = await get_redis_client()
                 if redis_client:
                     blocks_json = json.dumps([b.model_dump() for b in response.data])
-                    await redis_client.setex(
-                        cache_key,
-                        self.PLATFORM_BLOCKS_TTL,
-                        blocks_json
+                    await execute_with_retry(
+                        lambda client: client.setex(cache_key, self.PLATFORM_BLOCKS_TTL, blocks_json),
+                        client=redis_client
                     )
             except Exception as e:
                 logger.warning(f"[PromptQuery] Cache write failed: {e}")

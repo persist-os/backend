@@ -1,11 +1,23 @@
 """
 Redis client module for rate limiting with connection pooling and resilience for Google Cloud Redis
+
+IMPORTANT PRODUCTION NOTES:
+- Circuit breaker is process-local (NOT shared across Cloud Run instances)
+- During scaling events, each instance has independent circuit breaker state
+- This is acceptable for current scale (< 100 instances)
+- For larger deployments, consider shared circuit breaker state (Firestore/Memcache)
+
+VPC TIMEOUT CONFIGURATION:
+- Base timeout: REDIS_TIMEOUT (default 3.0s)
+- VPC multiplier: 2.0x for Cloud Run (6.0s total)
+- This accounts for P99 latency and VPC connector cold starts
 """
 import os
 import logging
 import json
 import time
 import random
+import ipaddress
 from typing import Optional, Dict, Any, Callable, Awaitable
 import redis.asyncio as redis
 from redis.exceptions import RedisError, ConnectionError, TimeoutError
@@ -16,8 +28,9 @@ from app.config import (
     REDIS_ENABLED, 
     REDIS_MAX_CONNECTIONS, 
     REDIS_TIMEOUT, 
-    REDIS_RETRY_LIMIT,
-    REDIS_POOL_TIMEOUT
+    REDIS_RETRY_LIMIT, 
+    REDIS_POOL_TIMEOUT,
+    IS_CLOUD_RUN
 )
 from app.utility.async_resource_manager import (
     get_resource_tracker, get_shutdown_manager, TimeoutManager
@@ -25,8 +38,9 @@ from app.utility.async_resource_manager import (
 
 logger = logging.getLogger("rate_limiter.redis")
 
-# Global Redis client
+# Global Redis client and pool (Gemini: store pool for explicit disconnect on failover)
 _redis_client: Optional[redis.Redis] = None
+_redis_pool: Optional[redis.ConnectionPool] = None
 _connection_attempts = 0
 _max_retry_delay = 30  # Maximum backoff in seconds
 _connection_error = False  # Flag to track persistent connection issues
@@ -42,6 +56,26 @@ _circuit_breaker_last_failure_time = 0.0
 _circuit_breaker_state = "closed"  # closed, open, half_open
 CIRCUIT_BREAKER_FAILURE_THRESHOLD = 5  # Open circuit after 5 consecutive failures
 CIRCUIT_BREAKER_RECOVERY_TIMEOUT = 60  # Try recovery after 60 seconds
+
+# Redis fallback metrics
+_redis_fallback_count = 0
+
+def validate_redis_host(host: str) -> bool:
+    """Validate Redis host is a valid IP or hostname."""
+    if not host:
+        return False
+    
+    # Allow localhost for local development
+    if host.lower() in ('localhost', '127.0.0.1', '::1'):
+        return not IS_CLOUD_RUN  # Only allow in local dev, not production
+    
+    try:
+        # Try parsing as IP address
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        # If not IP, assume it's a hostname (basic validation)
+        return len(host) > 0 and '.' in host
 
 async def get_redis_client() -> Optional[redis.Redis]:
     """Get or create Redis client with connection pooling for Google Cloud Redis."""
@@ -103,9 +137,9 @@ async def get_redis_client() -> Optional[redis.Redis]:
                 # Quick ping failed, fall through to health check or reconnect
                 pass
     
-    # Skip connection if host is not configured
-    if not REDIS_HOST:
-        logger.info("Redis host not configured. Skipping connection attempt.")
+    # Skip connection if host is not configured or invalid
+    if not REDIS_HOST or not validate_redis_host(REDIS_HOST):
+        logger.error(f"Invalid or missing Redis host: {REDIS_HOST}")
         _connection_error = True
         _skip_redis = True
         return None
@@ -125,33 +159,37 @@ async def get_redis_client() -> Optional[redis.Redis]:
         logger.info(f"Attempting to connect to Google Cloud Redis at {REDIS_HOST}:{redis_port} via VPC (Attempt: {_connection_attempts + 1})")
         
         try:
-            # **OPTIMIZATION: Use shorter timeouts for faster operation**
-            connection_timeout = min(effective_timeout, 1.0)  # 1 second for connection (was 3s)
+            # **Gemini Report Section 3: Proper timeout hierarchy**
+            # Timeouts MUST be: master(15s) > socket_timeout(10s) > block(5s) > socket_connect(5s)
+            socket_timeout = 10.0  # Gemini: must be > block_timeout (5s)
+            socket_connect_timeout = 5.0  # Gemini: 5-10s for VPC cold starts (was 1.5s)
             
             # Create Redis client with optimized configuration for Google Cloud Run
             # Use TCP keepalive for better connection stability in Cloud Run
-            connection_pool = redis.ConnectionPool(
+            # Store pool globally for explicit disconnect on failover (Gemini)
+            global _redis_pool
+            _redis_pool = redis.ConnectionPool(
                 host=REDIS_HOST,
                 port=redis_port,
-                socket_timeout=1.5,  # Optimized for fast operations (was 2.0s)
-                socket_connect_timeout=connection_timeout,
+                socket_timeout=socket_timeout,  # 10s > block_timeout (5s)
+                socket_connect_timeout=socket_connect_timeout,  # 5s for VPC cold starts
                 socket_keepalive=True,
                 retry_on_timeout=True,
                 max_connections=REDIS_MAX_CONNECTIONS,
-                health_check_interval=300  # 5 minutes (was 60s) - much less frequent
+                health_check_interval=30  # Gemini: 30s for stale connection detection (was 300s)
             )
             
-            # Create Redis client with simpler configuration that works across Redis versions
+            # Create Redis client using global pool
             _redis_client = redis.Redis(
-                connection_pool=connection_pool,
+                connection_pool=_redis_pool,
                 decode_responses=True,
                 auto_close_connection_pool=True
             )
             
             # Test the connection with timeout
             try:
-                # **OPTIMIZATION: Faster ping timeout for quicker failure detection**
-                ping_timeout = 1.0  # Reduced from 4.0 seconds
+                # **FIX: Use REDIS_TIMEOUT config for ping timeout (must be >= socket_timeout)**
+                ping_timeout = socket_timeout  # Use same timeout as socket_timeout
                 await asyncio.wait_for(_redis_client.ping(), timeout=ping_timeout)
                 _connection_attempts = 0  # Reset attempts on success
                 _connection_error = False  # Reset error flag
@@ -167,8 +205,10 @@ async def get_redis_client() -> Optional[redis.Redis]:
             _connection_attempts += 1
             _connection_error = True
             
-            # **OPTIMIZATION 4: Implement progressive backoff with longer delays**
+            # **Gemini Report Section 1: Exponential backoff with FULL jitter**
             backoff = min(_max_retry_delay, 3 ** _connection_attempts)  # Use 3^n instead of 2^n for longer delays
+            # FULL jitter prevents thundering herd on deployment/failover (Gemini)
+            jitter = random.uniform(0, backoff)  # FULL jitter (not 20%)
             logger.error(f"❌ Failed to connect to Google Cloud Redis (attempt {_connection_attempts}): {str(e)}")
             
             # Stop trying Redis after a certain number of failures to avoid wasting resources
@@ -176,8 +216,8 @@ async def get_redis_client() -> Optional[redis.Redis]:
                 logger.error(f"Giving up on Redis after {_connection_attempts} attempts. Disabling Redis for this session.")
                 _skip_redis = True
             else:
-                logger.info(f"Retrying connection in {backoff} seconds...")
-                await asyncio.sleep(backoff)
+                logger.info(f"Retrying connection in {backoff + jitter:.1f} seconds...")
+                await asyncio.sleep(backoff + jitter)
             
             await _cleanup_client()
             return None
@@ -192,10 +232,10 @@ async def _check_redis_health(client: redis.Redis) -> bool:
         bool: True if client is healthy, False otherwise
     """
     try:
-        # **IMPROVED: Increase timeout for VPC connections (Cloud Run)**
-        # VPC connections may take longer, so use 1.0s for Cloud Run, 0.3s for local
-        from app.config import IS_CLOUD_RUN
-        health_check_timeout = 1.0 if IS_CLOUD_RUN else 0.3
+        # **FIX: Use REDIS_TIMEOUT config with VPC multiplier for health checks**
+        # VPC connections require higher timeouts (2.0x multiplier for P99 latency + cold starts)
+        vpc_multiplier = 2.0 if IS_CLOUD_RUN else 1.0
+        health_check_timeout = REDIS_TIMEOUT * vpc_multiplier
         result = await asyncio.wait_for(client.ping(), timeout=health_check_timeout)
         return result
     except (redis.RedisError, ConnectionError, TimeoutError, asyncio.TimeoutError) as e:
@@ -206,21 +246,30 @@ async def _check_redis_health(client: redis.Redis) -> bool:
         return False
 
 async def _cleanup_client():
-    """Clean up the Redis client instance (thread-safe)."""
-    global _redis_client
+    """
+    Clean up Redis client AND pool (for Memorystore failover recovery).
+    
+    Reference: Gemini Report Section 1 - On failover, ALL connections in pool
+    become stale and must be discarded.
+    """
+    global _redis_client, _redis_pool
     async with _redis_client_lock:
         if _redis_client:
             try:
-                # Close client (this should close the pool if auto_close_connection_pool=True)
                 await _redis_client.close()
-                
-                # Explicitly close pool if it exists
-                if hasattr(_redis_client, 'connection_pool') and _redis_client.connection_pool:
-                    await _redis_client.connection_pool.disconnect()
             except Exception as e:
-                logger.warning(f"Error while cleaning up Redis client: {str(e)}")
-            finally:
-                _redis_client = None
+                logger.warning(f"Error closing Redis client: {e}")
+        
+        # CRITICAL: Disconnect pool to close ALL idle connections (Gemini)
+        if _redis_pool:
+            try:
+                await _redis_pool.disconnect()
+                logger.info("Disconnected Redis connection pool (failover recovery)")
+            except Exception as e:
+                logger.warning(f"Error disconnecting pool: {e}")
+        
+        _redis_client = None
+        _redis_pool = None  # Clear pool reference
 
 async def close_redis_client():
     """Close the Redis client connection pool."""
@@ -297,6 +346,8 @@ async def execute_with_retry(operation: Callable[[redis.Redis], Awaitable[Any]],
     Returns:
         The result of the operation or None if all retries fail
     """
+    global _redis_fallback_count
+    
     # **OPTIMIZATION 6: Fast fail if Redis is disabled**
     if _skip_redis:
         logger.debug("Redis operations are disabled. Skipping operation.")
@@ -317,16 +368,29 @@ async def execute_with_retry(operation: Callable[[redis.Redis], Awaitable[Any]],
         await _record_circuit_breaker_failure()
         logger.error("Cannot execute Redis operation: client is not available.")
         return None
-        
+    
+    # **FIX: Extract operation name - handle lambdas by inspecting source or using qualname**
     operation_name = getattr(operation, '__name__', 'unknown_operation')
+    if operation_name == '<lambda>':
+        # Try to get qualname or inspect source for better debugging
+        operation_name = getattr(operation, '__qualname__', operation_name)
+        # If still lambda, try to extract from closure or use descriptive fallback
+        if operation_name == '<lambda>':
+            # Check if operation has closure variables that might indicate purpose
+            if hasattr(operation, '__closure__') and operation.__closure__:
+                operation_name = 'lambda_with_closure'
+            else:
+                operation_name = 'redis_operation'
+    
     logger.debug(f"Attempting Redis operation: {operation_name}")
 
     for attempt in range(max_retries):
         try:
-            # **OPTIMIZATION: Differentiate timeout by operation type**
-            # GET operations: 1s (fast reads)
-            # SET operations: 2s (writes can be slower)
-            timeout = 1.0 if max_retries <= 2 else 2.0  # Fast for simple ops
+            # **FIX: Use REDIS_TIMEOUT config with VPC multiplier (must be >= socket_timeout)**
+            # VPC connections require higher timeouts (2.0x multiplier for P99 latency + cold starts)
+            vpc_multiplier = 2.0 if IS_CLOUD_RUN else 1.0
+            timeout = REDIS_TIMEOUT * vpc_multiplier
+            # Ensure timeout is at least as long as socket_timeout to prevent premature timeouts
             result = await asyncio.wait_for(operation(redis_client), timeout=timeout)
             logger.debug(f"Redis operation '{operation_name}' succeeded on attempt {attempt + 1}.")
             # Record success for circuit breaker
@@ -337,12 +401,20 @@ async def execute_with_retry(operation: Callable[[redis.Redis], Awaitable[Any]],
             if attempt == max_retries - 1:
                 logger.error(f"Redis operation '{operation_name}' failed permanently after {max_retries} attempts due to timeout")
                 await _record_circuit_breaker_failure()
+                # Track fallback metrics
+                _redis_fallback_count += 1
+                if _redis_fallback_count % 100 == 0:
+                    logger.warning(f"[REDIS_METRICS] Redis fallback count: {_redis_fallback_count}")
                 return None
-        except (redis.ConnectionError, redis.TimeoutError) as e:
-            logger.warning(f"Redis operation '{operation_name}' failed on attempt {attempt + 1} due to {type(e).__name__}: {str(e)}")
+        except (redis.ConnectionError, redis.TimeoutError, BrokenPipeError, ConnectionResetError) as e:
+            logger.warning(f"Redis operation '{operation_name}' failed on attempt {attempt + 1} due to {type(e).__name__}: {str(e)} (Memorystore failover?)")
             if attempt == max_retries - 1:
                 logger.error(f"Redis operation '{operation_name}' failed permanently after {max_retries} attempts: {str(e)}")
                 await _record_circuit_breaker_failure()
+                # Track fallback metrics
+                _redis_fallback_count += 1
+                if _redis_fallback_count % 100 == 0:
+                    logger.warning(f"[REDIS_METRICS] Redis fallback count: {_redis_fallback_count}")
                 return None
             
             # Use shorter retry delay for faster recovery

@@ -14,6 +14,7 @@ import redis.asyncio as redis
 from app.subscription.usage.stripe_usage import report_usage
 from app.config import REDIS_HOST, REDIS_PORT, REDIS_ENABLED
 from app.utility.async_resource_manager import TimeoutManager, managed_redis_client
+from app.rate_limiter.redis_client import execute_with_retry
 
 logger = logging.getLogger("stripe_usage_retry")
 
@@ -25,14 +26,20 @@ async def enqueue_failed_usage(redis_client: redis.Redis, usage_event: Dict[str,
     """
     Add a failed Stripe usage event to the Redis retry queue.
     """
-    await redis_client.rpush(RETRY_QUEUE_KEY, json.dumps(usage_event))
+    await execute_with_retry(
+        lambda client: client.rpush(RETRY_QUEUE_KEY, json.dumps(usage_event)),
+        client=redis_client
+    )
     logger.info(f"Enqueued failed Stripe usage event for retry: {usage_event}")
 
 async def dequeue_usage_event(redis_client: redis.Redis):
     """
     Pop a usage event from the queue (FIFO).
     """
-    event = await redis_client.lpop(RETRY_QUEUE_KEY)
+    event = await execute_with_retry(
+        lambda client: client.lpop(RETRY_QUEUE_KEY),
+        client=redis_client
+    )
     return json.loads(event) if event else None
 
 async def stripe_usage_retry_worker(redis_client: redis.Redis, shutdown_event: asyncio.Event = None):
@@ -105,4 +112,8 @@ async def stripe_usage_retry_worker(redis_client: redis.Redis, shutdown_event: a
             break
 
 async def get_retry_queue_length(redis_client: redis.Redis) -> int:
-    return await redis_client.llen(RETRY_QUEUE_KEY)
+    result = await execute_with_retry(
+        lambda client: client.llen(RETRY_QUEUE_KEY),
+        client=redis_client
+    )
+    return result or 0
