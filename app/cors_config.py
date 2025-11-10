@@ -24,10 +24,13 @@ CORS_ALLOWED_ORIGINS = [
     "http://backend.hicontent.co", 
     "backend.hicontent.co",
     
-    # Frontend Domains
+    # Frontend Domains (Production)
     "https://www.heycontent.co", "http://www.heycontent.co",
     "https://www.heycontext.co", "http://www.heycontext.co",
     "https://heycontext.co", "http://heycontext.co",
+    
+    # Frontend Domains (Staging/Preview - Vercel)
+    "https://heycontent-web-git-dev-divertissement-ai.vercel.app",
 ]
 
 # Allowed methods (standard REST + OPTIONS for preflight)
