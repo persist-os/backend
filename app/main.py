@@ -4,6 +4,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.middleware.httpsredirect import HTTPSRedirectMiddleware
 from fastapi.security import HTTPBearer, APIKeyHeader, HTTPAuthorizationCredentials
 import os
+import sys
 import queue
 import logging
 import asyncio
@@ -102,6 +103,39 @@ def setup_stack_trace_handler():
     except Exception as e:
         logger.error(f"[STARTUP] Failed to setup signal handler: {e}")
 
+def setup_shutdown_handler():
+    """
+    Register SIGTERM/SIGINT handlers for graceful Cloud Run shutdown.
+    
+    Cloud Run sends SIGTERM before killing the container.
+    We need to cleanup resources (aiohttp sessions, Redis, etc.) before exit.
+    """
+    from app.utility.async_resource_manager import get_shutdown_manager
+    
+    def handle_shutdown_signal(sig, frame):
+        """Handle SIGTERM/SIGINT gracefully."""
+        logger.warning(f"Received shutdown signal {sig}, initiating graceful shutdown...")
+        shutdown_manager = get_shutdown_manager()
+        
+        # Create a new event loop if needed (signal handlers run outside async context)
+        try:
+            loop = asyncio.get_event_loop()
+        except RuntimeError:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+        
+        # Run shutdown coroutine
+        loop.run_until_complete(shutdown_manager.shutdown(timeout=10.0))
+        logger.info("Graceful shutdown complete, exiting...")
+        sys.exit(0)
+    
+    try:
+        signal.signal(signal.SIGTERM, handle_shutdown_signal)
+        signal.signal(signal.SIGINT, handle_shutdown_signal)
+        logger.info(f"[STARTUP] Shutdown handlers registered for SIGTERM/SIGINT")
+    except Exception as e:
+        logger.error(f"[STARTUP] Failed to setup shutdown handlers: {e}")
+
 # --- FastAPI Initialization ---
 async def lifespan(app: FastAPI):
     # Initialize application resources
@@ -109,11 +143,16 @@ async def lifespan(app: FastAPI):
     
     # Register shutdown callback for the app's HTTP client
     shutdown_manager = get_shutdown_manager()
-    shutdown_manager.register_shutdown_callback(lambda: app.state.async_client.aclose())
     
-    # Register shutdown callback for embedding service
-    from app.agents.shared_services.embedding_service import embedding_service
-    shutdown_manager.register_shutdown_callback(lambda: embedding_service.cleanup())
+    async def cleanup_http_client():
+        await app.state.async_client.aclose()
+    
+    async def cleanup_embedding_service():
+        from app.agents.shared_services.embedding_service import embedding_service
+        await embedding_service.cleanup()
+    
+    shutdown_manager.register_shutdown_callback(cleanup_http_client)
+    shutdown_manager.register_shutdown_callback(cleanup_embedding_service)
     
     # Clean up old session files on startup
     try:
@@ -124,6 +163,9 @@ async def lifespan(app: FastAPI):
     
     # Setup stack trace dump handler for debugging hangs
     setup_stack_trace_handler()
+    
+    # Setup graceful shutdown handlers for Cloud Run
+    setup_shutdown_handler()
     
     # === SYNC SUBSCRIPTION PLANS TO CONVEX ===
     logger.info("[STARTUP] Syncing subscription plans to Convex")
