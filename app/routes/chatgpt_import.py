@@ -23,6 +23,7 @@ from app.convex_toolkit.convex_response_handler import unwrap_convex_response
 from app.utility.log_sanitizer import sanitize_user_id_for_log
 from app.rate_limiter.redis_client import get_redis_client
 import json
+from fastapi.responses import JSONResponse
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -142,6 +143,22 @@ async def get_upload_url(http_request: Request):
     except Exception as e:
         logger.error(f"[CHATGPT_UPLOAD_URL] ❌ Error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# Add OPTIONS handler for CORS preflight requests (chunked upload support)
+@router.options("/api/v1/chatgpt/upload/{upload_id}")
+async def chatgpt_upload_options(upload_id: str):
+    """Handle CORS preflight requests for chunked file upload."""
+    return JSONResponse(
+        status_code=200,
+        content={"message": "OK"},
+        headers={
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "PUT, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type, Content-Range, Authorization",  # ← Key: Content-Range
+            "Access-Control-Max-Age": "3600"
+        }
+    )
 
 
 @router.put("/api/v1/chatgpt/upload/{upload_id}")
