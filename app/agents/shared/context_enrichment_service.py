@@ -628,21 +628,15 @@ class ContextEnrichmentService:
             # Fetch shards individually (no batch endpoint available yet)
             if shard_ids:
                 try:
-                    from app.convex_toolkit.convex_response_handler import unwrap_convex_response
+                    from app.convex_toolkit.api.shard_convex import query_shard
                     
-                    # Use getCrystalData with filters for shards
-                    raw_shards_result = await call_convex_api(
-                        path="api/crystal/query",
-                        method="POST",
-                        args={
-                            "userId": user_id,
-                            "table": "crystal_shards",
-                            "limit": len(shard_ids)
-                        }
+                    # Query shards for the user, then filter to only the ones we want
+                    # Use a reasonable limit to ensure we get all needed shards
+                    limit = max(len(shard_ids), 1000)
+                    wrapped_shards = await query_shard(
+                        user_id=user_id,
+                        limit=limit
                     )
-                    
-                    # Use response handler to unwrap the response
-                    wrapped_shards = unwrap_convex_response(raw_shards_result, context="fetch_project_shards")
                     
                     if wrapped_shards.success and wrapped_shards.data:
                         # Filter to only the shards we want

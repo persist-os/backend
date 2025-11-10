@@ -105,47 +105,17 @@ def setup_stack_trace_handler():
 
 def setup_shutdown_handler():
     """
-    Register SIGTERM/SIGINT handlers for graceful Cloud Run shutdown.
+    Note: Signal handlers are NOT registered here.
     
-    Cloud Run sends SIGTERM before killing the container.
-    We need to cleanup resources (aiohttp sessions, Redis, etc.) before exit.
+    Uvicorn handles SIGTERM/SIGINT signals automatically and triggers
+    the lifespan shutdown handler, which contains all necessary cleanup logic.
+    Registering custom signal handlers would interfere with uvicorn's shutdown mechanism.
+    
+    For Cloud Run: Uvicorn receives SIGTERM and gracefully shuts down through
+    the lifespan handler, which cleans up all resources (aiohttp sessions, Redis, etc.).
     """
-    from app.utility.async_resource_manager import get_shutdown_manager
-    
-    def handle_shutdown_signal(sig, frame):
-        """Handle SIGTERM/SIGINT gracefully."""
-        logger.warning(f"Received shutdown signal {sig}, initiating graceful shutdown...")
-        shutdown_manager = get_shutdown_manager()
-        
-        # Get or create event loop (signal handlers run outside async context)
-        try:
-            loop = asyncio.get_event_loop()
-        except RuntimeError:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-        
-        # Check if loop is already running (can't use run_until_complete on running loop)
-        if loop.is_running():
-            # Loop is running - FastAPI's lifespan handler will handle shutdown
-            # Signal handler just needs to exit gracefully
-            logger.info("Event loop is running, FastAPI lifespan handler will complete shutdown")
-            sys.exit(0)
-        else:
-            # Loop is not running - safe to use run_until_complete
-            try:
-                loop.run_until_complete(shutdown_manager.shutdown(timeout=10.0))
-                logger.info("Graceful shutdown complete, exiting...")
-            except Exception as e:
-                logger.error(f"Error during shutdown: {e}")
-            finally:
-                sys.exit(0)
-    
-    try:
-        signal.signal(signal.SIGTERM, handle_shutdown_signal)
-        signal.signal(signal.SIGINT, handle_shutdown_signal)
-        logger.info(f"[STARTUP] Shutdown handlers registered for SIGTERM/SIGINT")
-    except Exception as e:
-        logger.error(f"[STARTUP] Failed to setup shutdown handlers: {e}")
+    # No signal handlers needed - uvicorn handles SIGTERM/SIGINT automatically
+    logger.info("[STARTUP] Shutdown handled by uvicorn -> lifespan handler (no custom signal handlers)")
 
 # --- FastAPI Initialization ---
 async def lifespan(app: FastAPI):
