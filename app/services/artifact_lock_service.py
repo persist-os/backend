@@ -6,6 +6,7 @@ Uses Redis for distributed locks and optimistic concurrency via version numbers.
 """
 import asyncio
 import logging
+import threading
 from typing import Optional
 from contextlib import asynccontextmanager
 from app.rate_limiter.redis_client import execute_with_retry
@@ -233,11 +234,14 @@ class ArtifactLockService:
 
 # Singleton instance
 _lock_service: Optional[ArtifactLockService] = None
+_lock_service_lock = threading.Lock()
 
 def get_artifact_lock_service() -> ArtifactLockService:
-    """Get singleton lock service instance."""
+    """Get singleton lock service instance (thread-safe)."""
     global _lock_service
     if _lock_service is None:
-        _lock_service = ArtifactLockService()
+        with _lock_service_lock:
+            if _lock_service is None:
+                _lock_service = ArtifactLockService()
     return _lock_service
 

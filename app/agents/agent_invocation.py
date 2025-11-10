@@ -300,9 +300,13 @@ class AgentInvocation:
                 
                 events: List[AgnoRunEvent] = []  # No events in streaming mode (could add later)
                 
-                # Fire-and-forget post-actions (don't block response)
-                import asyncio
-                asyncio.create_task(self._execute_post_actions(run_output, events))
+                # Fire-and-forget post-actions (don't block response) - safe with error handling
+                from app.utility.async_task_manager import safe_create_task
+                safe_create_task(
+                    self._execute_post_actions(run_output, events),
+                    task_name="post_actions_execution",
+                    logger_instance=logger
+                )
                 logger.debug(f"[AgentInvocation:Stream] Triggered {len(self._invocation_config.post_actions)} post-actions")
             
         except Exception as e:

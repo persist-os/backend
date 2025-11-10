@@ -3,12 +3,13 @@ Widget Runner API Routes
 Handles widget execution and output generation
 """
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, HTTPException
 from pydantic import BaseModel, Field
 from typing import List, Dict, Any
 import logging
 
 from app.agents.widget_agents.services.widget_api_service import widget_api_service
+from app.auth.auth_service import auth_service
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +18,6 @@ router = APIRouter(prefix="/api/v1/widgets", tags=["Widgets"])
 
 class WidgetRunRequest(BaseModel):
     """Widget execution request."""
-    user_id: str = Field(..., min_length=1, description="User ID")
     widget_id: str = Field(..., min_length=1, description="Widget ID")
     project_id: str = Field(..., min_length=1, description="Project ID")
     execution_prompt: str | None = Field(None, description="Optional custom user prompt for widget execution")
@@ -43,7 +43,6 @@ class WidgetStatusResponse(BaseModel):
 
 class WidgetRateRequest(BaseModel):
     """Widget output rating request."""
-    user_id: str = Field(..., min_length=1, description="User ID")
     output_id: str = Field(..., min_length=1, description="Widget output ID")
     rating: int = Field(..., ge=0, le=1, description="Rating: 0 = thumbs down, 1 = thumbs up")
     feedback_text: str | None = Field(None, description="Optional feedback text")
@@ -71,10 +70,17 @@ async def run_widget(request: WidgetRunRequest, http_request: Request):
     Returns:
         Widget execution result with output_id, artifacts, and artifact_ids
     """
-    logger.info(f"Widget run request: widget={request.widget_id}, user={request.user_id}")
+    # Auth via http_request (LAW II)
+    auth_result = await auth_service.authenticate_request(http_request)
+    user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
+    
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    
+    logger.info(f"Widget run request: widget={request.widget_id}, user={user_id}")
     
     result = await widget_api_service.run_widget(
-        request.dict(),
+        {**request.dict(), "user_id": user_id},  # Inject user_id from auth
         http_request
     )
     
@@ -120,21 +126,28 @@ async def rate_widget_output(request: WidgetRateRequest, http_request: Request):
     4. Return success
     
     Args:
-        request: Rating request with user_id, output_id, rating, and optional feedback_text
+        request: Rating request with output_id, rating, and optional feedback_text
     
     Returns:
         Success response with message
     """
+    # Auth via http_request (LAW II)
+    auth_result = await auth_service.authenticate_request(http_request)
+    user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
+    
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    
     logger.info(
         f"Widget rating request: output={request.output_id}, "
-        f"user={request.user_id}, rating={request.rating}, "
+        f"user={user_id}, rating={request.rating}, "
         f"has_feedback={bool(request.feedback_text)}"
     )
     
     from app.convex_toolkit.api.widget_outputs_convex import rate_widget_output as rate_output
     
     result = await rate_output(
-        user_id=request.user_id,
+        user_id=user_id,
         output_id=request.output_id,
         rating=request.rating,
         feedback_text=request.feedback_text

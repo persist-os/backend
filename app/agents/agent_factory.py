@@ -27,7 +27,7 @@ Usage Examples:
 
 See model_providers.py for available providers and defaults.
 """
-from typing import Optional, Union, Dict, Any, AsyncGenerator
+from typing import Optional, Union, Dict, Any, AsyncGenerator, List
 from pydantic import BaseModel
 import logging
 
@@ -180,6 +180,8 @@ def _get_fallback_config(provider: str, model_id: Optional[str]) -> Optional[Dic
     """
     Get fallback provider and model config.
     
+    DEPRECATED: Use _get_fallback_chain() instead for multi-level fallback.
+    
     Rules:
     - If Gemini model fails → fallback to Azure Llama
     - If Llama model fails → fallback to Google Gemini 2.0 Flash
@@ -205,6 +207,42 @@ def _get_fallback_config(provider: str, model_id: Optional[str]) -> Optional[Dic
     
     # No fallback for other models
     return None
+
+
+def _get_fallback_chain(provider: str) -> List[Dict[str, str]]:
+    """
+    Get multi-level fallback chain for a provider.
+    
+    Returns ordered list of fallback provider/model configs to try.
+    Empty list if no fallbacks available.
+    
+    Args:
+        provider: Primary provider name (google, azure, grok, aws)
+        
+    Returns:
+        List of fallback configs, each with "provider" and "model_id" keys
+    """
+    FALLBACK_CHAINS = {
+        "google": [
+            {"provider": "azure", "model_id": "llama-4-scout-17b-16e"},
+            {"provider": "grok", "model_id": "grok-4-fast-reasoning"},
+            {"provider": "azure", "model_id": "gpt-4o"}
+        ],
+        "azure": [
+            {"provider": "google", "model_id": "gemini-2.0-flash"},
+            {"provider": "grok", "model_id": "grok-4-fast-reasoning"}
+        ],
+        "grok": [
+            {"provider": "azure", "model_id": "gpt-4o"},
+            {"provider": "google", "model_id": "gemini-2.0-flash"}
+        ],
+        "aws": [
+            {"provider": "azure", "model_id": "gpt-4o"},
+            {"provider": "google", "model_id": "gemini-2.0-flash"}
+        ]
+    }
+    
+    return FALLBACK_CHAINS.get(provider.lower(), [])
 
 
 async def run_agent(
@@ -400,17 +438,26 @@ async def run_agent(
         return result
         
     except Exception as primary_error:
-        # Get fallback config: Gemini → Llama, Llama → Gemini
-        fallback_config = _get_fallback_config(agent_config.provider, agent_config.model_id)
-        if fallback_config:
+        # Get multi-level fallback chain for provider
+        fallback_chain = _get_fallback_chain(agent_config.provider)
+        last_error = primary_error
+        
+        logger.warning(
+            f"[AgentFactory] Primary model failed ({agent_config.provider}/{agent_config.model_id}), "
+            f"attempting fallback chain with {len(fallback_chain)} providers - {str(primary_error)}"
+        )
+        
+        # Try each fallback provider in sequence
+        for fallback_index, fallback_config in enumerate(fallback_chain):
             fallback_provider = fallback_config["provider"]
             fallback_model_id = fallback_config["model_id"]
             
-            logger.warning(
-                f"[AgentFactory] Primary model failed ({agent_config.provider}/{agent_config.model_id}), "
-                f"trying fallback: {fallback_provider}/{fallback_model_id} - {str(primary_error)}"
-            )
             try:
+                logger.info(
+                    f"[AgentFactory] Attempting fallback {fallback_index + 1}/{len(fallback_chain)}: "
+                    f"{fallback_provider}/{fallback_model_id}"
+                )
+                
                 # Create fallback agent config with different provider/model
                 fallback_agent_config = AgentConfig(
                     agent_type=agent_type,
@@ -444,7 +491,7 @@ async def run_agent(
                 result = await fallback_invocation.execute(input=input, stream=stream)
                 
                 logger.info(
-                    f"[AgentFactory] ✅ Fallback succeeded: {fallback_provider}/{fallback_model_id}"
+                    f"[AgentFactory] ✅ Fallback {fallback_index + 1} succeeded: {fallback_provider}/{fallback_model_id}"
                 )
                 
                 # Extract feedback signals if requested
@@ -461,12 +508,20 @@ async def run_agent(
                 
                 return result
             except Exception as fallback_error:
-                logger.error(
-                    f"[AgentFactory] ❌ Fallback also failed: {fallback_provider}/{fallback_model_id} - {str(fallback_error)}"
+                last_error = fallback_error
+                logger.warning(
+                    f"[AgentFactory] Fallback {fallback_index + 1}/{len(fallback_chain)} failed "
+                    f"({fallback_provider}/{fallback_model_id}): {str(fallback_error)}"
                 )
+                # Continue to next fallback in chain
+                continue
         
-        # No fallback or fallback failed - re-raise original error
-        raise primary_error
+        # All fallbacks exhausted - log error and raise last error
+        logger.error(
+            f"[AgentFactory] ❌ All fallback providers exhausted for {agent_config.provider}/{agent_config.model_id}. "
+            f"Tried {len(fallback_chain)} fallbacks. Last error: {str(last_error)}"
+        )
+        raise last_error
 
 
 

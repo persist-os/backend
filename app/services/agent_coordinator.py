@@ -12,6 +12,7 @@ Flow:
 
 import logging
 import asyncio
+import threading
 from typing import Dict, Any, List, Optional
 from datetime import datetime
 
@@ -1614,11 +1615,14 @@ class AgentCoordinator:
 
 # Singleton instance
 _agent_coordinator: Optional['AgentCoordinator'] = None
+_coordinator_lock = threading.Lock()
 
 
 def get_agent_coordinator() -> AgentCoordinator:
-    """Get singleton coordinator instance."""
+    """Get singleton coordinator instance (thread-safe)."""
     global _agent_coordinator
     if _agent_coordinator is None:
-        _agent_coordinator = AgentCoordinator()
+        with _coordinator_lock:
+            if _agent_coordinator is None:
+                _agent_coordinator = AgentCoordinator()
     return _agent_coordinator

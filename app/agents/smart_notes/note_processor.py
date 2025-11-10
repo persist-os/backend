@@ -116,7 +116,12 @@ class SmartNoteProcessor:
                     except Exception as dam_error:
                         logger.warning(f"⚠️ [NOTE PROCESSOR] Crystal dam task failed for note {returned_note_id}: {dam_error}")
                 
-                asyncio.create_task(_add_to_crystal_dam())
+                from app.utility.async_task_manager import safe_create_task
+                safe_create_task(
+                    _add_to_crystal_dam(),
+                    task_name="crystal_dam_add",
+                    logger_instance=logger
+                )
                 logger.info(f"🚀 [NOTE PROCESSOR] Crystal dam task created (non-blocking) for note {returned_note_id}")
             except Exception as e:
                 logger.warning(f"⚠️ [NOTE PROCESSOR] Failed to create crystal dam task for note {returned_note_id}: {e}")
@@ -134,14 +139,18 @@ class SmartNoteProcessor:
                 # Ensure title is not empty for embedding validation
                 embedding_title = metadata.title if metadata.title and metadata.title.strip() else f"Note: {returned_note_id[:8]}"
                 
-                asyncio.create_task(generate_content_embedding(
-                    user_id=user_id,
-                    content_id=returned_note_id,  # Use raw Convex ID without prefix
-                    content_type="note",
-                    title=embedding_title,
-                    content=request_data.note_content,
-                    store_in_db=True
-                ))
+                safe_create_task(
+                    generate_content_embedding(
+                        user_id=user_id,
+                        content_id=returned_note_id,  # Use raw Convex ID without prefix
+                        content_type="note",
+                        title=embedding_title,
+                        content=request_data.note_content,
+                        store_in_db=True
+                    ),
+                    task_name="embedding_generation_note",
+                    logger_instance=logger
+                )
                 logger.info(f"✅ [NOTE PROCESSOR] Successfully triggered embedding task for note {returned_note_id}")
             except Exception as embed_error:
                 logger.warning(f"⚠️  [NOTE PROCESSOR] Failed to trigger embedding generation for note {returned_note_id}: {embed_error}")

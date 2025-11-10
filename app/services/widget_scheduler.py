@@ -14,6 +14,7 @@ from app.convex_toolkit.api.project_widgets_convex import get_widget, update_wid
 from app.convex_toolkit.api import background_jobs_convex
 from app.convex_toolkit.convex_response_handler import unwrap_convex_response
 from app.utility.scheduler_utils import calculate_next_run
+from app.rate_limiter.redis_client import execute_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,21 @@ class WidgetScheduler:
         Returns:
             Dictionary with scheduling status and next run time
         """
+        # Acquire distributed lock to prevent race conditions (LAW IV: Atomicity)
+        lock_key = f"widget:schedule:lock:{widget_id}"
+        
+        lock_acquired = await execute_with_retry(
+            lambda redis_client: redis_client.set(
+                lock_key, "locked", nx=True, ex=30  # 30 second timeout
+            )
+        )
+        
+        if not lock_acquired:
+            logger.warning(
+                f"[WIDGET_SCHEDULER] Another scheduling operation in progress for widget {widget_id}"
+            )
+            return {"success": False, "error": "Another scheduling operation in progress"}
+        
         try:
             # Get the widget
             widget_response = await get_widget(widget_id, user_id)
@@ -200,6 +216,12 @@ class WidgetScheduler:
                 exc_info=True
             )
             return {"success": False, "error": str(e)}
+        finally:
+            # Release lock (always, even if exception occurs)
+            await execute_with_retry(
+                lambda redis_client: redis_client.delete(lock_key)
+            )
+            logger.debug(f"[WIDGET_SCHEDULER] Released lock for widget {widget_id}")
     
     async def unschedule_widget(self, widget_id: str) -> Dict[str, Any]:
         """
