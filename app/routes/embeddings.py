@@ -11,6 +11,7 @@ from typing import Optional, Dict, Any
 import logging
 
 from app.agents.shared_services.embedding_service import generate_content_embedding
+from app.models.embedding_models import CONTENT_TYPES
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +22,7 @@ class GenerateEmbeddingRequest(BaseModel):
     """Request to generate embedding for content."""
     user_id: str = Field(..., min_length=1, description="User ID")
     content_id: str = Field(..., min_length=1, description="Content ID (e.g., note ID, conversation ID)")
-    content_type: str = Field(..., description="Type of content: 'note', 'conversation', or 'crystal'")
+    content_type: str = Field(..., description="Type of content: 'note', 'conversation', 'crystal', 'shard', or 'message'")
     title: str = Field(..., description="Content title")
     content: str = Field(..., min_length=10, description="Content text to embed")
     metadata: Optional[Dict[str, Any]] = Field(None, description="Optional metadata")
@@ -45,12 +46,13 @@ async def generate_embedding(request: GenerateEmbeddingRequest):
     logger.info(f"   👤 User: {request.user_id[:8]}...")
     
     try:
-        # Validate content type
-        if request.content_type not in ['note', 'conversation', 'crystal', 'shard']:
+        # Validate content type using SSOT constant
+        if request.content_type not in CONTENT_TYPES:
             logger.error(f"❌ Invalid content type: {request.content_type}")
+            valid_types = ", ".join(f"'{t}'" for t in CONTENT_TYPES)
             raise HTTPException(
                 status_code=400, 
-                detail=f"Invalid content_type: {request.content_type}. Must be 'note', 'conversation', 'crystal', or 'shard'"
+                detail=f"Invalid content_type: {request.content_type}. Must be one of: {valid_types}"
             )
         
         # Validate content length
