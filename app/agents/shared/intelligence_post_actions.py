@@ -42,11 +42,20 @@ class PersistShardsAction(PostAction):
             if not user_id:
                 return
             
-            # Use the bulletproof factory to create shards
+            # Extract context IDs for shard linkage (conversationId, projectId, widgetId)
+            # session_id is the conversation_id in context
+            conversation_id = context.get("session_id") or context.get("conversation_id")
+            project_id = context.get("project_id")
+            widget_id = context.get("widget_id")
+            
+            # Use the bulletproof factory to create shards with context linkage
             if response.shards:
                 result = await ShardFactory.create_batch_from_ai_shards(
                     user_id=user_id,
-                    ai_shards=response.shards  # Pass the AI models directly
+                    ai_shards=response.shards,  # Pass the AI models directly
+                    conversation_id=conversation_id,
+                    project_id=project_id,
+                    widget_id=widget_id
                 )
                 
                 if result.success:
