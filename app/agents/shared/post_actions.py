@@ -711,8 +711,8 @@ class EmbedMessagesAction(PostAction):
             assistant_msg = messages[-1]  # Last
             
             # Embed each message using standard pattern (like notes)
-            # Fire-and-forget via asyncio.create_task (non-blocking)
-            import asyncio
+            # Fire-and-forget via safe_create_task (non-blocking with error handling)
+            from app.utility.async_task_manager import safe_create_task
             
             for msg in [user_msg, assistant_msg]:
                 msg_id = msg.get("_id")
@@ -730,18 +730,22 @@ class EmbedMessagesAction(PostAction):
                     title = f"{title}: {msg_content[:50]}..."
                 
                 # Store in contentEmbeddings table (standard pattern)
-                asyncio.create_task(generate_content_embedding(
-                    user_id=msg_user_id,
-                    content_id=msg_id,
-                    content_type="message",
-                    title=title,
-                    content=msg_content,
-                    store_in_db=True,
-                    metadata={
-                        "conversationId": conversation_id,
-                        "role": msg_role
-                    }
-                ))
+                safe_create_task(
+                    generate_content_embedding(
+                        user_id=msg_user_id,
+                        content_id=msg_id,
+                        content_type="message",
+                        title=title,
+                        content=msg_content,
+                        store_in_db=True,
+                        metadata={
+                            "conversationId": conversation_id,
+                            "role": msg_role
+                        }
+                    ),
+                    task_name="embedding_generation_message",
+                    logger_instance=logger
+                )
                 
                 logger.info(f"[EmbedMessagesAction] 🚀 Triggered embedding for {msg_role} message {msg_id}")
             

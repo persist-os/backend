@@ -20,8 +20,8 @@ from app.convex_toolkit.api.stripe_convex_usage import (
 )
 from app.convex_toolkit.api.stripe_convex import get_subscription_from_db
 from app.subscription.utility.price_config import get_price_info
+from app.utility.async_task_manager import safe_create_task
 from app.utility.log_sanitizer import sanitize_user_id_for_log
-import uuid
 
 logger = logging.getLogger("rate_limiter")
 
@@ -281,7 +281,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             
             # Start batch sync worker only if Redis is available
             if redis_client and batch_shutdown_event and not batch_worker_task:
-                batch_worker_task = asyncio.create_task(batch_sync_worker(redis_client, batch_shutdown_event))
+                batch_worker_task = safe_create_task(
+                    batch_sync_worker(redis_client, batch_shutdown_event),
+                    task_name="batch_sync_worker",
+                    logger_instance=logger
+                )
                 logger.info("Batch sync worker started after lazy Redis initialization.")
 
         # Metered route: apply quota, billing, rate limiting, etc.
@@ -570,7 +574,11 @@ def configure_rate_limiter(app: FastAPI):
             await middleware_instance._start_telemetry_reporter()
         
         # Start the conditional telemetry reporter
-        app.state.telemetry_task = asyncio.create_task(telemetry_reporter())
+        app.state.telemetry_task = safe_create_task(
+            telemetry_reporter(),
+            task_name="telemetry_reporter",
+            logger_instance=logger
+        )
         logger.info("Conditional telemetry reporter started (will only report when Redis is active).")
 
     @app.on_event("shutdown")

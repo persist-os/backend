@@ -9,6 +9,7 @@ Analyzes widget family's agent roster and generates execution plan with:
 
 import logging
 import re
+import threading
 from typing import Dict, Any, List, Optional
 from app.models.agent_coordination import (
     AgentExecutionPlan,
@@ -725,12 +726,15 @@ class AgentExecutionPlanner:
 
 # Singleton instance
 _agent_execution_planner: Optional['AgentExecutionPlanner'] = None
+_planner_lock = threading.Lock()
 
 
 def get_agent_execution_planner() -> AgentExecutionPlanner:
-    """Get singleton planner instance."""
+    """Get singleton planner instance (thread-safe)."""
     global _agent_execution_planner
     if _agent_execution_planner is None:
-        _agent_execution_planner = AgentExecutionPlanner()
+        with _planner_lock:
+            if _agent_execution_planner is None:
+                _agent_execution_planner = AgentExecutionPlanner()
     return _agent_execution_planner
 

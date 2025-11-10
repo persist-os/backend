@@ -86,14 +86,17 @@ class DelayedJobScheduler:
         try:
             current_time = time.time()
             
-            # Get ready jobs (score <= current_time)
-            ready_jobs = await redis_client.zrangebyscore(
-                self.DELAYED_JOBS_ZSET,
-                min=0,
-                max=current_time,
-                withscores=True,
-                start=0,
-                num=self.BATCH_SIZE
+            # Get ready jobs (score <= current_time) - wrapped in execute_with_retry
+            ready_jobs = await execute_with_retry(
+                lambda client: client.zrangebyscore(
+                    self.DELAYED_JOBS_ZSET,
+                    min=0,
+                    max=current_time,
+                    withscores=True,
+                    start=0,
+                    num=self.BATCH_SIZE
+                ),
+                client=redis_client
             )
             
             if not ready_jobs:
@@ -120,16 +123,22 @@ class DelayedJobScheduler:
                                 logger.error(f"[DELAYED_SCHEDULER] Failed to reschedule recurring job: {e}", exc_info=True)
                                 # Continue to remove from queue even if rescheduling fails
                         
-                        # Remove from delayed queue
-                        await redis_client.zrem(self.DELAYED_JOBS_ZSET, job_data)
+                        # Remove from delayed queue - wrapped in execute_with_retry
+                        await execute_with_retry(
+                            lambda client: client.zrem(self.DELAYED_JOBS_ZSET, job_data),
+                            client=redis_client
+                        )
                         logger.debug(f"[DELAYED_SCHEDULER] Moved job {job_info.get('job_id', 'unknown')} to main stream")
                     else:
                         logger.warning(f"[DELAYED_SCHEDULER] Failed to move job {job_info.get('job_id', 'unknown')} to stream")
                         
                 except Exception as e:
                     logger.error(f"[DELAYED_SCHEDULER] Error processing job: {e}", exc_info=True)
-                    # Remove problematic job to prevent infinite retry
-                    await redis_client.zrem(self.DELAYED_JOBS_ZSET, job_data)
+                    # Remove problematic job to prevent infinite retry - wrapped in execute_with_retry
+                    await execute_with_retry(
+                        lambda client: client.zrem(self.DELAYED_JOBS_ZSET, job_data),
+                        client=redis_client
+                    )
             
         except Exception as e:
             logger.error(f"[DELAYED_SCHEDULER] Error processing ready jobs: {e}", exc_info=True)
@@ -147,7 +156,11 @@ class DelayedJobScheduler:
         self._last_merge_check = time.time()
 
         try:
-            candidate_ids = await redis_client.smembers(self.MERGE_CANDIDATE_SET)
+            # Get candidate IDs - wrapped in execute_with_retry
+            candidate_ids = await execute_with_retry(
+                lambda client: client.smembers(self.MERGE_CANDIDATE_SET),
+                client=redis_client
+            )
             if not candidate_ids:
                 return
 
@@ -170,11 +183,18 @@ class DelayedJobScheduler:
                         exc_info=True
                     )
 
+            # Remove processed candidates - wrapped in execute_with_retry
             if removals:
-                pipe = redis_client.pipeline()
-                for member in removals:
-                    pipe.srem(self.MERGE_CANDIDATE_SET, member)
-                await pipe.execute()
+                async def _remove_candidates_operation(client):
+                    pipe = client.pipeline()
+                    for member in removals:
+                        pipe.srem(self.MERGE_CANDIDATE_SET, member)
+                    return await pipe.execute()
+                
+                await execute_with_retry(
+                    _remove_candidates_operation,
+                    client=redis_client
+                )
         except Exception as exc:
             logger.error(
                 "[DELAYED_SCHEDULER] Error processing merge candidates: %s",
@@ -293,11 +313,19 @@ class DelayedJobScheduler:
             if is_recurring and recurrence_config:
                 job_data["recurrence_config"] = recurrence_config
             
-            # Add to delayed jobs ZSET
-            await redis_client.zadd(
-                self.DELAYED_JOBS_ZSET,
-                {json.dumps(job_data): execute_at}
+            # Add to delayed jobs ZSET - wrapped in execute_with_retry
+            result = await execute_with_retry(
+                lambda client: client.zadd(
+                    self.DELAYED_JOBS_ZSET,
+                    {json.dumps(job_data): execute_at}
+                ),
+                client=redis_client
             )
+            
+            if result is None:
+                logger.error(f"[DELAYED_SCHEDULER] Failed to schedule job: Redis operation failed")
+                self._redis_available = False
+                return None
             
             logger.info(
                 f"[DELAYED_SCHEDULER] ✅ Scheduled {job_type.value} job for user {user_id} "
@@ -323,23 +351,32 @@ class DelayedJobScheduler:
         try:
             current_time = time.time()
             
-            # Get total count
-            total_count = await redis_client.zcard(self.DELAYED_JOBS_ZSET)
+            # Get total count - wrapped in execute_with_retry
+            total_count = await execute_with_retry(
+                lambda client: client.zcard(self.DELAYED_JOBS_ZSET),
+                client=redis_client
+            ) or 0
             
-            # Get ready count (jobs that should execute now)
-            ready_count = await redis_client.zcount(
-                self.DELAYED_JOBS_ZSET,
-                min=0,
-                max=current_time
-            )
+            # Get ready count (jobs that should execute now) - wrapped in execute_with_retry
+            ready_count = await execute_with_retry(
+                lambda client: client.zcount(
+                    self.DELAYED_JOBS_ZSET,
+                    min=0,
+                    max=current_time
+                ),
+                client=redis_client
+            ) or 0
             
-            # Get next job time
-            next_jobs = await redis_client.zrange(
-                self.DELAYED_JOBS_ZSET,
-                start=0,
-                end=0,
-                withscores=True
-            )
+            # Get next job time - wrapped in execute_with_retry
+            next_jobs = await execute_with_retry(
+                lambda client: client.zrange(
+                    self.DELAYED_JOBS_ZSET,
+                    start=0,
+                    end=0,
+                    withscores=True
+                ),
+                client=redis_client
+            ) or []
             
             next_execute_at = None
             if next_jobs:
@@ -410,14 +447,22 @@ class DelayedJobScheduler:
             
             redis_client = await get_redis_client()
             if redis_client:
-                await redis_client.zadd(
-                    self.DELAYED_JOBS_ZSET,
-                    {json.dumps(job_info): next_run}
+                # Reschedule job - wrapped in execute_with_retry
+                result = await execute_with_retry(
+                    lambda client: client.zadd(
+                        self.DELAYED_JOBS_ZSET,
+                        {json.dumps(job_info): next_run}
+                    ),
+                    client=redis_client
                 )
-                logger.info(
-                    f"[DELAYED_SCHEDULER] Rescheduled recurring job {job_info.get('job_id', 'unknown')} "
-                    f"for {frequency} execution at {next_run}"
-                )
+                
+                if result is None:
+                    logger.error("[DELAYED_SCHEDULER] Failed to reschedule job: Redis operation failed")
+                else:
+                    logger.info(
+                        f"[DELAYED_SCHEDULER] Rescheduled recurring job {job_info.get('job_id', 'unknown')} "
+                        f"for {frequency} execution at {next_run}"
+                    )
             else:
                 logger.error("[DELAYED_SCHEDULER] Redis unavailable, cannot reschedule job")
                 
@@ -508,13 +553,16 @@ class DelayedJobScheduler:
             return False
         
         try:
-            # Get all jobs from ZSET
-            all_jobs = await redis_client.zrange(
-                self.DELAYED_JOBS_ZSET,
-                0,
-                -1,
-                withscores=True
-            )
+            # Get all jobs from ZSET - wrapped in execute_with_retry
+            all_jobs = await execute_with_retry(
+                lambda client: client.zrange(
+                    self.DELAYED_JOBS_ZSET,
+                    0,
+                    -1,
+                    withscores=True
+                ),
+                client=redis_client
+            ) or []
             
             removed_count = 0
             for job_data, score in all_jobs:
@@ -522,12 +570,17 @@ class DelayedJobScheduler:
                     job_info = json.loads(job_data)
                     recurrence_config = job_info.get("recurrence_config", {})
                     if recurrence_config.get("schedule_id") == schedule_id:
-                        await redis_client.zrem(self.DELAYED_JOBS_ZSET, job_data)
-                        removed_count += 1
-                        logger.info(
-                            f"[DELAYED_SCHEDULER] Cancelled recurring job {job_info.get('job_id', 'unknown')} "
-                            f"with schedule_id {schedule_id}"
+                        # Remove job - wrapped in execute_with_retry
+                        result = await execute_with_retry(
+                            lambda client: client.zrem(self.DELAYED_JOBS_ZSET, job_data),
+                            client=redis_client
                         )
+                        if result:
+                            removed_count += 1
+                            logger.info(
+                                f"[DELAYED_SCHEDULER] Cancelled recurring job {job_info.get('job_id', 'unknown')} "
+                                f"with schedule_id {schedule_id}"
+                            )
                 except Exception as e:
                     logger.error(f"[DELAYED_SCHEDULER] Error parsing job data during cancellation: {e}", exc_info=True)
                     continue

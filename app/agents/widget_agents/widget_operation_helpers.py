@@ -6,6 +6,7 @@ DO NOT add orchestration logic here - keep it in widget_executor.py
 """
 
 import logging
+import asyncio
 from typing import Dict, Any, Optional, List, Literal
 from pydantic import BaseModel, Field
 
@@ -429,7 +430,10 @@ async def track_prompt_effectiveness(
         
         prompts = prompts_response.data
         
-        # Update each prompt's effectiveness
+        # Collect all update tasks (no await in loop - LAW IV compliance)
+        update_tasks = []
+        prompt_metadata = []  # Store metadata for logging
+        
         for prompt in prompts:
             prompt_id = prompt.get("_id")
             if not prompt_id:
@@ -437,7 +441,6 @@ async def track_prompt_effectiveness(
             
             current_effectiveness = prompt.get("effectiveness", 0.5)
             current_success_rate = prompt.get("successRate", 0.5)
-            usage_count = prompt.get("usageCount", 0)
             
             # Exponential moving average (alpha = 0.2)
             alpha = 0.2
@@ -445,18 +448,38 @@ async def track_prompt_effectiveness(
             new_effectiveness = (alpha * new_success_value) + ((1 - alpha) * current_effectiveness)
             new_success_rate = (alpha * new_success_value) + ((1 - alpha) * current_success_rate)
             
-            # Update prompt
-            await update_prompt_effectiveness(
-                prompt_id=prompt_id,
-                effectiveness=new_effectiveness,
-                success_rate=new_success_rate,
-                usage_increment=1
+            # Create update task (no await yet)
+            update_tasks.append(
+                update_prompt_effectiveness(
+                    prompt_id=prompt_id,
+                    effectiveness=new_effectiveness,
+                    success_rate=new_success_rate
+                )
             )
             
-            logger.debug(
-                f"[PROMPT_TRACK] Updated prompt {prompt_id}: "
-                f"effectiveness {current_effectiveness:.2f} → {new_effectiveness:.2f}"
-            )
+            # Store metadata for logging
+            prompt_metadata.append({
+                "prompt_id": prompt_id,
+                "current_effectiveness": current_effectiveness,
+                "new_effectiveness": new_effectiveness
+            })
+        
+        # Execute all updates in parallel (LAW IV: Atomicity)
+        if update_tasks:
+            results = await asyncio.gather(*update_tasks, return_exceptions=True)
+            
+            # Log results (handle exceptions gracefully)
+            for i, result in enumerate(results):
+                if isinstance(result, Exception):
+                    logger.debug(
+                        f"[PROMPT_TRACK] Failed to update prompt {prompt_metadata[i]['prompt_id']}: {result}"
+                    )
+                else:
+                    logger.debug(
+                        f"[PROMPT_TRACK] Updated prompt {prompt_metadata[i]['prompt_id']}: "
+                        f"effectiveness {prompt_metadata[i]['current_effectiveness']:.2f} → "
+                        f"{prompt_metadata[i]['new_effectiveness']:.2f}"
+                    )
             
     except Exception as e:
         logger.debug(f"[PROMPT_TRACK] Error (non-fatal): {e}")

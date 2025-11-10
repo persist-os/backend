@@ -14,6 +14,7 @@ from typing import Dict, Any, List, Optional
 from pydantic import BaseModel
 import logging
 import asyncio
+import threading
 
 logger = logging.getLogger(__name__)
 
@@ -1132,12 +1133,15 @@ Your entire output is posted to chat as your progress update.
 
 # Singleton instance
 _orchestrator_service: Optional[OrchestratorService] = None
+_orchestrator_lock = threading.Lock()
 
 
 def get_orchestrator_service() -> OrchestratorService:
-    """Get global orchestrator service instance."""
+    """Get global orchestrator service instance (thread-safe)."""
     global _orchestrator_service
     if _orchestrator_service is None:
-        _orchestrator_service = OrchestratorService()
+        with _orchestrator_lock:
+            if _orchestrator_service is None:
+                _orchestrator_service = OrchestratorService()
     return _orchestrator_service
 
