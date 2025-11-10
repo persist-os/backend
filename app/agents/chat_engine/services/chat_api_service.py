@@ -12,13 +12,11 @@ from fastapi import Request, HTTPException, status
 
 logger = logging.getLogger(__name__)
 from app.models.chat_models import (
-    ChatRequest, IntentAnalysisRequest, IntentAnalysisResponse, 
-    GradeContextRequest, GradeContextResponse
+    ChatRequest, IntentAnalysisRequest, IntentAnalysisResponse
 )
 from app.auth.auth_service import auth_service
 from app.convex_toolkit.api.chat_convex import get_conversation_by_id
 from app.agents.chat_engine.services.intent_analysis_service import intent_analysis_service
-from app.agents.chat_engine.services.context_grading_service import context_grading_service
 from app.agents.chat_engine.chat_utilities.chat_request_builder import ChatRequestBuilder
 from app.agents.chat_engine.chat_orchestrator import ChatOrchestrator
 from app.utility.log_sanitizer import log_request_metadata, sanitize_user_id_for_log
@@ -29,7 +27,6 @@ class ChatAPIService:
     
     def __init__(self):
         self.intent_service = intent_analysis_service
-        self.grading_service = context_grading_service
         self.request_builder = ChatRequestBuilder()
         self.chat_orchestrator = ChatOrchestrator()
     
@@ -116,24 +113,6 @@ class ChatAPIService:
         
         # Delegate to business logic service
         return await self.intent_service.analyze_query_intent(request)
-    
-    async def handle_context_grading(self, request: GradeContextRequest, http_request: Request) -> GradeContextResponse:
-        """
-        Handle context grading request with authentication and validation.
-        
-        Args:
-            request: The context grading request
-            http_request: The FastAPI request object
-            
-        Returns:
-            GradeContextResponse
-        """
-        # Normalize identity once and authenticate
-        request.user_id = self.get_user_id_str(request)
-        await self.authenticate_and_authorize(http_request, request.user_id)
-        
-        # Delegate to business logic service
-        return await self.grading_service.grade_context_relevance(request)
     
     async def handle_chat_request(self, request: ChatRequest, http_request: Request) -> Dict[str, Any]:
         """

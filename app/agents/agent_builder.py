@@ -54,6 +54,8 @@ def build_agent_kwargs(
         # Agent capabilities
         'enable_agentic_memory': agent_config.enable_agentic_memory,
         'enable_agentic_knowledge_filters': agent_config.enable_agentic_knowledge_filters,
+        # MANDATORY: Always add datetime to context
+        'add_datetime_to_context': agent_config.add_datetime_to_context,
     }
     
     # Output schema (for structured responses)
@@ -81,50 +83,4 @@ def build_agent_kwargs(
     agent_kwargs.update(filtered_extras)
     
     return agent_kwargs
-
-
-def attach_telemetry_wrapper(
-    agent: Agent, 
-    agent_config: AgentConfig, 
-    user_id: str, 
-    session_id: Optional[str],
-    project_id: Optional[str] = None,
-    widget_id: Optional[str] = None
-) -> None:
-    """
-    Attach a run_with_events wrapper to the agent for convenient telemetry.
-    
-    ⚠️ DEPRECATED: This method is no longer called from agent_factory.py.
-    
-    Usage tracking is now handled automatically in AgentInvocation for ALL execution paths:
-    - Streaming agents (via _track_usage_once() after streaming completes)
-    - Tool-based agents (via _track_usage_once() after agent.arun())
-    - Non-streaming agents (via _track_usage_once() after run_agent_with_events())
-    
-    This function is kept for backward compatibility but is not actively used.
-    The run_with_events method it creates is never called in the codebase.
-    
-    🔮 ORACLE PHASE 4: Enhanced to include projectId/widgetId for usage tracking.
-    
-    Modifies the agent in-place by adding a run_with_events method.
-    """
-    from app.agents.shared.run_event_logger import run_agent_with_events
-    
-    base_telemetry = {
-        "agentType": agent_config.agent_type,
-        "userId": user_id,
-        "sessionId": session_id,
-        "projectId": project_id,  # 🔮 ORACLE: Added for usage tracking
-        "widgetId": widget_id,    # 🔮 ORACLE: Added for usage tracking
-        "agentId": getattr(agent, "id", None),
-        "agentName": getattr(agent, "name", None),
-    }
-
-    def _run_with_events(*, telemetry_context: Optional[Dict[str, Any]] = None, **run_kwargs: Any):
-        merged_context = {k: v for k, v in base_telemetry.items() if v is not None}
-        if telemetry_context:
-            merged_context.update({k: v for k, v in telemetry_context.items() if v is not None})
-        return run_agent_with_events(agent, telemetry_context=merged_context, **run_kwargs)
-
-    setattr(agent, "run_with_events", _run_with_events)
 

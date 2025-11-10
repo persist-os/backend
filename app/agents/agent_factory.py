@@ -114,6 +114,9 @@ def create_agent(
             additional_context=additional_context
         )
     
+    # MANDATORY: Force add_datetime_to_context=True for ALL agents (no exceptions)
+    agent_config.add_datetime_to_context = True
+    
     # ALL PROMPTS NOW COME FROM CONVEX - NO .TXT FILE LOADING
     # Prompts are composed dynamically in AgentInvocation via Universal Prompt System
     merged_context = {**(agent_config.additional_context or {}), **(additional_context or {})}
@@ -161,6 +164,7 @@ def create_agent(
     logger.info(f"  - Provider: {agent_config.provider}")
     logger.info(f"  - Model ID: {agent_config.model_id}")
     logger.info(f"  - Output Schema: {agent_config.output_schema.__name__ if agent_config.output_schema else 'None'}")
+    logger.info(f"  - Add DateTime to Context: {agent_config.add_datetime_to_context} (MANDATORY)")
     logger.info(f"  - Prompts: Loaded from Convex via Universal Prompt System")
     
     # Create agent
@@ -170,6 +174,37 @@ def create_agent(
     # No wrapper needed - usage tracking happens after agent execution completes
     
     return agent
+
+
+def _get_fallback_config(provider: str, model_id: Optional[str]) -> Optional[Dict[str, str]]:
+    """
+    Get fallback provider and model config.
+    
+    Rules:
+    - If Gemini model fails → fallback to Azure Llama
+    - If Llama model fails → fallback to Google Gemini 2.0 Flash
+    
+    Returns:
+        Dict with "provider" and "model_id" keys, or None if no fallback
+    """
+    model_id_lower = (model_id or "").lower()
+    
+    # If using Gemini → fallback to Azure Llama
+    if "gemini" in model_id_lower or provider.lower() == "google":
+        return {
+            "provider": "azure",
+            "model_id": "llama-4-scout-17b-16e"
+        }
+    
+    # If using Llama → fallback to Google Gemini
+    if "llama" in model_id_lower:
+        return {
+            "provider": "google",
+            "model_id": "gemini-2.0-flash"
+        }
+    
+    # No fallback for other models
+    return None
 
 
 async def run_agent(
@@ -304,6 +339,9 @@ async def run_agent(
         ) if (temperature is not None or max_tokens is not None) else None
     )
     
+    # MANDATORY: Force add_datetime_to_context=True for ALL agents (no exceptions)
+    agent_config.add_datetime_to_context = True
+    
     # Build invocation config (Universal Prompt System always enabled)
     # Extract telemetry_context from kwargs if provided
     telemetry_context = kwargs.pop('telemetry_context', None)
@@ -342,109 +380,94 @@ async def run_agent(
         agent_config=agent_config
     )
     
-    # Execute agent
-    result = await invocation.execute(input=input, stream=stream)
-    
-    # Extract feedback signals if requested (NO NEW LLM CALLS - uses pattern matching)
-    if extract_feedback and not stream and isinstance(result, AgentInvocationResult):
-        from app.services.unified_feedback_service import get_unified_feedback_service
+    # Attempt primary provider with fallback logic
+    try:
+        result = await invocation.execute(input=input, stream=stream)
         
-        unified_feedback_service = get_unified_feedback_service()
-        feedback_signals = await unified_feedback_service.extract_feedback_signals(
-            user_input=input,
-            llm_response=result.run_output.content if hasattr(result.run_output, 'content') else None,
-            explicit_rating=None,  # Will be provided separately if available
-            user_actions=None  # Will be tracked separately
-        )
-        # Attach feedback signals to result
-        result.feedback_signals = feedback_signals
-    
-    # Usage tracking removed - now handled directly in agent_invocation for non-streaming, non-chat agents only
-    return result
-
-
-# Legacy function - kept for backward compatibility
-async def create_agent_invocation(
-    user_id: str,
-    session_id: Optional[str] = None,
-    *,
-    user_info: Optional[Union[str, Dict[str, Any]]] = None,
-    agent_type: Optional[str] = None,
-    agent_config: Optional[AgentConfig] = None,
-    invocation_config: Optional[AgentInvocationConfig] = None,
-    notepad_context: Optional[Dict[str, Any]] = None,
-    response_model: Optional[BaseModel] = None,
-    additional_context: Optional[Dict[str, Any]] = None,
-    input_prompt: Optional[str] = None,
-    stream: bool = False,
-    **kwargs: Any,
-):
-    """
-    DEPRECATED: Use run_agent() instead for simpler API.
-    
-    Legacy function kept for backward compatibility with existing code.
-    """
-    invocation_config = invocation_config or AgentInvocationConfig(
-        user_id=user_id,
-        session_id=session_id,
-    )
-
-    base_agent_config = agent_config or AgentConfig(
-        agent_type=agent_type or "chat",
-        additional_context=additional_context,
-    )
-
-    agent = create_agent(
-        user_id=user_id,
-        session_id=session_id,
-        user_info=user_info,
-        agent_type=agent_type,
-        agent_config=base_agent_config,
-        notepad_context=notepad_context,
-        response_model=None,
-        additional_context=additional_context,
-        **kwargs,
-    )
-
-    invocation = AgentInvocation(
-        agent=agent,
-        invocation_config=invocation_config,
-        agent_config=base_agent_config,
-    )
-    
-    if input_prompt is not None:
-        return await invocation.execute(input=input_prompt, stream=stream)
-    
-    return invocation
-
-
-# Convenience functions for common agent types
-def create_chat_agent(user_id: str, **kwargs) -> Agent:
-    """Create a chat agent with default configuration."""
-    return create_agent(user_id=user_id, agent_type="chat", **kwargs)
-
-
-def create_conversation_title_agent(user_id: str, **kwargs) -> Agent:
-    """Create a conversation title agent."""
-    return create_agent(user_id=user_id, agent_type="conversation_title", **kwargs)
-
-
-def create_grok_chat_agent(user_id: str, **kwargs) -> Agent:
-    """Create a chat agent configured to use the Grok model.
-    
-    Args:
-        user_id: The ID of the user
-        **kwargs: Additional arguments to pass to create_agent
+        # Extract feedback signals if requested
+        if extract_feedback and not stream and isinstance(result, AgentInvocationResult):
+            from app.services.unified_feedback_service import get_unified_feedback_service
+            
+            unified_feedback_service = get_unified_feedback_service()
+            feedback_signals = await unified_feedback_service.extract_feedback_signals(
+                user_input=input,
+                llm_response=result.run_output.content if hasattr(result.run_output, 'content') else None,
+                explicit_rating=None,
+                user_actions=None
+            )
+            result.feedback_signals = feedback_signals
         
-    Environment Variables:
-        GROK_API_KEY: Your Grok API key
-        GROK_BASE_URL: The base URL for the Grok API endpoint
-        GROK_DEPLOYMENT_NAME: The deployment name for the Grok model (default: grok-4-fast-reasoning)
-    """
-    config = AgentConfig(
-        agent_type="chat",
-        provider="grok",
-        **{k: v for k, v in kwargs.items() if k != 'agent_config'}
-    )
-    
-    return create_agent(user_id=user_id, agent_config=config)
+        return result
+        
+    except Exception as primary_error:
+        # Get fallback config: Gemini → Llama, Llama → Gemini
+        fallback_config = _get_fallback_config(agent_config.provider, agent_config.model_id)
+        if fallback_config:
+            fallback_provider = fallback_config["provider"]
+            fallback_model_id = fallback_config["model_id"]
+            
+            logger.warning(
+                f"[AgentFactory] Primary model failed ({agent_config.provider}/{agent_config.model_id}), "
+                f"trying fallback: {fallback_provider}/{fallback_model_id} - {str(primary_error)}"
+            )
+            try:
+                # Create fallback agent config with different provider/model
+                fallback_agent_config = AgentConfig(
+                    agent_type=agent_type,
+                    provider=fallback_provider,
+                    model_id=fallback_model_id,
+                    output_schema=output_schema,
+                    tools=tools,
+                    tool_choice="auto" if tools else "none",
+                    add_datetime_to_context=True,
+                    model_settings=agent_config.model_settings
+                )
+                
+                # Create fallback agent
+                fallback_agent = create_agent(
+                    user_id=user_id,
+                    session_id=session_id,
+                    user_info=user_info,
+                    agent_config=fallback_agent_config,
+                    notepad_context=notepad_context,
+                    project_id=project_id,
+                    widget_id=widget_id,
+                    **kwargs
+                )
+                
+                # Execute with fallback
+                fallback_invocation = AgentInvocation(
+                    agent=fallback_agent,
+                    invocation_config=invocation_config,
+                    agent_config=fallback_agent_config
+                )
+                result = await fallback_invocation.execute(input=input, stream=stream)
+                
+                logger.info(
+                    f"[AgentFactory] ✅ Fallback succeeded: {fallback_provider}/{fallback_model_id}"
+                )
+                
+                # Extract feedback signals if requested
+                if extract_feedback and not stream and isinstance(result, AgentInvocationResult):
+                    from app.services.unified_feedback_service import get_unified_feedback_service
+                    unified_feedback_service = get_unified_feedback_service()
+                    feedback_signals = await unified_feedback_service.extract_feedback_signals(
+                        user_input=input,
+                        llm_response=result.run_output.content if hasattr(result.run_output, 'content') else None,
+                        explicit_rating=None,
+                        user_actions=None
+                    )
+                    result.feedback_signals = feedback_signals
+                
+                return result
+            except Exception as fallback_error:
+                logger.error(
+                    f"[AgentFactory] ❌ Fallback also failed: {fallback_provider}/{fallback_model_id} - {str(fallback_error)}"
+                )
+        
+        # No fallback or fallback failed - re-raise original error
+        raise primary_error
+
+
+
+

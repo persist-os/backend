@@ -9,7 +9,6 @@ from app.models.chat_models import ChatRequest
 from app.auth.auth_service import auth_service
 from app.utility import validate_required_fields
 from app.utility.log_sanitizer import sanitize_request_data, log_request_metadata
-from app.agents.chat_engine.context.context_grader import context_grader
 from app.agents.chat_engine.context.chat_context_processors import MentionResolver, ContentContextMerger
 
 logger = logging.getLogger(__name__)
@@ -101,14 +100,12 @@ class ChatRequestBuilder:
     
     def _extract_user_context(self, request: ChatRequest):
         """Extract user context from vector search metadata."""
-        user_context, context_was_graded, grading_metadata = context_grader.extract_user_context(
-            request.vector_search_metadata or {}
-        )
+        metadata = request.vector_search_metadata or {}
         
-        # Set the attributes directly now that they're defined in the model
-        request.user_context = user_context
-        request.context_was_graded = context_was_graded
-        request.grading_metadata = grading_metadata
+        # Extract user context directly from metadata
+        request.user_context = metadata.get("user_context", metadata.get("", ""))
+        request.context_was_graded = metadata.get("graded", False)
+        request.grading_metadata = metadata.get("grading_summary", {})
     
     def _detect_context_types(self, request: ChatRequest):
         """Detect different types of context in the request."""

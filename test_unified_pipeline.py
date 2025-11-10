@@ -5,8 +5,8 @@ Verifies that the new factory pattern works correctly.
 
 import asyncio
 import logging
-from app.agents.agent_factory import create_agent, create_agent_invocation, AgentConfig
-from app.models.agent_invocation_models import AgentInvocationConfig, ContextProfile
+from app.agents.agent_factory import create_agent, run_agent
+from app.models.agent_invocation_models import ContextProfile
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -32,33 +32,29 @@ async def test_pipeline_agent():
     """Test agent with unified pipeline."""
     print("\n=== Testing Unified Pipeline ===")
     
-    invocation = create_agent_invocation(
-        user_id="test_user",
-        session_id="test_session",
-        invocation_config=AgentInvocationConfig(
-            user_id="test_user",
-            session_id="test_session",
-            context_profile=ContextProfile(
-                include_user_info=True,
-                include_shards=False,
-                include_project_items=False
-            ),
-            telemetry_context={
-                "test": True,
-                "source": "unit_test"
-            },
-            post_actions=[]  # No post actions for test
-        ),
-        agent_config=AgentConfig(
-            agent_type="chat",
-            provider="google",
-            telemetry_context={"agent_test": True}
-        )
+    context_profile = ContextProfile(
+        include_user_info=True,
+        include_shards=False,
+        include_project_items=False
     )
     
-    print(f"✓ Created invocation: {invocation}")
-    print(f"  - Has context profile: {invocation._invocation_config.context_profile is not None}")
-    print(f"  - Telemetry configured: {bool(invocation._invocation_config.telemetry_context)}")
+    result = await run_agent(
+        user_id="test_user",
+        input="Hello, this is a test",
+        agent_type="chat",
+        session_id="test_session",
+        provider="google",
+        context_profile=context_profile,
+        telemetry_context={
+            "test": True,
+            "source": "unit_test"
+        },
+        post_actions=[]  # No post actions for test
+    )
+    
+    print(f"✓ Executed agent: {result}")
+    print(f"  - Has context profile: {context_profile is not None}")
+    print(f"  - Result type: {type(result)}")
     
     return True
 
