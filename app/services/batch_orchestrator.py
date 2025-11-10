@@ -207,7 +207,9 @@ async def _update_cognitive_field(
             user_id=user_id,
             shards=shards,
             stardust=stardust,
-            existing_field=existing_field  # For intelligent layer selection
+            existing_field=existing_field,  # For intelligent layer selection
+            conversation_id=conversation_id,
+            project_id=project_id
         )
         
         if not formation_result.success:

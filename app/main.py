@@ -109,25 +109,58 @@ def setup_shutdown_handler():
     
     Cloud Run sends SIGTERM before killing the container.
     We need to cleanup resources (aiohttp sessions, Redis, etc.) before exit.
+    
+    Pattern from redis_claude_report.md lines 300-369 (Graceful Shutdown).
     """
     from app.utility.async_resource_manager import get_shutdown_manager
     
+    shutdown_initiated = False
+    
     def handle_shutdown_signal(sig, frame):
         """Handle SIGTERM/SIGINT gracefully."""
+        nonlocal shutdown_initiated
+        
+        # Second signal = force exit
+        if shutdown_initiated:
+            logger.warning(f"Received shutdown signal {sig} again, forcing exit...")
+            os._exit(1)
+        
+        shutdown_initiated = True
         logger.warning(f"Received shutdown signal {sig}, initiating graceful shutdown...")
+        
+        # Get shutdown manager and mark as shutting down ONLY for intentional shutdown
+        # NOT for uvicorn reload (which also sends SIGTERM)
         shutdown_manager = get_shutdown_manager()
         
-        # Create a new event loop if needed (signal handlers run outside async context)
+        # Check if this is uvicorn reload (development) vs real shutdown (production)
+        # In development with --reload, uvicorn will restart automatically
+        # In production, we want graceful shutdown
+        is_development = os.getenv("ENVIRONMENT", "development").lower() == "development"
+        
+        if not is_development:
+            # Production: Mark as shutting down to prevent new operations
+            shutdown_manager._is_shutting_down = True
+        else:
+            # Development: Don't block new operations, just cleanup resources
+            logger.info("Development mode detected, allowing uvicorn reload...")
+        
+        # Schedule shutdown coroutine on the main event loop
         try:
             loop = asyncio.get_event_loop()
         except RuntimeError:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
+            # No event loop running, exit immediately
+            logger.warning("No event loop running, forcing exit")
+            os._exit(1)
         
-        # Run shutdown coroutine
-        loop.run_until_complete(shutdown_manager.shutdown(timeout=10.0))
-        logger.info("Graceful shutdown complete, exiting...")
-        sys.exit(0)
+        if loop.is_running():
+            # Create task on running loop
+            asyncio.ensure_future(shutdown_manager.shutdown(timeout=30.0))
+            if not is_development:
+                logger.info("Graceful shutdown initiated. Press Ctrl+C again to force exit.")
+        else:
+            # If loop not running, exit immediately
+            logger.warning("Event loop not running, forcing exit")
+            os._exit(1)
     
     try:
         signal.signal(signal.SIGTERM, handle_shutdown_signal)

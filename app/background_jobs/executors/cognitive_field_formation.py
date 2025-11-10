@@ -53,13 +53,10 @@ def select_layers_to_update(
     layers_to_update = []
     
     # New cognitive field - start with Layer 1 only
+    # LOOSENED: No shard requirement - allow formation even with 0 shards
     if not cognitive_field or not cognitive_field.get("coreField"):
-        if len(shards) >= 10:  # Minimum threshold
-            logger.info(f"[LAYER_SELECTION] New field → Layer 1 (have {len(shards)} shards)")
-            return [1]
-        else:
-            logger.info(f"[LAYER_SELECTION] Insufficient data for Layer 1 (need 10 shards, have {len(shards)})")
-            return []
+        logger.info(f"[LAYER_SELECTION] New field → Layer 1 (have {len(shards)} shards)")
+        return [1]
     
     # Check Layer 1: New shards since last update?
     core_field = cognitive_field.get("coreField", {})
@@ -70,11 +67,11 @@ def select_layers_to_update(
         logger.info(f"[LAYER_SELECTION] {len(new_shards)} new shards → Layer 1 update")
         return [1]
     
-    # Check Layer 2: Layer 1 stable + sufficient shards?
+    # Check Layer 2: Layer 1 stable?
+    # LOOSENED: No shard requirement - proceed if Layer 1 exists
     if not cognitive_field.get("semanticMetadata"):
-        if len(shards) >= 10:
-            logger.info(f"[LAYER_SELECTION] Layer 1 exists, no Layer 2 → Layer 2 update")
-            return [2]
+        logger.info(f"[LAYER_SELECTION] Layer 1 exists, no Layer 2 → Layer 2 update")
+        return [2]
     
     # Check Layer 3: Layer 2 complete?
     if cognitive_field.get("semanticMetadata") and not cognitive_field.get("transparencyLayer"):
@@ -196,10 +193,14 @@ async def execute_cognitive_field_formation(user_id: str, payload: Dict[str, Any
             # TODO: Use select_layers_to_update() for intelligent layer selection
             # For now, execute all 5 layers (full formation)
             # Future: Query existing cognitive field, determine which layers need updates
+            # Note: This executor doesn't have conversation/project context, so pass None
+            # The layer executor will use shards/stardust if available, or fetch messages/A2A/fingerprint if IDs provided
             formation_result = await layer_executor.execute_full_formation(
                 user_id=user_id,
                 shards=shards,
-                stardust=stardust
+                stardust=stardust,
+                conversation_id=payload.get("conversation_id"),  # Optional from payload
+                project_id=payload.get("project_id")  # Optional from payload
             )
             
             if formation_result.success:

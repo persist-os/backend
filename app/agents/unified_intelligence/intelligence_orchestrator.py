@@ -163,7 +163,7 @@ class IntelligenceOrchestrator:
             job_type=JobType.COGNITIVE_FIELD_FORMATION,
             user_id=user_id,
             payload=payload,
-            priority=JobPriority.NORMAL,
+            priority=JobPriority.LOW,  # DEPRIORITIZED: Cognitive field updates are background work
             delay_seconds=delay_seconds
         )
         

@@ -66,7 +66,9 @@ class LayerExecutor:
         shards: List[Dict[str, Any]],
         stardust: List[Dict[str, Any]],
         existing_field: Optional[Dict[str, Any]] = None,
-        force_all_layers: bool = False
+        force_all_layers: bool = False,
+        conversation_id: Optional[str] = None,
+        project_id: Optional[str] = None
     ) -> LayeredFormationResult:
         """
         Execute layer formation with INTELLIGENT layer selection (staggered approach).
@@ -121,7 +123,9 @@ class LayerExecutor:
                 user_id=user_id,
                 shards=shards,
                 stardust=stardust,
-                layer_outputs=layer_outputs
+                layer_outputs=layer_outputs,
+                conversation_id=conversation_id,
+                project_id=project_id
             )
             
             if result.success:
@@ -146,7 +150,9 @@ class LayerExecutor:
         user_id: str,
         shards: List[Dict],
         stardust: List[Dict],
-        layer_outputs: Dict[int, Any]
+        layer_outputs: Dict[int, Any],
+        conversation_id: Optional[str] = None,
+        project_id: Optional[str] = None
     ) -> LayerResult:
         """Execute single layer with error handling."""
         start = time.time()
@@ -154,7 +160,12 @@ class LayerExecutor:
         
         try:
             # Build context from previous successful layers
-            context = build_layer_context(num, shards, stardust, layer_outputs)
+            context = await build_layer_context(
+                num, shards, stardust, layer_outputs, 
+                user_id=user_id,
+                conversation_id=conversation_id,
+                project_id=project_id
+            )
             
             logger.debug(f"[LAYER{num}] Context: {len(context)} chars")
             

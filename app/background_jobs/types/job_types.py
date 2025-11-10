@@ -31,8 +31,9 @@ class JobStatus(str, Enum):
 
 class JobPriority(str, Enum):
     """Job priority levels"""
+    CRITICAL = "critical"  # User-facing operations (Phase 1)
     LOW = "low"
-    NORMAL = "normal"
+    NORMAL = "normal"      # Background operations (Phase 1)
     HIGH = "high"
     URGENT = "urgent"
 

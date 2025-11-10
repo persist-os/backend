@@ -61,7 +61,7 @@ async def trigger_manual_formation(
                 "force_formation": request.force,
                 "max_fields": 10
             },
-            priority=JobPriority.NORMAL
+            priority=JobPriority.LOW  # DEPRIORITIZED: Cognitive field updates are background work
         )
         
         if not job_id:
