@@ -107,9 +107,13 @@ class OrchestratorService:
         try:
             from app.agents.agent_factory import run_agent
             
-            # Get enriched context from Nexus
+            # Get enriched context from Nexus (with exception handling)
             logger.info(f"[OrchestratorService] 📊 Fetching enriched context...")
-            enriched_context = await self.get_enriched_context(user_id, project_id)
+            try:
+                enriched_context = await self.get_enriched_context(user_id, project_id)
+            except Exception as e:
+                logger.error(f"[OrchestratorService] Failed to get enriched context: {e}", exc_info=True)
+                enriched_context = {}  # Fallback to empty dict
             
             existing_widget_count = len(enriched_context.get("existing_widgets", []))
             goal_count = len(enriched_context.get("project_goals", []))
@@ -120,12 +124,17 @@ class OrchestratorService:
                 f"{existing_widget_count} widgets, {goal_count} goals, {constraint_count} constraints"
             )
             
-            # Build orchestrator input
+            # Build orchestrator input (with exception handling)
             logger.debug(f"[OrchestratorService] 📝 Formatting orchestrator input...")
-            orchestrator_input = self._format_input(
-                chat_output=chat_output,
-                enriched_context=enriched_context
-            )
+            try:
+                orchestrator_input = self._format_input(
+                    chat_output=chat_output,
+                    enriched_context=enriched_context
+                )
+            except Exception as e:
+                logger.error(f"[OrchestratorService] Failed to format input: {e}", exc_info=True)
+                # Fallback to minimal input
+                orchestrator_input = f"Chat output: {chat_output[:500]}..."
             
             logger.debug(f"[OrchestratorService] Input formatted ({len(orchestrator_input)} chars)")
             
@@ -136,62 +145,81 @@ class OrchestratorService:
             from app.models.orchestrator_models import OrchestratorDecision
             from app.models.agent_invocation_models import ContextProfile
             
-            # Run orchestrator with structured output (NO TOOLS)
+            # Run orchestrator with structured output (NO TOOLS) - with exception handling
             # CRITICAL: Include full context profile for orchestrator (vector search, project items, A2A notes)
             # This ensures orchestrator has access to relevant user context for better widget decisions
-            result = await run_agent(
-                user_id=user_id,
-                input=orchestrator_input,
-                agent_type="orchestrator",
-                tools=[],  # NO TOOLS
-                output_schema=OrchestratorDecision,  # Structured JSON output
-                project_id=project_id,
-                session_id=conversation_id,
-                stream=False,
-                context_profile=ContextProfile(
-                    include_user_info=True,
-                    include_shards=True,  # Vector search enabled
-                    include_project_items=True,  # Project items prioritized
-                    include_a2a_notes=True,  # Always include A2A notes
-                    manual_overrides={
+            try:
+                result = await run_agent(
+                    user_id=user_id,
+                    input=orchestrator_input,
+                    agent_type="orchestrator",
+                    tools=[],  # NO TOOLS
+                    output_schema=OrchestratorDecision,  # Structured JSON output
+                    project_id=project_id,
+                    session_id=conversation_id,
+                    stream=False,
+                    context_profile=ContextProfile(
+                        include_user_info=True,
+                        include_shards=True,  # Vector search enabled
+                        include_project_items=True,  # Project items prioritized
+                        include_a2a_notes=True,  # Always include A2A notes
+                        manual_overrides={
+                            "project_id": project_id,
+                            "conversation_id": conversation_id,
+                            "content_types": ["message", "note", "shard"],
+                            "vector_search_limit": 10
+                        }
+                    )
+                )
+            except Exception as e:
+                logger.error(f"[OrchestratorService] run_agent failed: {e}", exc_info=True)
+                # Return error A2ANote instead of raising
+                return A2ANote(
+                    agent_id="orchestrator",
+                    announcement="Orchestration failed - agent execution error",
+                    completed_actions=[],
+                    metadata={
+                        "error": str(e),
+                        "error_type": type(e).__name__,
                         "project_id": project_id,
-                        "conversation_id": conversation_id,
-                        "content_types": ["message", "note", "shard"],
-                        "vector_search_limit": 10
+                        "stage": "run_agent"
                     }
                 )
-            )
             
             logger.info(f"[OrchestratorService] ✅ Orchestrator agent completed")
             
-            # Extract structured decision
+            # Extract structured decision (with comprehensive exception handling)
             decision = None
-            if hasattr(result, 'output_data') and result.output_data:
-                # ✅ output_schema was used - output_data is already validated Pydantic model
-                decision = result.output_data
-                logger.info(f"[OrchestratorService] ✅ Using output_data (Pydantic model)")
-            elif hasattr(result, 'run_output') and result.run_output:
-                # Fallback: parse from run_output.content (should be JSON string)
-                import json
-                try:
-                    content = result.run_output.content if hasattr(result.run_output, 'content') else str(result.run_output)
-                    if isinstance(content, str):
-                        # Parse JSON string to dict, then create Pydantic model
-                        decision_dict = json.loads(content)
-                        decision = OrchestratorDecision(**decision_dict)
-                        logger.info(f"[OrchestratorService] ✅ Parsed decision from run_output.content")
-                    elif isinstance(content, dict):
-                        # Already a dict, create Pydantic model
-                        decision = OrchestratorDecision(**content)
-                        logger.info(f"[OrchestratorService] ✅ Created decision from dict")
-                    else:
-                        logger.error(f"[OrchestratorService] Unexpected content type: {type(content)}")
-                except (json.JSONDecodeError, ValueError, TypeError) as e:
-                    logger.error(f"[OrchestratorService] Failed to parse decision: {e}")
-                    logger.error(f"[OrchestratorService] Content: {content[:500] if isinstance(content, str) else content}")
-            else:
-                logger.error(f"[OrchestratorService] Failed to extract decision from result type: {type(result)}")
-                logger.error(f"[OrchestratorService] Result attributes: {dir(result)}")
+            try:
+                if hasattr(result, 'output_data') and result.output_data:
+                    # ✅ output_schema was used - output_data is already validated Pydantic model
+                    decision = result.output_data
+                    logger.info(f"[OrchestratorService] ✅ Using output_data (Pydantic model)")
+                elif hasattr(result, 'run_output') and result.run_output:
+                    # Fallback: parse from run_output.content (should be JSON string)
+                    import json
+                    try:
+                        content = result.run_output.content if hasattr(result.run_output, 'content') else str(result.run_output)
+                        if isinstance(content, str):
+                            # Parse JSON string to dict, then create Pydantic model
+                            decision_dict = json.loads(content)
+                            decision = OrchestratorDecision(**decision_dict)
+                            logger.info(f"[OrchestratorService] ✅ Parsed decision from run_output.content")
+                        elif isinstance(content, dict):
+                            # Already a dict, create Pydantic model
+                            decision = OrchestratorDecision(**content)
+                            logger.info(f"[OrchestratorService] ✅ Created decision from dict")
+                        else:
+                            logger.error(f"[OrchestratorService] Unexpected content type: {type(content)}")
+                    except (json.JSONDecodeError, ValueError, TypeError) as e:
+                        logger.error(f"[OrchestratorService] Failed to parse decision: {e}", exc_info=True)
+                        logger.error(f"[OrchestratorService] Content: {content[:500] if isinstance(content, str) else content}")
+                else:
+                    logger.error(f"[OrchestratorService] Failed to extract decision from result type: {type(result)}")
+                    logger.error(f"[OrchestratorService] Result attributes: {dir(result)}")
+            except Exception as e:
+                logger.error(f"[OrchestratorService] Exception extracting decision: {e}", exc_info=True)
+                decision = None
             
             if not decision:
                 logger.error(f"[OrchestratorService] No decision extracted - skipping orchestration")
@@ -199,7 +227,7 @@ class OrchestratorService:
                     agent_id="orchestrator",
                     announcement="Orchestration failed - no decision",
                     completed_actions=[],
-                    metadata={"error": "No decision extracted", "project_id": project_id}
+                    metadata={"error": "No decision extracted", "project_id": project_id, "stage": "decision_extraction"}
                 )
             
             # Validate decision is OrchestratorDecision instance
@@ -209,7 +237,7 @@ class OrchestratorService:
                     agent_id="orchestrator",
                     announcement="Orchestration failed - invalid decision type",
                     completed_actions=[],
-                    metadata={"error": f"Invalid decision type: {type(decision)}", "project_id": project_id}
+                    metadata={"error": f"Invalid decision type: {type(decision)}", "project_id": project_id, "stage": "decision_validation"}
                 )
             
             logger.info(f"[OrchestratorService] 📋 Decision action: {decision.widget_action.action}")
@@ -221,15 +249,19 @@ class OrchestratorService:
                 f"conversation={conversation_id}, fingerprint={fingerprint_id}, cognitive_field={cognitive_field_id}"
             )
             
-            # Trigger cognitive field layer update if orchestrator decided
+            # Trigger cognitive field layer update if orchestrator decided (with exception handling)
             cognitive_field_update_result = None
             if decision.should_update_cognitive_field and conversation_id:
-                cognitive_field_update_result = await self._trigger_cognitive_field_update(
-                    project_id=project_id,
-                    user_id=user_id,
-                    conversation_id=conversation_id,
-                    cognitive_field_id=cognitive_field_id
-                )
+                try:
+                    cognitive_field_update_result = await self._trigger_cognitive_field_update(
+                        project_id=project_id,
+                        user_id=user_id,
+                        conversation_id=conversation_id,
+                        cognitive_field_id=cognitive_field_id
+                    )
+                except Exception as e:
+                    logger.error(f"[OrchestratorService] Failed to trigger cognitive field update: {e}", exc_info=True)
+                    cognitive_field_update_result = None
             
             # Post progress message to chat using conversational factory
             if decision.progress_message:
@@ -260,38 +292,46 @@ class OrchestratorService:
                 except Exception as e:
                     logger.error(f"[OrchestratorService] ❌ Exception posting message: {e}", exc_info=True)
             
-            # Execute widget action programmatically
+            # Execute widget action programmatically (with exception handling)
             widget_action_result = None
-            if decision.widget_action.action == "create":
-                widget_action_result = await self._create_widget_programmatically(
-                    user_id=user_id,
-                    project_id=project_id,
-                    conversation_id=conversation_id,  # Pass conversation_id from chat
-                    widget_name=decision.widget_action.widget_name,
-                    mission=decision.widget_action.mission,
-                    capabilities=decision.widget_action.capabilities,
-                    orchestrator_vision=decision.analysis_summary  # Pass orchestrator's vision
-                )
-            elif decision.widget_action.action == "update":
-                # Resolve widget name to ID programmatically using enriched context
-                widget_id = self._resolve_widget_name_to_id(
-                    enriched_context=enriched_context,
-                    widget_name=decision.widget_action.widget_name
-                )
-                if not widget_id:
-                    logger.warning(
-                        f"[OrchestratorService] Could not resolve widget name '{decision.widget_action.widget_name}' "
-                        f"to ID - skipping update"
-                    )
-                    widget_action_result = None
-                else:
-                    widget_action_result = await self._trigger_widget_update_programmatically(
+            try:
+                if decision.widget_action.action == "create":
+                    widget_action_result = await self._create_widget_programmatically(
                         user_id=user_id,
                         project_id=project_id,
-                        widget_id=widget_id,  # Now using programmatically resolved ID
-                        reason=decision.widget_action.update_reason,
-                        conversation_id=conversation_id  # Pass conversation_id from chat
+                        conversation_id=conversation_id,  # Pass conversation_id from chat
+                        widget_name=decision.widget_action.widget_name,
+                        mission=decision.widget_action.mission,
+                        capabilities=decision.widget_action.capabilities,
+                        orchestrator_vision=decision.analysis_summary  # Pass orchestrator's vision
                     )
+                elif decision.widget_action.action == "update":
+                    # Resolve widget name to ID programmatically using enriched context
+                    try:
+                        widget_id = self._resolve_widget_name_to_id(
+                            enriched_context=enriched_context,
+                            widget_name=decision.widget_action.widget_name
+                        )
+                        if not widget_id:
+                            logger.warning(
+                                f"[OrchestratorService] Could not resolve widget name '{decision.widget_action.widget_name}' "
+                                f"to ID - skipping update"
+                            )
+                            widget_action_result = None
+                        else:
+                            widget_action_result = await self._trigger_widget_update_programmatically(
+                                user_id=user_id,
+                                project_id=project_id,
+                                widget_id=widget_id,  # Now using programmatically resolved ID
+                                reason=decision.widget_action.update_reason,
+                                conversation_id=conversation_id  # Pass conversation_id from chat
+                            )
+                    except Exception as e:
+                        logger.error(f"[OrchestratorService] Failed to resolve or trigger widget update: {e}", exc_info=True)
+                        widget_action_result = None
+            except Exception as e:
+                logger.error(f"[OrchestratorService] Failed to execute widget action: {e}", exc_info=True)
+                widget_action_result = None
             
             logger.info(f"[OrchestratorService] ✅ Analysis complete for project {project_id}")
             
