@@ -528,9 +528,13 @@ class ContextEnrichmentService:
                     episode_error,
                 )
             try:
+                from app.rate_limiter.redis_client import execute_with_retry
                 redis_client = await get_redis_client()
                 if redis_client:
-                    await redis_client.sadd("cognitive_field:merge:candidates", user_id)
+                    await execute_with_retry(
+                        lambda client: client.sadd("cognitive_field:merge:candidates", user_id),
+                        client=redis_client
+                    )
             except Exception as redis_error:
                 logger.debug(
                     "[ContextEnrichment] Failed to flag merge candidate: %s",

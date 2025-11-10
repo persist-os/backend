@@ -7,6 +7,8 @@ import os
 import queue
 import logging
 import asyncio
+import faulthandler
+import signal
 from fastapi import Request, Depends, HTTPException, status
 
 from app.routes import chat, smart_note, api_keys, ambient_insights, feedback, markdown
@@ -74,6 +76,32 @@ formatter = logging.Formatter('LOG: %(message)s')
 handler.setFormatter(formatter)
 logging.getLogger().addHandler(handler)
 
+# --- Stack Trace Dump Handler for Debugging Hangs ---
+def setup_stack_trace_handler():
+    """
+    Register SIGUSR1 handler for debugging hung processes.
+    
+    To dump stack traces when process hangs:
+    1. Find PID: ps aux | grep uvicorn
+    2. Send signal: kill -SIGUSR1 <PID>
+    3. Check logs for stack trace dump
+    
+    Reference: Gemini Report Section 1, Method 2
+    """
+    def dump_stack_trace(sig, frame):
+        stderr_fd = os.dup(2)
+        with os.fdopen(stderr_fd, 'w') as f:
+            f.write(f"--- STACK TRACE DUMP (Signal {sig}) ---\n")
+            faulthandler.dump_traceback(file=f, all_threads=True)
+            f.write("--- END STACK TRACE DUMP ---\n")
+            f.flush()
+    
+    try:
+        signal.signal(signal.SIGUSR1, dump_stack_trace)
+        logger.info(f"[STARTUP] Stack trace handler registered. To dump: kill -SIGUSR1 {os.getpid()}")
+    except Exception as e:
+        logger.error(f"[STARTUP] Failed to setup signal handler: {e}")
+
 # --- FastAPI Initialization ---
 async def lifespan(app: FastAPI):
     # Initialize application resources
@@ -83,12 +111,19 @@ async def lifespan(app: FastAPI):
     shutdown_manager = get_shutdown_manager()
     shutdown_manager.register_shutdown_callback(lambda: app.state.async_client.aclose())
     
+    # Register shutdown callback for embedding service
+    from app.agents.shared_services.embedding_service import embedding_service
+    shutdown_manager.register_shutdown_callback(lambda: embedding_service.cleanup())
+    
     # Clean up old session files on startup
     try:
         session_file_manager.cleanup_old_sessions(max_age_hours=24)
         logger.info("Cleaned up old session files on startup")
     except Exception as e:
         logger.error(f"Error cleaning up session files on startup: {e}")
+    
+    # Setup stack trace dump handler for debugging hangs
+    setup_stack_trace_handler()
     
     # === SYNC SUBSCRIPTION PLANS TO CONVEX ===
     logger.info("[STARTUP] Syncing subscription plans to Convex")
@@ -173,14 +208,22 @@ async def lifespan(app: FastAPI):
         scheduler_task = asyncio.create_task(scheduler.start())
         logger.info("[STARTUP] ✅ Delayed job scheduler started")
         
-        # 5. Recover stuck jobs from previous restarts
+        # 5. Recover stuck jobs from previous restarts (non-blocking)
+        # Run in background to prevent startup hang if Convex is slow
         try:
             from app.background_jobs.job_recovery import recover_stuck_jobs
-            recovery_result = await recover_stuck_jobs(max_age_minutes=10)
-            if recovery_result.get("recovered", 0) > 0:
-                logger.info(f"[STARTUP] ✅ Recovered {recovery_result['recovered']} stuck jobs")
+            async def _recover_jobs():
+                try:
+                    recovery_result = await recover_stuck_jobs(max_age_minutes=10)
+                    if recovery_result.get("recovered", 0) > 0:
+                        logger.info(f"[JOB_RECOVERY] ✅ Recovered {recovery_result['recovered']} stuck jobs")
+                except Exception as e:
+                    logger.warning(f"[JOB_RECOVERY] ⚠️ Job recovery failed (non-critical): {e}")
+            
+            asyncio.create_task(_recover_jobs())
+            logger.info("[STARTUP] ✅ Job recovery started (background)")
         except Exception as recovery_error:
-            logger.warning(f"[STARTUP] ⚠️ Job recovery failed (non-critical): {recovery_error}")
+            logger.warning(f"[STARTUP] ⚠️ Job recovery initialization failed: {recovery_error}")
         
     except Exception as e:
         logger.error(f"[STARTUP] ❌ Failed to initialize background job system: {e}")

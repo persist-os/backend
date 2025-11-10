@@ -413,7 +413,7 @@ async def track_prompt_effectiveness(
     """
     Track prompt effectiveness for learning (async, non-blocking).
     
-    Uses exponential moving average to update effectiveness metrics.
+    Passes raw execution result to Convex, which calculates effectiveness metrics internally.
     """
     try:
         from app.convex_toolkit.api.prompts_convex import (
@@ -432,37 +432,24 @@ async def track_prompt_effectiveness(
         
         # Collect all update tasks (no await in loop - LAW IV compliance)
         update_tasks = []
-        prompt_metadata = []  # Store metadata for logging
+        prompt_ids = []  # Store prompt IDs for logging
         
         for prompt in prompts:
             prompt_id = prompt.get("_id")
             if not prompt_id:
                 continue
             
-            current_effectiveness = prompt.get("effectiveness", 0.5)
-            current_success_rate = prompt.get("successRate", 0.5)
-            
-            # Exponential moving average (alpha = 0.2)
-            alpha = 0.2
-            new_success_value = 1.0 if success else 0.0
-            new_effectiveness = (alpha * new_success_value) + ((1 - alpha) * current_effectiveness)
-            new_success_rate = (alpha * new_success_value) + ((1 - alpha) * current_success_rate)
-            
-            # Create update task (no await yet)
+            # Create update task (no await yet) - pass raw execution result
             update_tasks.append(
                 update_prompt_effectiveness(
                     prompt_id=prompt_id,
-                    effectiveness=new_effectiveness,
-                    success_rate=new_success_rate
+                    execution_success=success,
+                    usage_increment=1
                 )
             )
             
-            # Store metadata for logging
-            prompt_metadata.append({
-                "prompt_id": prompt_id,
-                "current_effectiveness": current_effectiveness,
-                "new_effectiveness": new_effectiveness
-            })
+            # Store prompt ID for logging
+            prompt_ids.append(prompt_id)
         
         # Execute all updates in parallel (LAW IV: Atomicity)
         if update_tasks:
@@ -472,13 +459,15 @@ async def track_prompt_effectiveness(
             for i, result in enumerate(results):
                 if isinstance(result, Exception):
                     logger.debug(
-                        f"[PROMPT_TRACK] Failed to update prompt {prompt_metadata[i]['prompt_id']}: {result}"
+                        f"[PROMPT_TRACK] Failed to update prompt {prompt_ids[i]}: {result}"
+                    )
+                elif hasattr(result, 'success') and result.success:
+                    logger.debug(
+                        f"[PROMPT_TRACK] Updated prompt {prompt_ids[i]}: execution_success={success}"
                     )
                 else:
                     logger.debug(
-                        f"[PROMPT_TRACK] Updated prompt {prompt_metadata[i]['prompt_id']}: "
-                        f"effectiveness {prompt_metadata[i]['current_effectiveness']:.2f} → "
-                        f"{prompt_metadata[i]['new_effectiveness']:.2f}"
+                        f"[PROMPT_TRACK] Update failed for prompt {prompt_ids[i]}: {getattr(result, 'error', 'Unknown error')}"
                     )
             
     except Exception as e:

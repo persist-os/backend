@@ -47,7 +47,7 @@ class RedisJobQueue:
     
     STREAM_NAME = "crystal:jobs:queue"
     CONSUMER_GROUP = "crystal_workers"
-    BLOCK_TIMEOUT_MS = 2000  # 2 second block (safe with Redis timeout)
+    BLOCK_TIMEOUT_MS = 5000  # Gemini: 5 second block (socket_timeout must be > this)
     JOB_TTL_HOURS = 24  # Cleanup completed jobs after 24 hours
     MAX_STREAM_LENGTH = 10000  # Trim stream to prevent unbounded growth
     
@@ -221,15 +221,16 @@ class RedisJobQueue:
             return None
         
         try:
-            # XREADGROUP blocks, so we don't use retry wrapper (timeout is expected)
-            # Call Redis directly - if it fails, we'll get None and retry in worker loop
-            messages = await redis_client.xreadgroup(
-                groupname=self.CONSUMER_GROUP,
-                consumername=consumer_name,
-                streams={self.STREAM_NAME: '>'},
-                count=1,
-                block=self.BLOCK_TIMEOUT_MS
-            )
+            # Master timeout prevents infinite hang (Gemini Report Section 3)
+            # Timeout hierarchy: 15s (master) > 10s (socket_timeout) > 5s (block)
+            async with asyncio.timeout(15):
+                messages = await redis_client.xreadgroup(
+                    groupname=self.CONSUMER_GROUP,
+                    consumername=consumer_name,
+                    streams={self.STREAM_NAME: '>'},
+                    count=1,
+                    block=self.BLOCK_TIMEOUT_MS
+                )
             
             if not messages:
                 return None
@@ -270,7 +271,8 @@ class RedisJobQueue:
             }
             
         except asyncio.TimeoutError:
-            # Expected when no jobs available during block period - silent
+            # Master timeout fired - connection is suspect (Gemini Report)
+            logger.error(f"[REDIS_QUEUE] xreadgroup timed out after 15s. Possible Redis hang or connection issue.")
             return None
         except Exception as e:
             # Only log if it's a real error (not timeout)

@@ -121,31 +121,38 @@ async def query_widget_prompts(
 
 async def update_prompt_effectiveness(
     prompt_id: str,
-    effectiveness: float,
-    success_rate: float
+    execution_success: bool,
+    usage_increment: Optional[int] = None
 ) -> ConvexResponse[bool]:
     """
     Update prompt learning metrics.
     
     Args:
         prompt_id: Prompt ID to update
-        effectiveness: Effectiveness score (0.0 to 1.0)
-        success_rate: Success rate (0.0 to 1.0)
+        execution_success: Whether the execution using this prompt was successful (boolean)
+        usage_increment: Optional usage count increment (defaults to 1 in Convex)
     
     Returns:
         ConvexResponse containing success boolean
+        
+    Note:
+        Convex mutation calculates effectiveness and success_rate internally using
+        exponential moving average (alpha = 0.1). Backend passes raw execution result only.
     """
     try:
-        logger.info(f"[PromptConvex] Updating prompt effectiveness: prompt={prompt_id}, effectiveness={effectiveness}")
+        logger.info(f"[PromptConvex] Updating prompt effectiveness: prompt={prompt_id}, execution_success={execution_success}")
+        
+        args = {
+            "promptId": prompt_id,
+            "executionSuccess": execution_success
+        }
+        if usage_increment is not None:
+            args["usageIncrement"] = usage_increment
         
         response = await call_convex_api(
-            path="api/prompts/update",
+            path="api/prompts/effectiveness",
             method="POST",
-            args={
-                "promptId": prompt_id,
-                "effectiveness": effectiveness,
-                "successRate": success_rate
-            }
+            args=args
         )
         
         unwrapped = unwrap_convex_response(response, context="update_prompt_effectiveness")

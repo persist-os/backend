@@ -12,6 +12,7 @@ import time
 from typing import Dict
 import redis.asyncio as redis
 from app.rate_limiter.convex_strategy import batch_write_usage_to_convex
+from app.rate_limiter.redis_client import execute_with_retry
 from app.config import REDIS_ENABLED
 
 logger = logging.getLogger("batch_sync")
@@ -31,7 +32,10 @@ async def batch_sync_once(redis_client):
     # Acquire lock
     have_lock = False
     try:
-        have_lock = await redis_client.set(LOCK_KEY, lock_id, nx=True, ex=LOCK_TTL)
+        have_lock = await execute_with_retry(
+            lambda client: client.set(LOCK_KEY, lock_id, nx=True, ex=LOCK_TTL),
+            client=redis_client
+        )
     except Exception:
         have_lock = False
     if not have_lock:
@@ -42,9 +46,15 @@ async def batch_sync_once(redis_client):
         await reset_usage(redis_client, list(usage.keys()))
     # Release lock
     try:
-        lock_val = await redis_client.get(LOCK_KEY)
-        if lock_val and lock_val.decode() == lock_id:
-            await redis_client.delete(LOCK_KEY)
+        lock_val = await execute_with_retry(
+            lambda client: client.get(LOCK_KEY),
+            client=redis_client
+        )
+        if lock_val and (lock_val.decode() if isinstance(lock_val, bytes) else lock_val) == lock_id:
+            await execute_with_retry(
+                lambda client: client.delete(LOCK_KEY),
+                client=redis_client
+            )
     except Exception:
         pass
     return True
@@ -56,12 +66,21 @@ async def get_all_usage(redis_client: redis.Redis) -> Dict[str, int]:
     usage = {}
     cursor = 0
     while True:
-        cursor, keys = await redis_client.scan(cursor=cursor, match=f"{USAGE_COUNTER_PREFIX}*", count=100)
+        scan_result = await execute_with_retry(
+            lambda client: client.scan(cursor=cursor, match=f"{USAGE_COUNTER_PREFIX}*", count=100),
+            client=redis_client
+        )
+        if scan_result is None:
+            break
+        cursor, keys = scan_result
         if keys:
-            # Parallelize zcard calls
+            # Parallelize zcard calls - wrap each in execute_with_retry
             async def get_count(key):
-                count = await redis_client.zcard(key)
-                return (key.decode() if isinstance(key, bytes) else key, count)
+                count = await execute_with_retry(
+                    lambda client: client.zcard(key),
+                    client=redis_client
+                )
+                return (key.decode() if isinstance(key, bytes) else key, count or 0)
             results = await asyncio.gather(*(get_count(key) for key in keys))
             usage.update(dict(results))
         if cursor == 0:
@@ -73,7 +92,10 @@ async def reset_usage(redis_client: redis.Redis, keys: list):
     Reset usage counters for the given keys.
     """
     for key in keys:
-        await redis_client.delete(key)
+        await execute_with_retry(
+            lambda client: client.delete(key),
+            client=redis_client
+        )
 
 async def batch_sync_worker(redis_client: redis.Redis, shutdown_event: asyncio.Event = None):
     """
@@ -89,7 +111,10 @@ async def batch_sync_worker(redis_client: redis.Redis, shutdown_event: asyncio.E
             # Acquire lock (simple advisory lock)
             have_lock = False
             try:
-                have_lock = await redis_client.set(LOCK_KEY, lock_id, nx=True, ex=LOCK_TTL)
+                have_lock = await execute_with_retry(
+                    lambda client: client.set(LOCK_KEY, lock_id, nx=True, ex=LOCK_TTL),
+                    client=redis_client
+                )
             except Exception as lock_e:
                 logger.warning(f"Could not acquire batch sync lock: {lock_e}")
             if not have_lock:
@@ -104,9 +129,15 @@ async def batch_sync_worker(redis_client: redis.Redis, shutdown_event: asyncio.E
                     logger.debug("Batch sync: No usage counters found in Redis.")
                 # Release lock
                 try:
-                    lock_val = await redis_client.get(LOCK_KEY)
-                    if lock_val and lock_val.decode() == lock_id:
-                        await redis_client.delete(LOCK_KEY)
+                    lock_val = await execute_with_retry(
+                        lambda client: client.get(LOCK_KEY),
+                        client=redis_client
+                    )
+                    if lock_val and (lock_val.decode() if isinstance(lock_val, bytes) else lock_val) == lock_id:
+                        await execute_with_retry(
+                            lambda client: client.delete(LOCK_KEY),
+                            client=redis_client
+                        )
                 except Exception as unlock_e:
                     logger.warning(f"Could not release batch sync lock: {unlock_e}")
         except Exception as e:
