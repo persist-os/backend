@@ -46,9 +46,6 @@ _max_retry_delay = 30  # Maximum backoff in seconds
 _connection_error = False  # Flag to track persistent connection issues
 _skip_redis = False  # Flag to skip Redis operations entirely
 _redis_client_lock = asyncio.Lock()  # Lock for thread-safe singleton initialization
-_last_health_check_time = 0.0  # Track last health check time for time-based validation
-_HEALTH_CHECK_INTERVAL = 30.0  # Check health every 30 seconds (time-based)
-_HEALTH_CHECK_FREQUENCY = 10  # Check health every 10th attempt (frequency-based)
 
 # Circuit breaker state tracking
 _circuit_breaker_failures = 0
@@ -100,42 +97,9 @@ async def get_redis_client() -> Optional[redis.Redis]:
         _skip_redis = True  # Stop trying Redis for this session
         return None
     
+    # Return existing client if available (pool handles health checks automatically)
     if _redis_client is not None:
-        # **IMPROVED: Health check frequency increased from every 100th to every 10th attempt**
-        # Also check time-based (every 30 seconds) to catch stale connections faster
-        global _last_health_check_time
-        current_time = time.time()
-        should_check_health = (
-            (_connection_attempts > 0 and _connection_attempts % _HEALTH_CHECK_FREQUENCY == 0) or
-            (current_time - _last_health_check_time > _HEALTH_CHECK_INTERVAL)
-        )
-        
-        if should_check_health:
-            try:
-                is_connected = await _check_redis_health(_redis_client)
-                _last_health_check_time = current_time
-                if is_connected:
-                    return _redis_client
-                else:
-                    logger.warning("Existing Redis client failed health check, creating new connection")
-                    try:
-                        await _cleanup_client()
-                    except Exception as cleanup_error:
-                        logger.error(f"Error during cleanup after health check failure: {cleanup_error}")
-            except Exception as e:
-                logger.warning(f"Error checking Redis health: {str(e)}. Reconnecting...")
-                try:
-                    await _cleanup_client()
-                except Exception as cleanup_error:
-                    logger.error(f"Error during cleanup after health check exception: {cleanup_error}")
-        else:
-            # Quick validation before return (non-blocking ping with short timeout)
-            try:
-                if await asyncio.wait_for(_redis_client.ping(), timeout=0.1):
-                    return _redis_client
-            except Exception:
-                # Quick ping failed, fall through to health check or reconnect
-                pass
+        return _redis_client
     
     # Skip connection if host is not configured or invalid
     if not REDIS_HOST or not validate_redis_host(REDIS_HOST):
@@ -175,7 +139,7 @@ async def get_redis_client() -> Optional[redis.Redis]:
                 socket_connect_timeout=socket_connect_timeout,  # 5s for VPC cold starts
                 socket_keepalive=True,
                 retry_on_timeout=True,
-                max_connections=REDIS_MAX_CONNECTIONS,
+                max_connections=20,  # Support 20 concurrent operations
                 health_check_interval=30  # Gemini: 30s for stale connection detection (was 300s)
             )
             

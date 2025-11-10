@@ -72,6 +72,11 @@ def set_up():
     REDIS_RETRY_LIMIT = int(os.getenv("REDIS_RETRY_LIMIT", "2"))
     REDIS_POOL_TIMEOUT = float(os.getenv("REDIS_POOL_TIMEOUT", "5.0"))
     
+    # Lua Script Feature Flag (Phase 2)
+    # NOTE: Disabled by default - Redis doesn't allow BLOCK in Lua scripts
+    # Lua scripts provide atomic operations but lose blocking benefit
+    REDIS_USE_LUA_SCRIPTS = os.getenv("REDIS_USE_LUA_SCRIPTS", "false").lower() == "true"
+    
     # Rate limiting configuration
     RATE_LIMIT_REQUESTS = os.getenv("RATE_LIMIT_REQUESTS", "100")
     RATE_LIMIT_WINDOW_MINUTES = os.getenv("RATE_LIMIT_WINDOW_MINUTES", "15")
@@ -94,6 +99,7 @@ def set_up():
         REDIS_TIMEOUT,
         REDIS_RETRY_LIMIT,
         REDIS_POOL_TIMEOUT,
+        REDIS_USE_LUA_SCRIPTS,
         RATE_LIMIT_REQUESTS,
         RATE_LIMIT_WINDOW_MINUTES,
         GOOGLE_CLIENT_ID,
@@ -123,6 +129,7 @@ def set_up():
     REDIS_TIMEOUT,
     REDIS_RETRY_LIMIT,
     REDIS_POOL_TIMEOUT,
+    REDIS_USE_LUA_SCRIPTS,
     RATE_LIMIT_REQUESTS,
     RATE_LIMIT_WINDOW_MINUTES,
     GOOGLE_CLIENT_ID,
