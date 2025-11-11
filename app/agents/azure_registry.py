@@ -139,6 +139,45 @@ class AzureModelRegistry:
                 is_default=True
             )
         )
+        
+        # DeepSeek Family
+        self.register_model(
+            "deepseek-r1-0528",
+            AzureModelConfig(
+                display_name="DeepSeek R1 0528",
+                deployment_name="DeepSeek-R1-0528",
+                model_family="deepseek",
+                context_window=128000,
+                max_tokens=4096,
+                is_default=True
+            )
+        )
+        
+        # Mistral Family
+        self.register_model(
+            "mistral-medium-2505",
+            AzureModelConfig(
+                display_name="Mistral Medium 2505",
+                deployment_name="mistral-medium-2505",
+                model_family="mistral",
+                context_window=32000,
+                max_tokens=4096,
+                is_default=True
+            )
+        )
+        
+        # GPT-OSS Family
+        self.register_model(
+            "gpt-oss-120b",
+            AzureModelConfig(
+                display_name="GPT-OSS 120B",
+                deployment_name="gpt-oss-120b",
+                model_family="gpt-oss",
+                context_window=128000,
+                max_tokens=4096,
+                is_default=True
+            )
+        )
     
     def register_model(self, model_id: str, config: AzureModelConfig) -> None:
         """Register a new model configuration.
