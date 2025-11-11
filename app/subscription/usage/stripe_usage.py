@@ -152,7 +152,7 @@ async def report_usage(user_id: str, meter_name: str = "api_requests", quantity:
             "stripe_customer_id": stripe_customer_id,
             "subscription_item_id": subscription_item_id
         }
-    except stripe.error.StripeError as e:
+    except stripe.StripeError as e:
         error_msg = f"Stripe API error reporting usage: {str(e)}"
         logger.error(error_msg)
         try:

@@ -186,7 +186,7 @@ async def resolve_plan_details(price_id: str) -> Tuple[str, str]:
         # If still not found, raise
         raise HTTPException(status_code=500, detail=f"Could not resolve plan/interval for price_id {price_id} - not found in PRICE_CONFIG")
         
-    except stripe.error.StripeError as e:
+    except stripe.StripeError as e:
         log_and_raise(f"Stripe API error while resolving plan details for price {price_id}: {str(e)}", exc=e, status_code=e.http_status or 500)
     except Exception as e:
         log_and_raise(f"Unexpected error resolving plan details for price {price_id}: {str(e)}", exc=e, status_code=500)
