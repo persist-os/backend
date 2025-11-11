@@ -20,8 +20,6 @@ from app.convex_toolkit.api.stripe_convex import (
     get_customer_id_from_db,
     get_subscription_id_from_db,
     save_subscription_to_db,
-    update_subscription_in_db,
-    get_subscription_from_db,
     get_user_id_from_subscription,
     get_user_id_from_customer
 )
@@ -195,20 +193,10 @@ async def save_or_update_subscription(
             'subscription_item_id': prepared_data.get('subscription_item_id')
         }
         
-        # Get the existing subscription to check if we need to update or create
-        existing_sub = await get_subscription_from_db(user_id=user_id)
-        
-        if existing_sub:
-            # Update existing subscription
-            logger.info(f"Updating existing subscription for user {user_id}")
-            result = await update_subscription_in_db(
-                subscription_id=existing_sub['stripeSubscriptionId'],
-                data=prepared_data
-            )
-        else:
-            # Create new subscription
-            logger.info(f"Creating new subscription for user {user_id}")
-            result = await save_subscription_to_db(**subscription_params)
+        # Always use save_subscription_to_db - it uses userId endpoint and handles both create and update
+        # The saveSubscription mutation handles both create and update (patches user record)
+        logger.info(f"Saving/updating subscription for user {user_id} with Stripe subscription ID: {prepared_data.get('stripeSubscriptionId')}")
+        result = await save_subscription_to_db(**subscription_params)
             
         if not result.get("success"):
             error_msg = result.get("error", "Unknown error")
