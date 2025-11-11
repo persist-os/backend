@@ -7,7 +7,6 @@ from app.utility.gmail_auth import create_oauth_flow, GMAIL_SCOPES, GMAIL_REDIRE
 from app.convex_toolkit.api.gmail_convex import save_gmail_token, store_gmail_profile
 from typing import Any
 from app.utility.google_credentials import get_credentials
-from app.utility.collision_detection import check_gmail_collision, CollisionDetectionError
 from googleapiclient.discovery import build
 from urllib.parse import urlparse
 import jwt
@@ -43,14 +42,15 @@ async def gmail_oauth_callback(
     if not code or not state:
         logger.info("Missing code or state in query params.")
         return {"success": False, "error": "Missing code or state in query params."}
-    # Decode state to extract userId
+    # Decode state to extract userId and returnUrl
     try:
         state_data = json.loads(base64.b64decode(state).decode())
         user_id = state_data.get("userId")
+        return_url = state_data.get("returnUrl")
     except Exception as e:
         logger.exception("Failed to decode state param: %s", str(e))
         return {"success": False, "error": "Invalid state parameter."}
-    logger.info("Entered /auth/gmail/callback endpoint for user_id=%s", user_id)
+    logger.info("Entered /auth/gmail/callback endpoint for user_id=%s, return_url=%s", user_id, return_url)
     
     # Log the redirect URI from request if present
     if redirect_uri:
@@ -139,25 +139,13 @@ async def gmail_oauth_callback(
             logger.info(f"🔍 Profile historyId: {profile.get('historyId', 'MISSING')} (type: {type(profile.get('historyId'))})")
             logger.info(f"🔍 Full profile data: {json.dumps(profile, default=str, indent=2)}")
             
-            # Extract email address for collision check
+            # Extract email address for profile storage
             profile_email = profile.get('emailAddress')
             if not profile_email:
                 logger.error("No email address found in Gmail profile for user_id=%s", user_id)
                 return {"success": False, "error": "Could not retrieve email address from Gmail profile"}
             
-            # 5. Check for collision before proceeding
-            logger.info(f"Checking Gmail collision for email: {profile_email}")
-            try:
-                await check_gmail_collision(profile_email)
-                logger.info(f"No collision detected for Gmail account: {profile_email}")
-            except CollisionDetectionError as e:
-                logger.warning(f"Gmail collision detected for user_id={user_id}: {str(e)}")
-                # Redirect to frontend with collision error
-                error_message = str(e).replace(" ", "%20")
-                redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?error=account_already_connected&platform=gmail&message={error_message}&tab=integrations"
-                return RedirectResponse(url=redirect_url, status_code=302)
-            
-            # 6. Store profile data in Convex
+            # 5. Store profile data in Convex
             try:
                 # 🔍 LOG WHAT WE'RE PASSING TO store_gmail_profile
                 messages_total_param = profile.get('messagesTotal')
@@ -212,7 +200,28 @@ async def gmail_oauth_callback(
         logger.info(f"Gmail OAuth completed successfully for user_id={user_id} - refresh will be triggered manually")
         # 9. Return success redirect
         logger.info("Gmail OAuth flow and enqueue completed successfully for user_id=%s", user_id)
-        # Redirect to frontend/settings integrations tab on success
+        
+        # Redirect to return_url if provided, otherwise default to settings
+        if return_url:
+            # Validate return_url is from our frontend domain for security
+            try:
+                from urllib.parse import urlparse
+                parsed_return = urlparse(return_url)
+                parsed_frontend = urlparse(FRONTEND_URL)
+                
+                # Only allow redirects to our frontend domain
+                if parsed_return.netloc == parsed_frontend.netloc or parsed_return.netloc == "":
+                    # Add success query param to return URL
+                    separator = "&" if "?" in return_url else "?"
+                    redirect_url = f"{return_url}{separator}success=gmail_connected"
+                    logger.info(f"Redirecting to return_url: {redirect_url}")
+                    return RedirectResponse(url=redirect_url, status_code=302)
+                else:
+                    logger.warning(f"Invalid return_url domain: {parsed_return.netloc}, redirecting to settings")
+            except Exception as e:
+                logger.warning(f"Error parsing return_url: {e}, redirecting to settings")
+        
+        # Default redirect to settings integrations tab
         redirect_url = f"{FRONTEND_URL.rstrip('/')}/settings?success=gmail_connected&tab=integrations"
         return RedirectResponse(url=redirect_url, status_code=302)
     except Exception as e:

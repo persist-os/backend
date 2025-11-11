@@ -13,7 +13,7 @@ from pendulum import DateTime
 from app.utility.email_sender import send_email
 from app.convex_toolkit.api.stripe_convex_usage import log_usage_event
 from app.agents.email_campaigns.email_agent import email_campaign_agent
-from app.user_persona_toolkit.user_info_fetcher import get_user_info_and_persona
+# User persona fetching removed - persona_data can be provided directly or will be empty
 from app.gmail_toolkit.time_utils import GmailTimeProcessor
 import httpx
 
@@ -215,21 +215,10 @@ class EmailCampaignSender:
                     "email_type": "persona_welcome_email"
                 }
             
-            # Fetch full user info with persona if persona_data not provided
+            # Persona data must be provided directly - no automatic fetching
             if not persona_data:
-                self.logger.info(f"[PERSONA_EMAIL] Fetching persona data for user {user_id}")
-                user_info = await get_user_info_and_persona(user_id)
-                if user_info and user_info.get('persona'):
-                    persona_data = user_info['persona']
-                    # Handle different persona formats
-                    if isinstance(persona_data, list) and len(persona_data) > 0:
-                        persona_data = persona_data[0]
-                        self.logger.info(f"[PERSONA_EMAIL] Using persona from array: {persona_data.get('current_name', 'Unknown')}")
-                    else:
-                        self.logger.info(f"[PERSONA_EMAIL] Using persona dict: {persona_data.get('current_name', 'Unknown')}")
-                else:
-                    self.logger.warning(f"[PERSONA_EMAIL] No persona data found for user {user_id}")
-                    persona_data = {}
+                self.logger.info(f"[PERSONA_EMAIL] No persona data provided for user {user_id}, using empty dict")
+                persona_data = {}
             else:
                 self.logger.info(f"[PERSONA_EMAIL] Using provided persona data: {persona_data.get('current_name', 'Unknown')}")
             
