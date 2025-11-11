@@ -471,7 +471,8 @@ class UnifiedArtifactService:
                 
                 # Fetch current artifact to check version and merge data if needed
                 fetch_start = time.time()
-                current_artifact_response = await get_artifact_by_id(artifact_id)
+                # Use updated_by as user_id for fetching artifact (required by Convex endpoint)
+                current_artifact_response = await get_artifact_by_id(artifact_id, updated_by if updated_by else "system")
                 fetch_duration = time.time() - fetch_start
                 operation_context["fetch_duration_ms"] = int(fetch_duration * 1000)
                 
@@ -736,8 +737,9 @@ class UnifiedArtifactService:
         user_id: Optional[str]
     ):
         """
-        Handle email artifact status changes - schedule email send jobs.
+        Handle email artifact status changes - schedule email send jobs and track scheduled sends.
         
+        Phase 7: Records scheduled sends in scheduledSends array for visibility.
         Only schedules jobs when status changes from "draft" to "sent" or "scheduled".
         This ensures emails are only sent when user explicitly approves.
         
@@ -766,14 +768,34 @@ class UnifiedArtifactService:
                         priority=JobPriority.NORMAL
                     )
                 elif new_status == "scheduled":
-                    # Scheduled send - calculate delay
+                    # Scheduled send - calculate delay and add to scheduledSends array
                     scheduled_at = new_data.get("scheduledAt")
                     if scheduled_at:
+                        # Phase 7: Add entry to scheduledSends array
+                        scheduled_sends: List[Dict[str, Any]] = new_data.get("scheduledSends", []) or []
+                        scheduled_sends.append({
+                            "scheduledAt": scheduled_at,
+                            "to": new_data.get("to", ""),
+                            "subject": new_data.get("subject", ""),
+                            "status": "pending"
+                        })
+                        
+                        # Update artifact to add scheduled send entry
+                        await update_artifact(
+                            artifact_id=artifact_id,
+                            data={
+                                **new_data,
+                                "scheduledSends": scheduled_sends
+                            },
+                            updated_by=user_id or "system",
+                            edit_source="system"
+                        )
+                        
                         delay_seconds = int(scheduled_at - time.time())
                         if delay_seconds > 0:
                             logger.info(
                                 f"[UNIFIED_ARTIFACT] Scheduling email send for artifact {artifact_id} "
-                                f"in {delay_seconds} seconds"
+                                f"in {delay_seconds} seconds (added to scheduledSends)"
                             )
                             await scheduler.schedule_delayed_job(
                                 job_type=JobType.EMAIL_SEND,

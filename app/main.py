@@ -599,5 +599,7 @@ app.include_router(widget_scheduling_router, prefix="/api/v1", tags=["Widget Sch
 # Gmail routes (OAuth, sending, data collection)
 from app.routes.gmail import router as gmail_router
 from app.routes.gmail_oauth_callback import router as gmail_oauth_callback_router
+from app.routes.email_artifacts import router as email_artifacts_router
 app.include_router(gmail_router, tags=["Gmail"])
 app.include_router(gmail_oauth_callback_router, tags=["Gmail"])
+app.include_router(email_artifacts_router, tags=["Email Artifacts"])

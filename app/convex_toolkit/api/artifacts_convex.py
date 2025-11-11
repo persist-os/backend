@@ -194,22 +194,24 @@ async def get_widget_artifacts(widget_id: str) -> ConvexResponse[List[Dict[str, 
         return ConvexResponse(success=False, error=f"Failed to get widget artifacts: {str(e)}")
 
 
-async def get_artifact_by_id(artifact_id: str) -> ConvexResponse[Dict[str, Any]]:
+async def get_artifact_by_id(artifact_id: str, user_id: str) -> ConvexResponse[Dict[str, Any]]:
     """
     Get a single artifact by ID.
     
     Args:
         artifact_id: Convex artifact ID
+        user_id: User ID (required for Convex endpoint)
     
     Returns:
         ConvexResponse with artifact data
     """
     try:
         # Use direct GET endpoint for artifact by ID
+        # Convex endpoint requires userId as query parameter
         response = await call_convex_api(
             path=f"api/artifacts/{artifact_id}",
             method="GET",
-            args={}
+            args={"userId": user_id}
         )
         
         return unwrap_convex_response(response, context="get_artifact_by_id")

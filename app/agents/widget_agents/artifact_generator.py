@@ -257,6 +257,11 @@ def _normalize_artifact_data(
             normalized["subject"] = ""
         if "body" not in normalized:
             normalized["body"] = ""
+        # Initialize send history arrays if missing (Phase 7: Email History)
+        if "sendHistory" not in normalized:
+            normalized["sendHistory"] = []
+        if "scheduledSends" not in normalized:
+            normalized["scheduledSends"] = []
     
     return normalized
 
