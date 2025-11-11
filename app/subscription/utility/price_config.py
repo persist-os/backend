@@ -4,19 +4,6 @@ Update this file when adding new plans or changing Stripe price IDs.
 
 # Stripe subscription structure with both flat fee and metered billing components
 PRICE_CONFIG = {
-    "free": {
-        "monthly": {
-            "product_id": "prod_SuXmmezMW8Wb86",  # From your Stripe dashboard
-            "lookup_key": "monthly_free",
-            "currency": "usd",
-            "interval": "month",
-            "flat_fee": 0,  # $0/month
-            "included_requests": 50,
-            "overage_rate": 0,  # No overage charges
-            "flat_price_id": "price_1RyihLHUK9gLy34mGGLtbIW2",  # Actual Stripe price ID from your dashboard
-            "metered_price_id": None  # No metered billing for free tier
-        },
-    },
     "basic": {
         "monthly": {
             "product_id": "prod_SPMlrQ9DHksCPU",
@@ -26,8 +13,19 @@ PRICE_CONFIG = {
             "flat_fee": 10,  # $10/month
             "included_requests": 100,
             "overage_rate": 0.025,  # $0.025 per extra request
-            "flat_price_id": "price_1RUY1mHUK9gLy34mgKtc3k8m",  # Flat fee price ID
-            "metered_price_id": "price_1RUY1mHUK9gLy34m1mL3N3lM"  # Metered price ID
+            "flat_price_id": "price_1SRzlNGxVzexLw74BQvxpqxY",  # PersistOS flat fee price ID
+            "metered_price_id": "price_1SRzoBGxVzexLw74726F2X78"  # PersistOS metered price ID
+        },
+        "yearly": {
+            "product_id": "prod_TOo9JikvJfxTrU",
+            "lookup_key": "yearly_basic",
+            "currency": "usd",
+            "interval": "year",
+            "flat_fee": 100,  # $100/year
+            "included_requests": 1200,  # 12x monthly Basic
+            "overage_rate": 0.025,  # $0.025 per extra request (same as monthly)
+            "flat_price_id": "price_1SS0XIGxVzexLw74w4GAvdMW",  # PersistOS flat fee price ID
+            "metered_price_id": "price_1SS0YGGxVzexLw74I9aUADgV"  # PersistOS metered price ID
         },
     },
     "pro": {
@@ -36,22 +34,22 @@ PRICE_CONFIG = {
             "lookup_key": "monthly_pro",
             "currency": "usd",
             "interval": "month",
-            "flat_fee": 25,  # $25/month
+            "flat_fee": 19.99,  # $19.99/month (updated from $25)
             "included_requests": 1000,
             "overage_rate": 0.020,  # $0.020 per extra request
-            "flat_price_id": "price_1RUY1yHUK9gLy34mTNL6rTTQ",  # Flat fee price ID
-            "metered_price_id": "price_1RUY2WHUK9gLy34m9tLKzIZ7"  # Metered price ID
+            "flat_price_id": "price_1SRzpdGxVzexLw74sOes7Ce8",  # PersistOS flat fee price ID
+            "metered_price_id": "price_1SRzq4GxVzexLw74hVBGsrHi"  # PersistOS metered price ID
         },
         "yearly": {
-            "product_id": "prod_SPMmOI2Vt0AWVc",
+            "product_id": "prod_TOoALziFqT8ZQt",
             "lookup_key": "yearly_pro",
             "currency": "usd",
             "interval": "year",
-            "flat_fee": 300,  # $300/year, 17% discount. Real price is 249
+            "flat_fee": 199.90,  # $199.90/year
             "included_requests": 12000,
             "overage_rate": 0.020,  # $0.020 per extra request
-            "flat_price_id": "price_1RUY2rHUK9gLy34mDlPalfCJ",  # Flat fee price ID
-            "metered_price_id": "price_1RUY3JHUK9gLy34mdanosuW6"  # Metered price ID
+            "flat_price_id": "price_1SS0XmGxVzexLw74lSU6sjRx",  # PersistOS flat fee price ID
+            "metered_price_id": "price_1SS0YaGxVzexLw740PQJB0kP"  # PersistOS metered price ID
         },
     },
 }

@@ -121,7 +121,7 @@ async def create_checkout_session(user_id: str, email: str, name: str, plan_id: 
             "client_secret": checkout_session.client_secret,
             "session_id": checkout_session.id
         }
-    except stripe.error.StripeError as e:
+    except stripe.StripeError as e:
         logger.error(f"Stripe API error occurred while creating embedded Checkout Session for user_id: {user_id}, price_id: {flat_price_id}.")
         logger.error(f"Stripe error type: {type(e).__name__}")
         logger.error(f"Stripe error message: {str(e)}")
@@ -186,7 +186,7 @@ async def report_usage_to_stripe(subscription_id: str, usage_quantity: int):
         logger.info(f"Successfully reported {usage_quantity} usage units for subscription {subscription_id}")
         return {"success": True, "usage_record": usage_record.id}
         
-    except stripe.error.StripeError as e:
+    except stripe.StripeError as e:
         logger.error(f"Stripe API error occurred while reporting usage for subscription {subscription_id}")
         logger.error(f"Stripe error type: {type(e).__name__}")
         logger.error(f"Stripe error message: {str(e)}")

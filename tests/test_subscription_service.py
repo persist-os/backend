@@ -119,7 +119,7 @@ async def test_save_subscription_to_db_real_user():
         cancel_at_period_end=False,
         plan_id="monthly_basic",
         interval="month",
-        price_id="price_1RUY1yHUK9gLy34mTNL6rTTQ",  # Use a real price ID from your Stripe/Convex config
+        price_id="price_1SRzlNGxVzexLw74BQvxpqxY",  # PersistOS Basic Monthly price ID
         included_requests=100,
         used_requests=0,
         subscription_item_id="si_test456"

@@ -618,7 +618,7 @@ async def stripe_webhook_route(request: Request, response: Response):
             redacted_data = {k: '[REDACTED]' if k in ['number', 'cvc', 'exp_month', 'exp_year'] else v 
                           for k, v in event_data.items()}
             logger.debug(f"Event data: {json.dumps(redacted_data, indent=2)}")
-        except stripe.error.SignatureVerificationError as e:
+        except stripe.SignatureVerificationError as e:
             logger.error(f"Invalid signature in Stripe webhook: {str(e)}")
             response.status_code = status.HTTP_400_BAD_REQUEST
             return {"success": False, "error": "Invalid signature"}

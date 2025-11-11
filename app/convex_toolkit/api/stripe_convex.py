@@ -678,7 +678,7 @@ async def sync_subscription_to_convex(subscription_id: str) -> Dict[str, Any]:
         
         return result
         
-    except stripe.error.StripeError as e:
+    except stripe.StripeError as e:
         logger.error(f"Stripe error syncing subscription {subscription_id}: {str(e)}")
         return {"success": False, "error": f"Stripe error: {str(e)}"}
     except Exception as e:

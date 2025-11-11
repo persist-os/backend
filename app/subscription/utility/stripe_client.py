@@ -201,7 +201,7 @@ async def get_subscription_status(user_id: str):
                             else:
                                 logger.info(f"No active subscription found for customer {stripe_customer_id}")
                                 raise Exception("No active subscription found for customer.")
-                        except stripe.error.StripeError as stripe_err:
+                        except stripe.StripeError as stripe_err:
                             logger.error(f"Stripe error finding subscription for customer {stripe_customer_id}: {str(stripe_err)}")
                             raise
                     else:
