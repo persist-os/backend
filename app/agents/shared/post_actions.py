@@ -880,30 +880,37 @@ class OrchestratorAnalysisAction(PostAction):
                 f"conversation={conversation_id}, fingerprint={fingerprint_id}, cognitive_field={cognitive_field_id}"
             )
             
-            # Delegate to orchestrator service
+            # Delegate to orchestrator service (with comprehensive exception handling)
             logger.info(f"[OrchestratorAction] 🎯 Delegating to orchestrator service...")
-            from app.agents.chat_engine.orchestrator_service import get_orchestrator_service
-            orchestrator = get_orchestrator_service()
-            
-            logger.info(f"[OrchestratorAction] 🤖 Calling analyze_and_orchestrate...")
-            
-            # SAFETY: Add timeout to prevent hanging (orchestrator should never block chat)
-            import asyncio
             try:
-                a2a_note = await asyncio.wait_for(
-                    orchestrator.analyze_and_orchestrate(
-                        user_id=user_id,
-                        project_id=project_id,
-                        chat_output=chat_output,
-                        conversation_id=conversation_id,
-                        fingerprint_id=fingerprint_id,
-                        cognitive_field_id=cognitive_field_id,
-                        user_input=user_input  # NEW: Pass user input for feedback extraction
-                    ),
-                    timeout=60.0  # 60 second timeout - orchestrator is background
-            )
-            except asyncio.TimeoutError:
-                logger.error(f"[OrchestratorAction] ⏱️ TIMEOUT after 60s - skipping orchestration")
+                from app.agents.chat_engine.orchestrator_service import get_orchestrator_service
+                orchestrator = get_orchestrator_service()
+                
+                logger.info(f"[OrchestratorAction] 🤖 Calling analyze_and_orchestrate...")
+                
+                # SAFETY: Add timeout to prevent hanging (orchestrator should never block chat)
+                import asyncio
+                try:
+                    a2a_note = await asyncio.wait_for(
+                        orchestrator.analyze_and_orchestrate(
+                            user_id=user_id,
+                            project_id=project_id,
+                            chat_output=chat_output,
+                            conversation_id=conversation_id,
+                            fingerprint_id=fingerprint_id,
+                            cognitive_field_id=cognitive_field_id,
+                            user_input=user_input  # NEW: Pass user input for feedback extraction
+                        ),
+                        timeout=60.0  # 60 second timeout - orchestrator is background
+                    )
+                except asyncio.TimeoutError:
+                    logger.error(f"[OrchestratorAction] ⏱️ TIMEOUT after 60s - skipping orchestration")
+                    return  # Silent failure - don't block chat
+                except Exception as e:
+                    logger.error(f"[OrchestratorAction] ❌ Exception calling orchestrator: {e}", exc_info=True)
+                    return  # Silent failure - don't block chat
+            except Exception as e:
+                logger.error(f"[OrchestratorAction] ❌ Failed to get orchestrator service: {e}", exc_info=True)
                 return  # Silent failure - don't block chat
             
             logger.info(

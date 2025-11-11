@@ -66,19 +66,32 @@ class EmbeddingService:
             logger.error("GOOGLE_API_KEY not found in environment variables")
             raise ValueError("GOOGLE_API_KEY environment variable is required")
         
+        # Create connector with proper configuration (LAW IX: HTTP Client Singleton Pattern)
+        self._connector = aiohttp.TCPConnector(
+            limit=100,  # Connection pool limit
+            limit_per_host=10,  # Per-host limit
+            ttl_dns_cache=300,  # DNS cache TTL
+            force_close=False,  # Keep connections alive
+            enable_cleanup_closed=True  # Clean up closed connections
+        )
+        
         self.session: Optional[aiohttp.ClientSession] = None
         self._session_lock = asyncio.Lock()
         
-        logger.info("EmbeddingService initialized successfully")
+        logger.info("EmbeddingService initialized with configured connector")
     
     async def _get_session(self) -> aiohttp.ClientSession:
         """Get or create HTTP session with proper configuration (thread-safe)."""
         async with self._session_lock:
             if self.session is None or self.session.closed:
                 timeout = aiohttp.ClientTimeout(total=30, connect=10)
+                
+                # CRITICAL: Pass connector_owner=False to indicate external management (LAW IX)
                 self.session = aiohttp.ClientSession(
                     timeout=timeout,
-                    headers={"Content-Type": "application/json"}
+                    headers={"Content-Type": "application/json"},
+                    connector=self._connector,
+                    connector_owner=False  # Tell aiohttp we manage lifecycle externally
                 )
         return self.session
     
@@ -86,6 +99,11 @@ class EmbeddingService:
         """Cleanup resources."""
         if self.session and not self.session.closed:
             await self.session.close()
+        
+        # Close the connector (LAW IX: HTTP Client Singleton Pattern)
+        if self._connector and not self._connector.closed:
+            await self._connector.close()
+        
         gc.collect()
     
     def _preprocess_content(self, text: str, content_type: str = "generic") -> str:

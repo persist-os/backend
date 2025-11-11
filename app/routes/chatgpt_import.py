@@ -145,21 +145,8 @@ async def get_upload_url(http_request: Request):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# Add OPTIONS handler for CORS preflight requests (chunked upload support)
-@router.options("/api/v1/chatgpt/upload/{upload_id}")
-async def chatgpt_upload_options(upload_id: str):
-    """Handle CORS preflight requests for chunked file upload."""
-    return JSONResponse(
-        status_code=200,
-        content={"message": "OK"},
-        headers={
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "PUT, OPTIONS",
-            "Access-Control-Allow-Headers": "Content-Type, Content-Range, Authorization",  # ← Key: Content-Range
-            "Access-Control-Max-Age": "3600"
-        }
-    )
-
+# OPTIONS handler removed - now handled by centralized CORS middleware
+# Investigation: chatgpt_upload_cors_failure_2025_11_10.md
 
 @router.put("/api/v1/chatgpt/upload/{upload_id}")
 async def receive_upload(

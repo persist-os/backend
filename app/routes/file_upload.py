@@ -19,20 +19,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Add OPTIONS handler for CORS preflight requests
-@router.options("/upload")
-async def options_upload():
-    """Handle CORS preflight requests for file upload."""
-    return JSONResponse(
-        status_code=200,
-        content={"message": "OK"},
-        headers={
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "POST, OPTIONS",
-            "Access-Control-Allow-Headers": "Content-Type, Authorization",
-            "Access-Control-Max-Age": "3600"
-        }
-    )
+# OPTIONS handler removed - now handled by centralized CORS middleware
+# Investigation: chatgpt_upload_cors_failure_2025_11_10.md
 
 def get_user_id(request: Request) -> str:
     """Extract user ID from request state."""

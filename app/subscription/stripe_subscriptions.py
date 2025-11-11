@@ -83,7 +83,7 @@ async def create_subscription(user_id: str, payment_method_id: str, flat_price_i
             log_and_raise(f"Failed to save subscription: {error_msg}", status_code=500)
         logger.info(f"Successfully created subscription {subscription.id} for user {user_id}")
         return subscription
-    except stripe.error.StripeError as e:
+    except stripe.StripeError as e:
         log_and_raise("Failed to create subscription", exc=e)
     except Exception as e:
         log_and_raise("Unknown error creating subscription", exc=e, status_code=500)
@@ -161,7 +161,7 @@ async def cancel_subscription(user_id: str, cancel_at_period_end: bool = True, p
             logger.warning(f"Failed to update subscription in database: {db_result.get('error')}")
 
         return subscription
-    except stripe.error.StripeError as e:
+    except stripe.StripeError as e:
         log_and_raise("Failed to cancel subscription", exc=e)
     except Exception as e:
         log_and_raise("Unknown error canceling subscription", exc=e, status_code=500)
@@ -206,7 +206,7 @@ async def update_payment_method(user_id: str, payment_method_id: str) -> Dict[st
                 "exp_year": payment_method.card.exp_year
             }
         }
-    except stripe.error.StripeError as e:
+    except stripe.StripeError as e:
         log_and_raise("Failed to update payment method", exc=e)
     except Exception as e:
         log_and_raise("Unknown error updating payment method", exc=e, status_code=500)

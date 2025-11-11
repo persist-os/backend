@@ -19,7 +19,7 @@ async def _stripe_customer_exists(customer_id: str) -> bool:
     try:
         stripe.Customer.retrieve(customer_id)
         return True
-    except stripe.error.InvalidRequestError as e:
+    except stripe.InvalidRequestError as e:
         if "No such customer" in str(e):
             return False
         raise
@@ -89,7 +89,7 @@ async def get_or_create_customer(user_id: str, email: str, name: str = None):
             logger.warning(f"Failed to save customer to Convex: {result.get('error')}")
         logger.info(f"Created Stripe customer for user {user_id}: {customer.id}")
         return customer.id
-    except stripe.error.StripeError as e:
+    except stripe.StripeError as e:
         logger.error(f"Failed to create Stripe customer: {str(e)}")
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -104,7 +104,7 @@ async def attach_and_set_default_payment_method(customer_id: str, payment_method
             customer_id,
             invoice_settings={"default_payment_method": payment_method_id}
         )
-    except stripe.error.StripeError as e:
+    except stripe.StripeError as e:
         error_detail = str(e)
         status_code = getattr(e, 'http_status', 500)
         logger.error(f"Failed to attach/set payment method: {error_detail}")

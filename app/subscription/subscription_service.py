@@ -4,6 +4,7 @@ This module provides a clean interface for the endpoints to use.
 """
 import logging
 import stripe
+import asyncio
 from typing import Dict, Any, Optional
 from app.config import FRONTEND_URL
 
@@ -12,6 +13,7 @@ from app.subscription.utility.stripe_utils import log_and_raise, validate_plan_a
 
 # Import from stripe_customers
 from app.subscription.customers.stripe_customers import get_or_create_customer as create_stripe_customer
+from app.convex_toolkit.api.stripe_convex import get_customer_id_from_db
 
 # Payment operations
 from app.subscription.payments.stripe_payments import create_checkout_session as stripe_create_checkout_session
@@ -383,6 +385,10 @@ async def check_rate_limit(user_id: str, rate_limiter, route: str = None) -> Dic
 async def create_customer_portal_session(user_id: str, email: str = None, return_url: Optional[str] = None) -> Dict[str, Any]:
     """
     Create a customer portal session for a user.
+    
+    CRITICAL: Uses the customer_id from the user's active subscription if available,
+    to ensure the portal shows the correct subscription. Falls back to get_or_create_customer
+    if no subscription exists.
     """
     if not user_id:
         logger.error("Cannot create portal session: user_id is empty")
@@ -392,8 +398,45 @@ async def create_customer_portal_session(user_id: str, email: str = None, return
         raise ValueError("Email is required to create a customer portal session")
     try:
         logger.info(f"Creating portal session for user {user_id}")
-        # Always get or create a valid Stripe customer
-        customer_id = await create_stripe_customer(user_id, email)
+        
+        # CRITICAL FIX: First try to get customer_id from active subscription
+        # This ensures portal shows the correct subscription even if customer lookup fails
+        customer_id = None
+        try:
+            from app.convex_toolkit.api.stripe_convex import get_subscription_id_from_db
+            from app.subscription.utility.stripe_client import _find_active_subscription_by_customer
+            
+            # Try to get subscription ID from Convex
+            subscription_id = await get_subscription_id_from_db(user_id)
+            if subscription_id:
+                logger.info(f"Found subscription {subscription_id} for user {user_id}, retrieving customer_id")
+                # Retrieve subscription to get customer_id
+                subscription = await asyncio.to_thread(stripe.Subscription.retrieve, subscription_id)
+                if subscription:
+                    customer_id = subscription.customer
+                    if isinstance(customer_id, dict):
+                        customer_id = customer_id.get("id", customer_id)
+                    logger.info(f"Using customer_id {customer_id} from subscription {subscription_id}")
+            
+            # If no subscription_id in Convex, try to find active subscription by customer
+            if not customer_id:
+                logger.info(f"No subscription_id in Convex for user {user_id}, checking by customer_id")
+                existing_customer_id = await get_customer_id_from_db(user_id)
+                if existing_customer_id:
+                    subscription = await _find_active_subscription_by_customer(existing_customer_id)
+                    if subscription:
+                        customer_id = subscription.customer
+                        if isinstance(customer_id, dict):
+                            customer_id = customer_id.get("id", customer_id)
+                        logger.info(f"Found active subscription for customer {existing_customer_id}, using customer_id {customer_id}")
+        except Exception as e:
+            logger.warning(f"Could not get customer_id from subscription for user {user_id}: {e}. Falling back to get_or_create_customer")
+        
+        # Fallback to get_or_create_customer if no subscription found
+        if not customer_id:
+            logger.info(f"No active subscription found for user {user_id}, using get_or_create_customer")
+            customer_id = await create_stripe_customer(user_id, email)
+        
         logger.info(f"Using Stripe customer {customer_id} for user {user_id}")
         # Set a default return URL if none is provided
         if not return_url:
@@ -403,6 +446,9 @@ async def create_customer_portal_session(user_id: str, email: str = None, return
             logger.info(f"Using provided return URL: {return_url}")
         # Create the portal session
         logger.info(f"Creating Stripe portal session for customer {customer_id}")
+        # Note: Stripe Customer Portal configuration is set in the Dashboard.
+        # The portal allows plan switching but grays out "Continue" when current plan is selected.
+        # This is a Stripe limitation - portal is designed for switching plans, not updating same plan.
         session = stripe.billing_portal.Session.create(
             customer=customer_id,
             return_url=return_url
@@ -412,8 +458,17 @@ async def create_customer_portal_session(user_id: str, email: str = None, return
             "url": session.url,
             "session_id": session.id
         }
-    except Exception as e:
-        log_and_raise(f"Failed to create customer portal session for user {user_id}", exc=e)
+    except stripe.StripeError as e:
+        error_msg = str(e)
+        logger.error(f"Stripe error creating portal session for user {user_id}: {error_msg}")
+        # Provide more helpful error messages for common issues
+        if "No configuration provided" in error_msg or "default configuration has not been created" in error_msg:
+            error_msg = (
+                "Stripe Customer Portal is not configured. Please configure it in the Stripe Dashboard at "
+                "https://dashboard.stripe.com/settings/billing/portal. "
+                "Make sure to enable 'Allow customers to update subscriptions' in the portal settings."
+            )
+        log_and_raise(f"Failed to create customer portal session for user {user_id}: {error_msg}", exc=e)
 
 def list_plans() -> Dict[str, Dict[str, Any]]:
     """

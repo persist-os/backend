@@ -10,7 +10,8 @@ from pydantic import BaseModel, Field
 from enum import Enum
 
 # Content types matching frontend types/embeddings.ts
-ContentType = Literal["conversation", "note", "crystal", "shard"]
+# Note: "crystal" kept for backwards compatibility with existing Convex data
+ContentType = Literal["conversation", "note", "crystal", "shard", "message"]
 
 # Embedding operation types
 EmbeddingOperation = Literal[
@@ -25,13 +26,17 @@ EMBEDDING_DIMENSION = 768
 # Default embedding model
 EMBEDDING_MODEL = "text-embedding-004"
 
+# All valid content types as constant tuple (matches frontend CONTENT_TYPES)
+CONTENT_TYPES: tuple[str, ...] = ("conversation", "note", "crystal", "shard", "message")
+
 
 class ContentTypeEnum(str, Enum):
     """Enum for content types"""
     CONVERSATION = "conversation"
     NOTE = "note"
-    CRYSTAL = "crystal"
+    CRYSTAL = "crystal"  # Kept for backwards compatibility
     SHARD = "shard"
+    MESSAGE = "message"
 
 
 class EmbeddingOperationEnum(str, Enum):
