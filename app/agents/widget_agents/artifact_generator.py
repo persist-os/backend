@@ -245,6 +245,19 @@ def _normalize_artifact_data(
         logger.info("[NORMALIZE] Initializing empty data.insights for analysis artifact")
         normalized["insights"] = []
     
+    elif artifact_type == "email":
+        # CRITICAL: Always enforce draft status on creation (user approval required)
+        if "status" not in normalized or normalized.get("status") not in ("draft", "scheduled", "sent"):
+            logger.info("[NORMALIZE] Enforcing status='draft' for email artifact (user approval required)")
+            normalized["status"] = "draft"
+        # Ensure required fields exist
+        if "to" not in normalized:
+            normalized["to"] = ""
+        if "subject" not in normalized:
+            normalized["subject"] = ""
+        if "body" not in normalized:
+            normalized["body"] = ""
+    
     return normalized
 
 

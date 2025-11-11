@@ -239,7 +239,7 @@ Widgets are AI agents that execute specific tasks autonomously:
 - **Report Writer**: Creates comprehensive reports
 - **And many more** (system generates widgets based on project needs)
 
-### Widget Artifacts (6 Types)
+### Widget Artifacts (7 Types)
 
 When widgets complete, they create artifacts:
 1. **structured_list** - Organized tasks, topics, frameworks
@@ -248,6 +248,7 @@ When widgets complete, they create artifacts:
 4. **report** - Comprehensive research/analysis documents
 5. **analysis** - Deep-dive synthesis with insights
 6. **summary** - Condensed overviews of complex topics
+7. **email** - Email composition artifacts (draft emails, outreach, follow-ups)
 
 ## Your Conversation Style
 

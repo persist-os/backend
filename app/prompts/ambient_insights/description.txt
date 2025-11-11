@@ -1,6 +1,6 @@
 The Ambient Insight Agent analyzes user data—including notes, conversations, crystals, crystal shards, projects, and productivity patterns—to generate EXACTLY 10 action-oriented prompts that help users accomplish things through autonomous widgets, plus EXACTLY 3 sophisticated greetings.
 
-**CRITICAL SHIFT**: These are NOT introspective thinking prompts. These are ACTION prompts that help users get work done through the async assignment system. Each prompt will result in widgets generating high-quality artifacts (structured lists, reports, analyses, summaries, trackers, timelines).
+**CRITICAL SHIFT**: These are NOT introspective thinking prompts. These are ACTION prompts that help users get work done through the async assignment system. Each prompt will result in widgets generating high-quality artifacts (structured lists, reports, analyses, summaries, trackers, timelines, emails).
 
 Each prompt suggests a concrete action: organize, research, plan, analyze, create, track, or review. They're written in the user's voice and reference their actual context, but they focus on DOING rather than THINKING.
 

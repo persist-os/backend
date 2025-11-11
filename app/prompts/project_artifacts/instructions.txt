@@ -25,6 +25,10 @@ ARTIFACT TYPES YOU CAN USE:
 6. **timeline** - Chronological milestones and events
    - Use for: Project roadmaps, schedules, milestone tracking
    - Structure: Define event types matching project phases
+   
+7. **email** - Email composition artifacts
+   - Use for: Draft emails, outreach campaigns, follow-ups, proposals
+   - Structure: Define email fields (to, subject, body) with compose layout
 
 YOUR TASK:
 
@@ -65,7 +69,7 @@ IMPORTANT RULES:
 OUTPUT FORMAT:
 
 You MUST output a JSON object with an "artifacts" array. Each artifact should have:
-- type: One of the 6 artifact types
+- type: One of the 7 artifact types
 - dataModel: Structure definition (layout, fields/sections/metrics/etc.)
 - data: EMPTY appropriate structure (empty array/object, no fake data)
 - tags: Optional categorization tags

@@ -27,11 +27,11 @@ async def trigger_welcome_email_for_new_user(user_id: str, user_name: str, user_
         Dict containing the result of the email task enqueuing
     """
     try:
-        logger.info(f"Triggering welcome email for new user {user_id} (email length: {len(user_email)} chars)")
+        logger.info(f"Triggering welcome email for new user {user_id} ({user_email})")
         
         # Validate inputs
         if not user_id or not user_name or not user_email:
-            logger.error(f"Invalid user data for welcome email: user_id={user_id}, user_name_length={len(user_name) if user_name else 0}, user_email_length={len(user_email) if user_email else 0}")
+            logger.error(f"Invalid user data for welcome email: user_id={user_id}, user_name={user_name}, user_email={user_email}")
             return {
                 "success": False,
                 "error": "Invalid user data - missing required fields"
@@ -71,15 +71,17 @@ async def trigger_welcome_email_for_new_user(user_id: str, user_name: str, user_
 
 async def trigger_persona_welcome_email(user_id: str, persona_data: Dict[str, Any]) -> Dict[str, Any]:
     """
-    ⚠️ DEPRECATED: Persona welcome email system - SCHEDULED FOR REMOVAL
+    Trigger a persona welcome email after persona creation.
     
-    This function is part of the old persona system and should be replaced with 
-    crystal-based welcome emails or removed entirely.
+    This function is called when a user completes their persona creation to automatically
+    send them a personalized welcome email.
     
-    TODO: Remove this function after confirming no active usage
-    TODO: Replace with crystal-based welcome email system if needed
-    
-    @deprecated Use crystal system for user onboarding emails
+    Args:
+        user_id: The user's ID
+        persona_data: The persona data to include in the email
+        
+    Returns:
+        Dict containing the result of the email task enqueuing
     """
     try:
         logger.info(f"Triggering persona welcome email for user {user_id}")
@@ -198,15 +200,16 @@ def trigger_welcome_email_for_new_user_sync(user_id: str, user_name: str, user_e
 
 def trigger_persona_welcome_email_sync(user_id: str, persona_data: Dict[str, Any]) -> Dict[str, Any]:
     """
-    ⚠️ DEPRECATED: Synchronous persona welcome email - SCHEDULED FOR REMOVAL
+    Synchronous wrapper for triggering persona welcome email.
     
-    This function is part of the old persona system and should be replaced with 
-    crystal-based welcome emails or removed entirely.
+    This function can be called from synchronous contexts and will handle the async execution.
     
-    TODO: Remove this function after confirming no active usage
-    TODO: Replace with crystal-based welcome email system if needed
-    
-    @deprecated Use crystal system for user onboarding emails
+    Args:
+        user_id: The user's ID
+        persona_data: The persona data to include in the email
+        
+    Returns:
+        Dict containing the result of the email task enqueuing
     """
     try:
         # Get or create event loop

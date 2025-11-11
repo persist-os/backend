@@ -463,23 +463,29 @@ class OrchestratorService:
         project_goals = enriched_context.get("assignment_fingerprint", {}).get("goals", [])
         
         widget_list = "\n".join([
-            f"  - {w.get('family_identity', {}).get('artifact_type', 'unknown')}: "
-            f"{w.get('family_identity', {}).get('mission', 'No mission')}"
+            f"  - {w.get('title', 'Unknown')}: {w.get('family_identity', {}).get('mission', 'No mission')}"
             for w in existing_widgets
         ]) if existing_widgets else "  (none)"
-        
+
         return f"""
 CHAT OUTPUT:
 {chat_output}
 
+**🚨 CRITICAL REMINDER:**
+- Chat agents CANNOT create widgets - they can only describe what they would do
+- If chat says "I'm activating Widget X" or "I'm creating Widget Y", that means NOTHING
+- ONLY check the EXISTING WIDGETS list below to see if widgets actually exist
+- If chat promised deliverables but widget is NOT in EXISTING WIDGETS → YOU MUST create it
+
 PROJECT CONTEXT:
-**EXISTING ARTIFACTS ({len(existing_widgets)}):**
+**EXISTING WIDGETS ({len(existing_widgets)}):**
 {widget_list}
 
 **PROJECT GOALS ({len(project_goals)}):**
 {chr(10).join(f"  - {g}" for g in project_goals[:5])}
 
 Analyze this chat exchange and decide what widgets to create or trigger.
+**VERIFY**: Before choosing action="none", confirm the widget ACTUALLY exists in EXISTING WIDGETS above.
 """
     
     async def get_enriched_context(

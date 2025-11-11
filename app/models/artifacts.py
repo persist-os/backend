@@ -26,7 +26,8 @@ ARTIFACT_LAYOUTS = {
     "analysis": ["insights"],
     "summary": ["card"],
     "tracker": ["tracker"],
-    "timeline": ["timeline"]
+    "timeline": ["timeline"],
+    "email": ["compose"]
 }
 
 # ============================================================================
@@ -62,7 +63,7 @@ class BaseArtifactAIGenerated(BaseModel):
     LENIENT MODE: All fields are optional with defaults to allow saving malformed output.
     Priority is saving to Convex even if format is wrong.
     """
-    type: str = Field(default="structured_list", description="Artifact type: structured_list, report, analysis, summary, tracker, timeline")
+    type: str = Field(default="structured_list", description="Artifact type: structured_list, report, analysis, summary, tracker, timeline, email")
     title: Optional[str] = Field(default=None, description="Human-readable artifact title (3-10 words)")
     data_model: Dict[str, Any] = Field(default_factory=dict, alias="dataModel", description="Any structure defining artifact schema")
     data: Any = Field(default_factory=dict, description="Any structure with artifact data (list, dict, whatever)")
@@ -99,7 +100,8 @@ class BaseArtifactAIGenerated(BaseModel):
                 "analysis": "Analysis",
                 "summary": "Summary",
                 "tracker": "Tracker",
-                "timeline": "Timeline"
+                "timeline": "Timeline",
+                "email": "Email"
             }
             self.title = type_labels.get(self.type, "Artifact")
         # Preserve existing titles even if short (manual validation handles warnings)
@@ -220,7 +222,8 @@ class ArtifactGenerationItem(BaseModel):
                 "analysis": "Analysis",
                 "summary": "Summary",
                 "tracker": "Tracker",
-                "timeline": "Timeline"
+                "timeline": "Timeline",
+                "email": "Email"
             }
             self.title = type_labels.get(self.type, "Artifact")
         # Preserve existing titles even if short (manual validation handles warnings)

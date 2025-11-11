@@ -81,12 +81,14 @@ Generate JSON with this structure (SINGLE widget family):
 - `summary`: Key metrics and highlights (KPI cards, executive summaries)
 - `tracker`: Progress tracking over time (goals, metrics, milestones)
 - `timeline`: Chronological events (project milestones, history)
+- `email`: Email composition artifacts (draft emails, outreach, follow-ups)
 
 **Selection Guidelines:**
 - **Task/List widgets** → `structured_list` or `tracker`
 - **Research/Analysis widgets** → `report` or `analysis`
 - **Progress/Monitoring widgets** → `tracker` or `summary`
 - **Historical widgets** → `timeline`
+- **Communication/Outreach widgets** → `email` (CRITICAL: If widget mission mentions "email", "draft", "outreach", "communication", "send", "message", "VC", "follow-up", agents MUST use `email` artifact type)
 - **Multi-agent families** → **DIVERSE TYPES** - different agents should generate different artifact types
 
 **Example with artifact types:**
@@ -113,7 +115,31 @@ Generate JSON with this structure (SINGLE widget family):
 }
 ```
 
-**CRITICAL:** For multi-agent families, ensure **DIVERSITY** - different agents should generate different artifact types to avoid all agents creating `structured_list`.
+**Example for email/communication widgets:**
+```json
+{
+  "agent_roster": [
+    {
+      "agent_id": "email_composer",
+      "role_name": "Email Composer",
+      "personality": "Persuasive communicator",
+      "responsibilities": ["Craft initial email drafts"],
+      "spawn_condition": "Always spawns",
+      "artifact_type": "email"  // ← REQUIRED for email widgets
+    },
+    {
+      "agent_id": "follow_up_specialist",
+      "role_name": "Follow-Up Specialist",
+      "personality": "Polite and persistent",
+      "responsibilities": ["Compose follow-up emails"],
+      "spawn_condition": "Always spawns",
+      "artifact_type": "email"  // ← Same type OK for email widgets (multiple emails)
+    }
+  ]
+}
+```
+
+**CRITICAL:** For multi-agent families, ensure **DIVERSITY** - different agents should generate different artifact types to avoid all agents creating `structured_list`. **EXCEPTION:** For email/communication widgets, multiple agents can use `email` type (they create multiple email artifacts).
 
 ## Family Structure Guidelines
 

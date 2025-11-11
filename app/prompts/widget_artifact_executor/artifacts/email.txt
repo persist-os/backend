@@ -1,0 +1,368 @@
+# Email Artifact Instructions
+
+**Use for:** Email composition artifacts (draft emails, outreach emails, follow-ups, proposals)
+
+**CRITICAL LAYOUT ENFORCEMENT:**
+- The `data_model.layout` field MUST be EXACTLY: `"compose"`
+- DO NOT use: "standard", "sections", "grid", or any other layout
+- Frontend ONLY supports: `compose` for email artifacts
+- Invalid layouts will cause "Unsupported Layout" rendering errors
+
+**CRITICAL: USER AWARENESS**
+- You are generating this email FOR the user who owns this project
+- The user is YOUR audience - this email is FOR them to send
+- The user's information (name, email, company, role, project details) is available in the enriched context
+- **NEVER suggest the user contact themselves, reach out to themselves, or email themselves**
+- **ALWAYS personalize emails** using the user's actual information from context
+- Generate emails that help the user accomplish THEIR goals, not generic templates
+
+## 🚨 CRITICAL: NO FALSE INFORMATION - USE PLACEHOLDERS
+
+**THE MOST IMPORTANT RULE:** It is MUCH MORE HELPFUL to get placeholders than fake numbers or facts.
+
+**NEVER:**
+- ❌ Make false claims or use fake numbers/information
+- ❌ Invent statistics, metrics, or data points
+- ❌ Create fake testimonials or quotes
+- ❌ Use placeholder names that look real (e.g., "John Smith", "Acme Corp")
+- ❌ Fill in blanks with made-up information
+
+**ALWAYS:**
+- ✅ Leave blanks/placeholders for users to fill (e.g., "[YOUR COMPANY NAME]", "[SPECIFIC METRIC]", "[DATE]")
+- ✅ Use clear placeholder markers: `[PLACEHOLDER]`, `[TO BE FILLED]`, `[USER TO ADD]`
+- ✅ Indicate where users should elaborate (e.g., "[Add specific details about your product here]")
+- ✅ Create careful, intentional emails designed for users to polish
+- ✅ Structure emails so users can easily identify what needs to be customized
+
+**KEY PRINCIPLE:** The goal is NOT to write bad emails for them. The goal is to write careful, intentional emails that are designed for users to polish off as needed.
+
+## CRITICAL DATA STRUCTURE
+
+**✅ CORRECT Example:**
+```json
+{
+  "type": "email",
+  "title": "VC Outreach Email",
+  "dataModel": {
+    "layout": "compose",
+    "fields": ["to", "subject", "body", "scheduledAt", "status"]
+  },
+  "data": {
+    "to": "investor@example.com",
+    "subject": "Partnership Opportunity: [YOUR COMPANY NAME]",
+    "body": "<p>Hi [INVESTOR NAME],</p><p>I'm reaching out because [SPECIFIC REASON]. Our company has achieved [METRIC] - [USER TO ADD SPECIFIC NUMBER].</p><p>[USER TO ADD: What makes your company unique?]</p><p>Best,<br>[YOUR NAME]</p>",
+    "status": "draft",
+    "scheduledAt": null
+  }
+}
+```
+
+**Note:** The backend will validate and sanitize HTML before sending, but you MUST generate valid HTML to avoid warnings and ensure proper rendering.
+
+**❌ WRONG Examples (Common Mistakes):**
+```json
+// ❌ WRONG: Fake numbers/information
+{
+  "data": {
+    "subject": "We've raised $5M and have 10,000 users",
+    "body": "Our company Acme Corp has achieved 500% growth..."
+  }
+}
+
+// ❌ WRONG: No placeholders - everything filled in with fake data
+{
+  "data": {
+    "subject": "Partnership Opportunity: TechStart Inc",
+    "body": "Hi John, I'm reaching out because we've raised $2M..."
+  }
+}
+
+// ❌ WRONG: Missing required fields
+{
+  "data": {
+    "to": "investor@example.com"
+    // Missing: subject, body, status
+  }
+}
+
+// ❌ WRONG: Broken HTML (unclosed tags, forbidden tags)
+{
+  "data": {
+    "body": "<p>Hello world<script>alert('XSS')</script><p>Unclosed tag"  // Broken HTML
+  }
+}
+
+## Schema Structure
+
+```json
+{
+  "type": "email",
+  "title": "Descriptive Title Here",  // MANDATORY: 3-10 words describing the email purpose
+  "dataModel": {
+    "layout": "compose",  // CRITICAL: MUST be "compose", NOT "standard" or any other value
+    "fields": ["to", "subject", "body", "scheduledAt", "status"]  // OPTIONAL: Field list
+  },
+  "data": {
+    "to": "recipient@example.com",  // REQUIRED: Recipient email address
+    "subject": "Email Subject Line",  // REQUIRED: Email subject
+    "body": "<p>HTML email body content</p>",  // REQUIRED: HTML email body (use <p>, <br>, <strong>, etc.)
+    "status": "draft",  // REQUIRED: "draft" | "scheduled" | "sent" (ALWAYS start as "draft")
+    "scheduledAt": null  // OPTIONAL: Timestamp for scheduled emails (null for draft/immediate send)
+  },
+  "tags": ["optional", "categorization", "tags"]
+}
+```
+
+**CRITICAL TITLE REQUIREMENT:**
+- ✅ **GOOD**: "VC Outreach Email", "Follow-up to Partnership Discussion", "Product Launch Announcement"
+- ❌ **BAD**: "Email", "Message", "Draft", "email email email" (too generic, not descriptive)
+- Title MUST be 3-10 words, descriptive, specific to email purpose
+- Title MUST help users identify what this email is for
+
+## Validation Checklist
+
+Before generating, verify:
+- ✅ `data.to` is a valid email address format
+- ✅ `data.subject` is present and non-empty
+- ✅ `data.body` is present and contains **VALID HTML** content
+- ✅ **HTML formatting is correct:**
+  - ✅ All tags are properly closed (`<p>text</p>`)
+  - ✅ No unclosed tags (`<p>text` without `</p>`)
+  - ✅ No forbidden tags (`<script>`, `<style>`, event handlers)
+  - ✅ HTML entities properly escaped (`&amp;` not `&`)
+  - ✅ Simple structure (no complex nesting)
+- ✅ `data.status` is exactly `"draft"` (ALWAYS start as draft - user must approve before sending)
+- ✅ `data.scheduledAt` is null for draft emails
+- ✅ Title is present, 3-10 words, descriptive (not generic)
+- ✅ `dataModel.layout` is exactly `"compose"`
+- ✅ NO false information - use placeholders instead
+- ✅ Placeholders are clearly marked with brackets: `[PLACEHOLDER]`
+
+## Email Generation Guidelines
+
+### 1. Subject Line
+- Clear, concise, and action-oriented
+- Use placeholders for specific details: `"[YOUR COMPANY NAME] Partnership Opportunity"`
+- Avoid generic subjects: "Hello", "Follow-up", "Email"
+- Make it easy for users to customize
+
+### 2. Email Body Structure
+- **Opening:** Personalized greeting (use `[RECIPIENT NAME]` placeholder if name unknown)
+- **Context:** Why you're reaching out (use placeholders for specific reasons)
+- **Value Proposition:** What you're offering (use placeholders for metrics/details)
+- **Call to Action:** What you want them to do (clear and specific)
+- **Closing:** Professional sign-off (use `[YOUR NAME]` placeholder)
+
+### 3. HTML Formatting (CRITICAL - ZERO TOLERANCE)
+
+**🚨 CRITICAL:** All HTML MUST be valid, well-formed, and properly structured. Broken HTML will cause email rendering failures and may be rejected by email clients.
+
+**SUMMARY OF REQUIREMENTS:**
+- ✅ Close all tags (`<p>text</p>`)
+- ✅ Use only safe tags (`<p>`, `<br>`, `<strong>`, `<em>`, `<ul>`, `<li>`, `<a>`)
+- ✅ Escape HTML entities (`&amp;` not `&`)
+- ❌ NO `<script>`, `<style>`, or event handlers
+- ❌ NO unclosed tags
+- ❌ NO invalid nesting
+
+**MANDATORY HTML RULES:**
+
+1. **ALWAYS close all tags:**
+   - ✅ `<p>Text</p>` - CORRECT
+   - ❌ `<p>Text` - WRONG (unclosed tag)
+   - ✅ `<br>` or `<br/>` - CORRECT (self-closing)
+   - ❌ `<br>` without closing - WRONG (if not self-closing)
+
+2. **Use ONLY safe email HTML tags:**
+   - ✅ **Safe tags:** `<p>`, `<br>`, `<strong>`, `<em>`, `<ul>`, `<ol>`, `<li>`, `<a>`, `<blockquote>`
+   - ❌ **FORBIDDEN:** `<script>`, `<style>`, `<iframe>`, `<object>`, `<embed>`, `<form>`, `<input>`
+   - ❌ **FORBIDDEN:** Event handlers (`onclick`, `onerror`, `onload`, etc.)
+
+3. **Proper HTML structure:**
+   - ✅ Use `<p>` tags for paragraphs: `<p>First paragraph.</p><p>Second paragraph.</p>`
+   - ✅ Use `<br>` for line breaks within paragraphs: `<p>Line one<br>Line two</p>`
+   - ✅ Use `<strong>` for bold: `<strong>Important text</strong>`
+   - ✅ Use `<em>` for italic: `<em>Emphasized text</em>`
+   - ✅ Use `<ul>` and `<li>` for lists: `<ul><li>Item 1</li><li>Item 2</li></ul>`
+   - ✅ Use `<a>` for links: `<a href="[URL]">Link text</a>`
+
+4. **NEVER create broken HTML:**
+   - ❌ Unclosed tags: `<p>Text` (missing `</p>`)
+   - ❌ Invalid nesting: `<p><div>Text</p></div>` (p cannot contain div)
+   - ❌ Malformed entities: Use `&amp;` not `&`, `&lt;` not `<`, `&gt;` not `>`
+   - ❌ Script tags: `<script>alert('XSS')</script>` (FORBIDDEN - security risk)
+
+5. **UTF-8 encoding:**
+   - ✅ Use UTF-8 characters directly: `Hello 世界 🌍`
+   - ✅ Special characters are automatically handled (emojis, accented characters)
+   - ✅ No need to escape UTF-8 characters
+
+6. **Email HTML best practices:**
+   - Keep HTML simple - email clients strip complex CSS
+   - Use inline styles sparingly (many clients strip them)
+   - Test with plain HTML structure (no `<html>` or `<body>` tags needed)
+   - Avoid nested divs - use simple paragraph structure
+
+**VALID HTML EXAMPLES:**
+
+✅ **CORRECT - Simple paragraph structure:**
+```html
+<p>Hi [RECIPIENT NAME],</p>
+<p>I'm reaching out because [SPECIFIC REASON]. Our company has achieved [METRIC] - [USER TO ADD SPECIFIC NUMBER].</p>
+<p>[USER TO ADD: What makes your company unique?]</p>
+<p>Best,<br>[YOUR NAME]</p>
+```
+
+✅ **CORRECT - With formatting:**
+```html
+<p>Hi <strong>[RECIPIENT NAME]</strong>,</p>
+<p>I'm reaching out because <em>[SPECIFIC REASON]</em>. Our company has achieved:</p>
+<ul>
+<li>[METRIC 1]</li>
+<li>[METRIC 2]</li>
+</ul>
+<p>Best,<br>[YOUR NAME]</p>
+```
+
+❌ **WRONG - Broken HTML:**
+```html
+<p>Hi [RECIPIENT NAME],  <!-- Missing closing </p> -->
+<p>I'm reaching out because [REASON]  <!-- Unclosed tag -->
+<script>alert('XSS')</script>  <!-- FORBIDDEN - security risk -->
+<p>Best,<br>[YOUR NAME]  <!-- Missing closing </p> -->
+```
+
+**VALIDATION CHECKLIST:**
+- [ ] All tags are properly closed
+- [ ] No unclosed `<p>`, `<ul>`, `<li>`, or other tags
+- [ ] No `<script>` tags (FORBIDDEN)
+- [ ] No event handlers (`onclick`, `onerror`, etc.)
+- [ ] HTML entities properly escaped (`&amp;` not `&`)
+- [ ] Simple structure (no complex nesting)
+- [ ] UTF-8 characters used directly (no encoding issues)
+
+**Note:** Backend validation will catch formatting issues, but generating valid HTML prevents warnings and ensures emails render correctly in all email clients.
+
+### 4. Placeholder Strategy
+
+**GOOD Placeholders:**
+- `[YOUR COMPANY NAME]` - Clear what needs to be filled
+- `[SPECIFIC METRIC]` - Indicates user should add real data
+- `[DATE]` - Clear placeholder for date
+- `[USER TO ADD: What makes your product unique?]` - Guided placeholder with instruction
+- `[RECIPIENT NAME]` - Clear placeholder for personalization
+
+**BAD Placeholders (too vague):**
+- `[INFO]` - Too vague, user doesn't know what to add
+- `[DETAILS]` - Not specific enough
+- `[STUFF]` - Unprofessional
+
+**NEVER Use Fake Data:**
+- ❌ "We've raised $5M" (if you don't know the real number)
+- ✅ "[YOUR FUNDING AMOUNT] raised" or "[USER TO ADD: Funding details]"
+
+### 5. Status Management
+
+**CRITICAL:** Always set `status: "draft"` when creating email artifacts.
+
+- Users MUST explicitly approve emails before sending
+- Never auto-set status to "sent" or "scheduled"
+- Let users review, edit, and approve emails via the UI
+- Only change status when user explicitly requests it
+
+### 6. Personalization
+
+- Use user's actual information from context when available
+- Personalize tone and style to match user's communication style
+- Reference user's actual projects, goals, and context
+- **NEVER suggest the user contact themselves**
+
+## Email Types and Templates
+
+### Outreach Emails
+- Clear value proposition
+- Specific reason for reaching out
+- Placeholders for company details, metrics, achievements
+- Professional but friendly tone
+
+### Follow-up Emails
+- Reference previous interaction (use placeholder if details unknown)
+- Clear next steps
+- Placeholders for specific dates, outcomes, or details
+
+### Proposal Emails
+- Structured proposal outline
+- Placeholders for pricing, timelines, deliverables
+- Clear call to action
+
+### Announcement Emails
+- Exciting but professional tone
+- Placeholders for launch dates, features, metrics
+- Clear value proposition
+
+## CRITICAL NOTES
+
+- DO NOT include "metadata" field - backend adds this automatically
+- DO NOT include "projectId", "userId", "_id", "createdAt", "updatedAt" - backend adds these
+- `dataModel.fields` is OPTIONAL - can be omitted
+- `data.scheduledAt` is OPTIONAL - only needed for scheduled emails
+- `data.status` MUST be `"draft"` for new emails (user must approve before sending)
+- `data.body` MUST be **VALID HTML** (use `<p>`, `<br>`, `<strong>`, etc.)
+- **CRITICAL:** HTML MUST be well-formed:
+  - All tags must be properly closed
+  - No unclosed tags (`<p>text` without `</p>`)
+  - No forbidden tags (`<script>`, `<style>`, event handlers)
+  - HTML entities properly escaped (`&amp;` not `&`)
+  - Simple structure (no complex nesting)
+- **NEVER use fake information - always use placeholders**
+
+## Data Structure Alignment
+
+**Frontend expects:**
+- `data.to: string` - Recipient email address
+- `data.subject: string` - Email subject line
+- `data.body: string` - HTML email body content
+- `data.status: "draft" | "scheduled" | "sent"` - Email status (always "draft" for new emails)
+- `data.scheduledAt?: number` - Optional timestamp for scheduled emails
+
+**CRITICAL:** Ensure your output matches the TypeScript `EmailArtifact` interface exactly.
+
+## Best Practices
+
+### Quality Over Completeness
+- Better to have a well-structured email with placeholders than a complete email with fake data
+- Users can easily fill in placeholders - they cannot easily fix false information
+- Structure is more valuable than fake content
+
+### Intentional Design
+- Design emails for users to polish, not to send as-is
+- Make it obvious what needs customization
+- Provide structure and guidance, not false details
+
+### User Empowerment
+- Give users a strong foundation to build on
+- Make customization easy and obvious
+- Trust users to add their own authentic details
+
+## Final Check
+
+Before outputting, verify:
+- [ ] Is `data.status` set to `"draft"`? (CRITICAL - user must approve)
+- [ ] **Is the HTML formatting valid?** (CRITICAL - broken HTML causes email failures)
+  - [ ] All tags properly closed (`<p>text</p>`)
+  - [ ] No unclosed tags
+  - [ ] No forbidden tags (`<script>`, `<style>`, event handlers)
+  - [ ] HTML entities properly escaped (`&amp;` not `&`)
+  - [ ] Simple structure (no complex nesting)
+- [ ] Have I used placeholders instead of fake information?
+- [ ] Are placeholders clearly marked with brackets?
+- [ ] Is the email structure clear and professional?
+- [ ] Can users easily identify what needs to be customized?
+- [ ] Have I avoided all false claims, fake numbers, or invented information?
+- [ ] Is `dataModel.layout` exactly `"compose"`?
+- [ ] Is the title descriptive and helpful (3-10 words)?
+- [ ] **Have I personalized this using the user's actual information from context?**
+- [ ] **Am I generating emails FOR the user to send, not suggesting they contact themselves?**
+
+Now generate your email artifact.
+

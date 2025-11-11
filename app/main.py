@@ -595,3 +595,9 @@ app.include_router(translation_router, tags=["Translation"])
 # Widget Scheduling routes (user control over widget execution schedules)
 from app.routes.widget_scheduling import router as widget_scheduling_router
 app.include_router(widget_scheduling_router, prefix="/api/v1", tags=["Widget Scheduling"])
+
+# Gmail routes (OAuth, sending, data collection)
+from app.routes.gmail import router as gmail_router
+from app.routes.gmail_oauth_callback import router as gmail_oauth_callback_router
+app.include_router(gmail_router, tags=["Gmail"])
+app.include_router(gmail_oauth_callback_router, tags=["Gmail"])
