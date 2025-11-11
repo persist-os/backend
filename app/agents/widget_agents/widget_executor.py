@@ -116,10 +116,12 @@ async def execute_widget(
         
         from app.agents.widget_agents.preflight_question_generator import (
             generate_preflight_questions,
-            post_preflight_questions
+            post_preflight_questions,
+            PreflightQuestions  # Import for type checking
         )
         
         # Generate preflight questions proactively
+        # CRITICAL: Preflight questions should ALWAYS be generated (user requirement: "make it happen always")
         preflight_questions = await generate_preflight_questions(
             widget_config=widget_config_with_conversation,
             existing_artifacts=existing_artifacts,
@@ -129,20 +131,38 @@ async def execute_widget(
             execution_prompt=execution_prompt
         )
         
-        # Post questions to conversation (non-blocking, informational)
-        # ALWAYS post preflight questions (even if empty) - ensures input enable logic works correctly
+        # CRITICAL VALIDATION: Questions must exist
+        if not preflight_questions:
+            logger.error("[WIDGET_EXEC] Preflight question generation returned None - this should never happen")
+            raise ValueError(
+                "Preflight question generation failed completely. "
+                "Widget cannot execute without user input. Please try again."
+            )
+        
+        # Validate questions object structure
+        if not isinstance(preflight_questions, PreflightQuestions):
+            logger.error(f"[WIDGET_EXEC] Invalid preflight questions type: {type(preflight_questions)}")
+            raise ValueError(f"Invalid preflight questions object: {type(preflight_questions)}")
+        
+        # Check if questions list exists (should always exist - fallback ensures this)
+        if not hasattr(preflight_questions, 'questions'):
+            logger.error("[WIDGET_EXEC] Preflight questions missing 'questions' attribute")
+            raise ValueError("Preflight questions object missing required 'questions' attribute")
+        
+        # Post questions to conversation (ALWAYS post - questions are always generated)
         if preflight_questions.questions:
             logger.info(
-                f"[WIDGET_EXEC] Generated {len(preflight_questions.questions)} preflight questions. "
+                f"[WIDGET_EXEC] ✅ Generated {len(preflight_questions.questions)} preflight questions. "
                 f"Posting to conversation."
             )
         else:
-            logger.info("[WIDGET_EXEC] No preflight questions needed - posting empty message to enable input")
-            # Create empty questions object with informative message
-            preflight_questions.questions = []
-            preflight_questions.reasoning = "Widget has sufficient context - no additional information needed"
+            # This should NEVER happen - fallback questions always return at least one question
+            logger.error(
+                "[WIDGET_EXEC] ⚠️ Preflight questions list is empty - this should never happen! "
+                "Fallback questions should have been generated."
+            )
         
-        # Always post (removed conditional - ensures input enable works correctly)
+        # Always post (ensures input enable logic works correctly)
         await post_preflight_questions(
             project_id=project_id,
             user_id=user_id,

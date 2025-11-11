@@ -965,9 +965,9 @@ Narrate what you're doing naturally (3-5 sentences):
 - What assignment you detected
 - Existing infrastructure status  
 - What widget/tool you're using (if any)
-- Execution status and time estimate
+- Execution status and time estimate (NEVER claim more than a few minutes - keep estimates to 2-3 minutes maximum)
 
-Example: "Analyzing finance/trading assignment. No existing infrastructure. Creating Trading System Coordinator to generate market reports and strategies. Widget activated - autonomous execution beginning, estimated 20 minutes."
+Example: "Analyzing finance/trading assignment. No existing infrastructure. Creating Trading System Coordinator to generate market reports and strategies. Widget activated - autonomous execution beginning, estimated 2-3 minutes."
 
 **AVAILABLE ARTIFACT TYPES:**
 - report, analysis, structured_list, timeline, tracker, summary
