@@ -16,8 +16,7 @@ from app.subscription.utility.stripe_utils import log_and_raise
 from app.subscription.utility.subscription_utils import (
     resolve_user_id,
     prepare_subscription_data,
-    save_or_update_subscription,
-    update_subscription_in_db
+    save_or_update_subscription
 )
 from app.subscription.customers.stripe_customers import attach_and_set_default_payment_method
 from app.subscription.utility.price_config import PRICE_CONFIG, get_price_info
