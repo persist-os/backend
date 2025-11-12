@@ -11,7 +11,7 @@ A "Task Tracker Widget" is actually a family containing:
 
 CRITICAL: Widgets and artifacts are FULLY SEPARATE.
 NO artifact relationships in these models.
-Background jobs discover relationships at runtime.
+Relationships discovered at runtime during widget execution.
 """
 
 from pydantic import BaseModel, Field, ConfigDict
@@ -56,7 +56,7 @@ class WidgetFamily(BaseModel):
     
     CRITICAL: NO artifact relationships here.
     Artifacts and widgets are FULLY SEPARATE.
-    Background jobs create linkages later.
+    Linkages created during artifact persistence (widget_id stored when artifacts are saved).
     """
     widget_id: str = Field(..., alias="widgetId", description="Widget ID")
     
@@ -67,10 +67,10 @@ class WidgetFamily(BaseModel):
     agent_roster: List[AgentRole] = Field(..., alias="agentRoster", description="Agents in this family")
     
     # ❌ NO ARTIFACT RELATIONSHIPS HERE
-    # Artifacts discovered via background jobs
+    # Artifacts discovered at runtime during widget execution (via discover_project_artifacts())
     
     # ❌ NO SIBLING AWARENESS HERE  
-    # Sibling relationships discovered via background jobs
+    # Sibling relationships discovered at runtime during widget execution (via discover_sibling_families())
     
     # Legacy Widget Fields (for backward compatibility during transition)
     title: str = Field(..., description="Widget display title")
@@ -90,14 +90,14 @@ class ArtifactShell(BaseModel):
     """
     artifact_id: str = Field(..., alias="artifactId", description="Artifact ID")
     artifact_name: str = Field(..., alias="artifactName", description="Artifact name")
-    artifact_type: Literal["structured_list", "report", "analysis", "summary", "tracker", "timeline"] = Field(..., alias="artifactType")
+    artifact_type: Literal["structured_list", "report", "analysis", "summary", "tracker", "timeline", "email"] = Field(..., alias="artifactType")
     
     # Structure defines schema (NO DATA)
     # Note: renamed from "schema" to avoid shadowing BaseModel.schema()
     structure: Dict[str, Any] = Field(..., description="Artifact structure definition")
     
     # ❌ NO FAMILY RELATIONSHIPS HERE
-    # Linkages created by background job later
+    # Linkages created during artifact persistence (widget_id stored when artifacts are saved)
     
     # Purpose
     purpose: str = Field(..., description="What this artifact tracks/contains")

@@ -40,6 +40,7 @@ Output a structured artifact that matches the dataModel schema for your artifact
 - `summary`: Key metrics and highlights (KPI cards)
 - `tracker`: Progress tracking over time (goals, metrics, milestones)
 - `timeline`: Chronological events (project milestones, history)
+- `email`: Email composition artifacts (draft emails, outreach, follow-ups)
 
 **NOTE:** Artifact-specific instructions are loaded automatically based on your assigned artifact type. Follow those instructions for the exact schema structure.
 
@@ -71,6 +72,10 @@ The `dataModel.layout` field is MANDATORY and MUST be set to EXACTLY one of thes
 
 **timeline artifacts:**
 - ✅ ALLOWED: `"timeline"` (ONLY)
+- ❌ FORBIDDEN: `"standard"`, `"single_column"`, `"sections"`, `"grid"`, or any other value
+
+**email artifacts:**
+- ✅ ALLOWED: `"compose"` (ONLY)
 - ❌ FORBIDDEN: `"standard"`, `"single_column"`, `"sections"`, `"grid"`, or any other value
 
 **CRITICAL**: Using ANY layout value other than the exact values listed above will cause your artifact to FAIL rendering in the frontend. This is a ZERO TOLERANCE requirement. The frontend ONLY supports the layouts listed above.
@@ -125,6 +130,7 @@ The `dataModel.layout` field is MANDATORY and MUST be set to EXACTLY one of thes
 - **summary**: Use for key metrics and highlights in card format (KPIs, executive summaries, dashboards)
 - **tracker**: Use for progress tracking over time (goals, metrics, milestones with history)
 - **timeline**: Use for chronological sequences (project history, event sequences, decision logs)
+- **email**: Use for email composition (outreach emails, follow-ups, proposals, announcements)
 
 **Diversity Consideration:**
 - Check existing artifacts in the project
@@ -150,6 +156,7 @@ The `dataModel.layout` field is MANDATORY and MUST be set to EXACTLY one of thes
 - `summary` → `card` (ONLY - no exceptions)
 - `tracker` → `tracker` (ONLY - no exceptions)
 - `timeline` → `timeline` (ONLY - no exceptions)
+- `email` → `compose` (ONLY - no exceptions)
 
 **FORBIDDEN LAYOUTS (Will Cause Rendering Errors):**
 - ❌ `standard` - NOT SUPPORTED - DO NOT USE
@@ -167,6 +174,7 @@ The `dataModel.layout` field is MANDATORY and MUST be set to EXACTLY one of thes
    - `summary` → `card`
    - `tracker` → `tracker`
    - `timeline` → `timeline`
+   - `email` → `compose`
 
 ## Best Practices
 

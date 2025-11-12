@@ -17,6 +17,16 @@ BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
 # Global frontend URL
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000")
 
+# Gmail API scopes
+GMAIL_SCOPES = [
+    "https://www.googleapis.com/auth/userinfo.profile",
+    "openid",
+    "https://www.googleapis.com/auth/gmail.modify", 
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/gmail.send",
+    "https://www.googleapis.com/auth/gmail.readonly"
+]
+
 # Azure Configuration (must be declared at module level before set_up())
 AZURE_API_KEY = None
 AZURE_ENDPOINT = None

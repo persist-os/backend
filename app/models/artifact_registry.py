@@ -16,7 +16,8 @@ VALID_ARTIFACT_TYPES = [
     "analysis",
     "summary",
     "tracker",
-    "timeline"
+    "timeline",
+    "email"
 ]
 
 

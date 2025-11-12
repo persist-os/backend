@@ -70,7 +70,8 @@ async def update_artifact(
     tags: Optional[List[str]] = None,
     updated_by: str = "",
     edit_source: Optional[str] = "widget",
-    expected_version: Optional[int] = None
+    expected_version: Optional[int] = None,
+    skip_version: Optional[bool] = False  # Skip version creation (e.g., for sends, not content edits)
 ) -> ConvexResponse[bool]:
     """
     Update artifact data and/or tags with edit source tracking and conflict resolution.
@@ -105,6 +106,9 @@ async def update_artifact(
         
         if expected_version is not None:
             args["expectedVersion"] = expected_version
+        
+        if skip_version:
+            args["skipVersion"] = True
         
         response = await call_convex_api(
             path=f"api/artifacts/{artifact_id}",
@@ -194,22 +198,24 @@ async def get_widget_artifacts(widget_id: str) -> ConvexResponse[List[Dict[str, 
         return ConvexResponse(success=False, error=f"Failed to get widget artifacts: {str(e)}")
 
 
-async def get_artifact_by_id(artifact_id: str) -> ConvexResponse[Dict[str, Any]]:
+async def get_artifact_by_id(artifact_id: str, user_id: str) -> ConvexResponse[Dict[str, Any]]:
     """
     Get a single artifact by ID.
     
     Args:
         artifact_id: Convex artifact ID
+        user_id: User ID (required for Convex endpoint)
     
     Returns:
         ConvexResponse with artifact data
     """
     try:
         # Use direct GET endpoint for artifact by ID
+        # Convex endpoint requires userId as query parameter
         response = await call_convex_api(
             path=f"api/artifacts/{artifact_id}",
             method="GET",
-            args={}
+            args={"userId": user_id}
         )
         
         return unwrap_convex_response(response, context="get_artifact_by_id")

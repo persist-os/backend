@@ -24,12 +24,42 @@ from app.models.agent_coordination import (
 )
 from app.models.agent_invocation_models import ContextProfile
 from app.models.artifact_registry import ArtifactRegistry
+from app.models.artifacts import ARTIFACT_LAYOUTS  # Centralized layout mappings
 from app.services.prompt_formatters import PromptFormatters
 from app.agents.widget_agents.artifact_generator import generate_single_artifact
 from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
 from app.services.widget_prompt_generator import get_widget_prompt_generator
 
 logger = logging.getLogger(__name__)
+
+
+# ============================================================================
+# CENTRALIZED ARTIFACT HELPERS (Single Source of Truth)
+# ============================================================================
+
+def get_allowed_layouts(artifact_type: str) -> List[str]:
+    """Get allowed layouts for an artifact type (from centralized ARTIFACT_LAYOUTS)."""
+    return ARTIFACT_LAYOUTS.get(artifact_type, ["table"])
+
+
+def get_default_layout(artifact_type: str) -> str:
+    """Get default layout for an artifact type (first allowed layout)."""
+    allowed = get_allowed_layouts(artifact_type)
+    return allowed[0] if allowed else "table"
+
+
+def get_type_label(artifact_type: str, widget_title: str = "") -> str:
+    """Get human-readable label for artifact type (for fallback titles)."""
+    type_labels = {
+        "structured_list": f"{widget_title} List" if widget_title else "Structured List",
+        "report": f"{widget_title} Report" if widget_title else "Report",
+        "analysis": f"{widget_title} Analysis" if widget_title else "Analysis",
+        "summary": f"{widget_title} Summary" if widget_title else "Summary",
+        "tracker": f"{widget_title} Tracker" if widget_title else "Tracker",
+        "timeline": f"{widget_title} Timeline" if widget_title else "Timeline",
+        "email": f"{widget_title} Email" if widget_title else "Email"
+    }
+    return type_labels.get(artifact_type, f"{widget_title} Artifact" if widget_title else "Artifact")
 
 
 class AgentCoordinator:
@@ -403,34 +433,33 @@ class AgentCoordinator:
         prompt_parts.append("Generate STRUCTURED DATA ONLY - no prose, no explanations.")
         prompt_parts.append("Your output will be parsed as a Pydantic model - it MUST be valid JSON.")
         
-        # CRITICAL: Explicit layout requirements with zero tolerance
-        layout_requirements = {
-            "structured_list": '"table" OR "cards"',
-            "report": '"markdown" (ONLY - NO EXCEPTIONS)',
-            "analysis": '"insights" (ONLY - NO EXCEPTIONS)',
-            "summary": '"card" (ONLY - NO EXCEPTIONS)',
-            "tracker": '"tracker" (ONLY - NO EXCEPTIONS)',
-            "timeline": '"timeline" (ONLY - NO EXCEPTIONS)'
-        }
-        required_layout = layout_requirements.get(artifact_type, '"table"')
+        # CRITICAL: Explicit layout requirements with zero tolerance (using centralized helper)
+        allowed_layouts = get_allowed_layouts(artifact_type)
+        if len(allowed_layouts) == 1:
+            required_layout = f'"{allowed_layouts[0]}" (ONLY - NO EXCEPTIONS)'
+        else:
+            required_layout = ' OR '.join(f'"{layout}"' for layout in allowed_layouts)
         prompt_parts.append(f"\n**CRITICAL LAYOUT REQUIREMENT:**")
         prompt_parts.append(f"The `dataModel.layout` field MUST be EXACTLY: {required_layout}")
         prompt_parts.append("FORBIDDEN layouts: 'standard', 'single_column', 'sections', 'grid', or any other value")
         prompt_parts.append("Using ANY other layout value will cause rendering failure - ZERO TOLERANCE")
         
-        # Add artifact type-specific structure guidance
+        # Add artifact type-specific structure guidance (using centralized layout)
+        default_layout = get_default_layout(artifact_type)
         if artifact_type == "structured_list":
-            prompt_parts.append("\nStructure: {title, type, dataModel: {layout: 'table'|'cards', fields}, data: [{...}], tags}")
+            prompt_parts.append(f"\nStructure: {{title, type, dataModel: {{layout: 'table'|'cards', fields}}, data: [{{...}}], tags}}")
         elif artifact_type == "report":
-            prompt_parts.append("\nStructure: {title, type, dataModel: {layout: 'markdown', sections}, data: {markdown, sections}, tags}")
+            prompt_parts.append(f"\nStructure: {{title, type, dataModel: {{layout: '{default_layout}', sections}}, data: {{markdown, sections}}, tags}}")
         elif artifact_type == "analysis":
-            prompt_parts.append("\nStructure: {title, type, dataModel: {layout: 'insights', showCharts, chartType}, data: {insights, chartData}, tags}")
+            prompt_parts.append(f"\nStructure: {{title, type, dataModel: {{layout: '{default_layout}', showCharts, chartType}}, data: {{insights, chartData}}, tags}}")
         elif artifact_type == "summary":
-            prompt_parts.append("\nStructure: {title, type, dataModel: {layout: 'card', metrics}, data: {keyMetrics, summaryText}, tags}")
+            prompt_parts.append(f"\nStructure: {{title, type, dataModel: {{layout: '{default_layout}', metrics}}, data: {{keyMetrics, summaryText}}, tags}}")
         elif artifact_type == "tracker":
-            prompt_parts.append("\nStructure: {title, type, dataModel: {layout: 'tracker', trackers}, data: {entries}, tags}")
+            prompt_parts.append(f"\nStructure: {{title, type, dataModel: {{layout: '{default_layout}', trackers}}, data: {{entries}}, tags}}")
         elif artifact_type == "timeline":
-            prompt_parts.append("\nStructure: {title, type, dataModel: {layout: 'timeline', eventTypes, groupBy}, data: {events}, tags}")
+            prompt_parts.append(f"\nStructure: {{title, type, dataModel: {{layout: '{default_layout}', eventTypes, groupBy}}, data: {{events}}, tags}}")
+        elif artifact_type == "email":
+            prompt_parts.append(f"\nStructure: {{title, type, dataModel: {{layout: '{default_layout}'}}, data: {{to, subject, body, status}}, tags}}")
         
         # Instructions
         prompt_parts.append(f"\n**Your Task:**")
@@ -471,6 +500,8 @@ class AgentCoordinator:
             return "report"
         elif any(word in responsibilities_text for word in ["summary", "highlight", "key", "metric"]):
             return "summary"
+        elif any(word in responsibilities_text for word in ["email", "compose", "draft", "outreach", "send", "message", "communication"]):
+            return "email"
         elif any(word in responsibilities_text for word in ["list", "table", "inventory", "directory"]):
             return "structured_list"
         
@@ -1143,51 +1174,27 @@ class AgentCoordinator:
                             if isinstance(extracted_data_model, dict):
                                 layout = extracted_data_model.get("layout")
                                 if layout:
-                                    # Validate layout matches artifact type
-                                    expected_layouts_map = {
-                                        "structured_list": ["table", "cards"],
-                                        "report": ["markdown"],
-                                        "analysis": ["insights"],
-                                        "summary": ["card"],
-                                        "tracker": ["tracker"],
-                                        "timeline": ["timeline"]
-                                    }
+                                    # Validate layout matches artifact type (using centralized helper)
                                     artifact_type_for_layout = normalized_data.get("type", "structured_list")
-                                    allowed_layouts = expected_layouts_map.get(artifact_type_for_layout, ["table"])
+                                    allowed_layouts = get_allowed_layouts(artifact_type_for_layout)
                                     if layout not in allowed_layouts:
                                         # Invalid layout - fix it
-                                        fixed_layout = allowed_layouts[0] if allowed_layouts else "table"
+                                        fixed_layout = get_default_layout(artifact_type_for_layout)
                                         logger.warning(
                                             f"[AGENT_COORD] Invalid layout '{layout}' for {artifact_type_for_layout}. "
                                             f"Auto-fixing to '{fixed_layout}' before validation"
                                         )
                                         normalized_data["dataModel"]["layout"] = fixed_layout
                                 else:
-                                    # Missing layout - add default
-                                    expected_layouts_default = {
-                                        "structured_list": "table",
-                                        "report": "markdown",
-                                        "analysis": "insights",
-                                        "summary": "card",
-                                        "tracker": "tracker",
-                                        "timeline": "timeline"
-                                    }
-                                    default_layout = expected_layouts_default.get(artifact_type_for_layout, "table")
+                                    # Missing layout - add default (using centralized helper)
+                                    default_layout = get_default_layout(artifact_type_for_layout)
                                     normalized_data["dataModel"]["layout"] = default_layout
                                     logger.warning(f"[AGENT_COORD] Missing layout in dataModel. Auto-set to '{default_layout}'")
                         else:
                             # No dataModel found - use empty dict with default layout (will be fixed by runtime validation below)
                             logger.warning(f"[AGENT_COORD] No 'dataModel' key found in output_data. Using empty dict with default layout.")
-                            # Set default layout based on artifact type (required by validator)
-                            expected_layouts_default = {
-                                "structured_list": "table",
-                                "report": "markdown",
-                                "analysis": "insights",
-                                "summary": "card",
-                                "tracker": "tracker",
-                                "timeline": "timeline"
-                            }
-                            default_layout = expected_layouts_default.get(normalized_data.get("type", "structured_list"), "table")
+                            # Set default layout based on artifact type (using centralized helper)
+                            default_layout = get_default_layout(normalized_data.get("type", "structured_list"))
                             normalized_data["dataModel"] = {"layout": default_layout}
                         
                         # Extract data (try multiple possible keys/locations)
@@ -1266,16 +1273,8 @@ class AgentCoordinator:
                         from app.models.artifact_registry import VALID_ARTIFACT_TYPES
                         final_type = artifact_type if (artifact_type and artifact_type in VALID_ARTIFACT_TYPES) else "structured_list"
                         
-                        # CRITICAL: Set valid layout (required by validator)
-                        expected_layouts_default = {
-                            "structured_list": "table",
-                            "report": "markdown",
-                            "analysis": "insights",
-                            "summary": "card",
-                            "tracker": "tracker",
-                            "timeline": "timeline"
-                        }
-                        default_layout = expected_layouts_default.get(final_type, "table")
+                        # CRITICAL: Set valid layout (using centralized helper)
+                        default_layout = get_default_layout(final_type)
                         
                         ai_artifact = BaseArtifactAIGenerated(
                             type=final_type,
@@ -1296,16 +1295,8 @@ class AgentCoordinator:
                 from app.models.artifact_registry import VALID_ARTIFACT_TYPES
                 final_type = artifact_type if (artifact_type and artifact_type in VALID_ARTIFACT_TYPES) else "structured_list"
                 
-                # CRITICAL: Set valid layout for fallback artifact (required by validator)
-                expected_layouts = {
-                    "structured_list": "table",
-                    "report": "markdown",
-                    "analysis": "insights",
-                    "summary": "card",
-                    "tracker": "tracker",
-                    "timeline": "timeline"
-                }
-                fallback_layout = expected_layouts.get(final_type, "table")
+                # CRITICAL: Set valid layout for fallback artifact (using centralized helper)
+                fallback_layout = get_default_layout(final_type)
                 
                 ai_artifact = BaseArtifactAIGenerated(
                     type=final_type,
@@ -1328,21 +1319,12 @@ class AgentCoordinator:
             if artifact_type and artifact_type in VALID_ARTIFACT_TYPES:
                 layout = ai_artifact_dict.get("dataModel", {}).get("layout")
                 
-                # Define expected layouts per artifact type (matches frontend support)
-                expected_layouts = {
-                    "structured_list": ["table", "cards"],
-                    "report": ["markdown"],
-                    "analysis": ["insights"],
-                    "summary": ["card"],
-                    "tracker": ["tracker"],
-                    "timeline": ["timeline"]
-                }
-                
-                allowed = expected_layouts.get(artifact_type, [])
+                # Validate layout using centralized helper
+                allowed = get_allowed_layouts(artifact_type)
                 
                 if not layout:
                     # Missing layout - use default
-                    default_layout = allowed[0] if allowed else "table"
+                    default_layout = get_default_layout(artifact_type)
                     ai_artifact_dict["dataModel"]["layout"] = default_layout
                     logger.warning(
                         f"[AGENT_COORD] Missing layout for {artifact_type}. "
@@ -1350,7 +1332,7 @@ class AgentCoordinator:
                     )
                 elif layout not in allowed:
                     # Invalid layout - auto-fix to first allowed
-                    fixed_layout = allowed[0] if allowed else "table"
+                    fixed_layout = get_default_layout(artifact_type)
                     logger.warning(
                         f"[AGENT_COORD] Invalid layout '{layout}' for {artifact_type}. "
                         f"Expected one of: {allowed}. Auto-fixing to '{fixed_layout}'"
@@ -1365,16 +1347,8 @@ class AgentCoordinator:
             logger.debug(f"[AGENT_COORD] Title extracted: '{artifact_title}' (type: {type(artifact_title).__name__})")
             
             if not artifact_title or not str(artifact_title).strip():
-                # Generate descriptive fallback title
-                type_labels = {
-                    "structured_list": f"{widget_title} List",
-                    "report": f"{widget_title} Report",
-                    "analysis": f"{widget_title} Analysis",
-                    "summary": f"{widget_title} Summary",
-                    "tracker": f"{widget_title} Tracker",
-                    "timeline": f"{widget_title} Timeline"
-                }
-                artifact_title = type_labels.get(artifact_type, f"{widget_title} Artifact")
+                # Generate descriptive fallback title (using centralized helper)
+                artifact_title = get_type_label(artifact_type, widget_title)
                 ai_artifact_dict["title"] = artifact_title
                 logger.warning(
                     f"[AGENT_COORD] Missing title for {artifact_type}. "

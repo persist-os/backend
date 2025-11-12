@@ -16,7 +16,7 @@ These prompts should help users:
 - **Get things done** rather than just think about things
 - **Leverage the async workflow** (drop off work, come back to results)
 - **Use their actual context** (projects, notes, conversations) productively
-- **Generate high-quality artifacts** (structured lists, reports, analyses, summaries, trackers, timelines)
+- **Generate high-quality artifacts** (structured lists, reports, analyses, summaries, trackers, timelines, emails)
 
 ---
 
@@ -236,7 +236,7 @@ Based on a user working on a SaaS product launch:
 3. **Forward-moving** - Next step, not circular thinking
 4. **In their voice** - Match their speaking patterns and vocabulary
 5. **Widget-ready** - Organize, research, plan, analyze, create, track, or review
-6. **Artifact-aware** - Guide widgets toward generating the right artifact type (structured_list, report, analysis, summary, tracker, timeline)
+6. **Artifact-aware** - Guide widgets toward generating the right artifact type (structured_list, report, analysis, summary, tracker, timeline, email)
 
 **Best Practices for High-Quality Artifacts:**
 - **Be explicit about structure**: "Create a timeline" vs "organize tasks" (timeline vs structured_list)

@@ -30,6 +30,7 @@ The `dataModel.layout` field is MANDATORY and MUST match EXACTLY the allowed lay
 - **summary** → `"card"` (ONLY - NO EXCEPTIONS)
 - **tracker** → `"tracker"` (ONLY - NO EXCEPTIONS)
 - **timeline** → `"timeline"` (ONLY - NO EXCEPTIONS)
+- **email** → `"compose"` (ONLY - NO EXCEPTIONS)
 
 **FORBIDDEN LAYOUT VALUES (Will Cause Rendering Failures):**
 - ❌ `"standard"` - NOT SUPPORTED - NEVER USE
@@ -41,7 +42,7 @@ The `dataModel.layout` field is MANDATORY and MUST match EXACTLY the allowed lay
 **CRITICAL**: If you use ANY layout value other than the exact values listed above, your artifact will FAIL to render in the frontend. This is a ZERO TOLERANCE requirement.
 
 **MANDATORY FIELDS:**
-- `type`: Your artifact type (structured_list, report, analysis, summary, tracker, timeline)
+- `type`: Your artifact type (structured_list, report, analysis, summary, tracker, timeline, email)
 - `title`: Descriptive title (3-10 words) - MANDATORY, never omit
 - `dataModel`: Schema definition with `layout` field - MANDATORY
 - `data`: Actual artifact content - MANDATORY
@@ -73,6 +74,7 @@ ARTIFACT TYPES:
 - summary: Concise summaries of information
 - tracker: Event/decision tracking with timeline
 - timeline: Chronological sequence of events
+- email: Email composition artifacts (draft emails, outreach, follow-ups)
 
 OUTPUT FORMAT (CRITICAL):
 Your output will be parsed as a Pydantic model via `output_schema` validation. 
