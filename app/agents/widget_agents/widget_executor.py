@@ -105,7 +105,6 @@ async def execute_widget(
             },
             widget_id=widget_id,
             project_id=project_id,
-            started_at=int(time.time() * 1000),
             metadata={
                 "executionId": execution_id,
             }
@@ -323,7 +322,6 @@ async def execute_widget(
                     widget_id=widget_id,
                     artifact_id=artifact_id,
                     project_id=project_id,
-                    completed_at=int(time.time() * 1000),
                     metadata={
                         "executionId": execution_id,
                     }
@@ -405,7 +403,6 @@ async def execute_widget(
             },
             widget_id=widget_id,
             project_id=project_id,
-            completed_at=int(time.time() * 1000),
             metadata={
                 "executionId": execution_id,
                 "durationMs": duration_ms,
@@ -466,8 +463,6 @@ async def execute_widget(
             },
             widget_id=widget_id,
             project_id=project_id,
-            completed_at=int(time.time() * 1000),
-            error=str(e),
             metadata={
                 "executionId": execution_id,
                 "durationMs": duration_ms,

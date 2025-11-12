@@ -224,52 +224,55 @@ class EmailService:
                     "status_code": send_result.get("status_code", 500)
                 }
             
+            # Extract thread_id for return value (reply check disabled)
+            thread_id = send_result.get("data", {}).get("thread_id") if send_result.get("success") else None
+            
+            # REPLY CHECK TEMPORARILY DISABLED - Commented out for merge
             # Schedule reply checking job (Phase 4: Periodic Reply Checking)
             # FIX: Create Convex job first to get job_id, then use it for scheduler
-            thread_id = send_result.get("data", {}).get("thread_id")
-            if thread_id:
-                try:
-                    from app.background_jobs.delayed_job_scheduler import get_delayed_job_scheduler
-                    from app.background_jobs.types.job_types import JobType, JobPriority
-                    
-                    # Create Convex job record first to get job_id
-                    job_response = await create_job(
-                        user_id=user_id,
-                        job_type=JobType.EMAIL_REPLY_CHECK.value,
-                        payload={
-                            "artifact_id": artifact_id,
-                            "thread_id": thread_id
-                        },
-                        priority=JobPriority.NORMAL.value
-                    )
-                    
-                    job_result = unwrap_convex_response(job_response, context="create_reply_check_job")
-                    if not job_result.success or not job_result.data:
-                        logger.warning(f"[EMAIL_SERVICE] Failed to create Convex job for reply check (non-fatal)")
-                    else:
-                        job_id = job_result.data.get("jobId") if isinstance(job_result.data, dict) else job_result.data
-                        
-                        # Now schedule delayed job with job_id
-                        scheduler = get_delayed_job_scheduler()
-                        reply_check_job_id = await scheduler.schedule_delayed_job(
-                            job_type=JobType.EMAIL_REPLY_CHECK,
-                            user_id=user_id,
-                            payload={
-                                "artifact_id": artifact_id,
-                                "thread_id": thread_id
-                            },
-                            delay_seconds=300,  # First check after 5 minutes
-                            priority=JobPriority.NORMAL,
-                            job_id=job_id  # Use Convex job ID
-                        )
-                        
-                        if reply_check_job_id:
-                            logger.info(f"[EMAIL_SERVICE] Scheduled reply check job {reply_check_job_id} for thread {thread_id}")
-                        else:
-                            logger.warning(f"[EMAIL_SERVICE] Failed to schedule reply check job (non-fatal)")
-                except Exception as e:
-                    logger.warning(f"[EMAIL_SERVICE] Error scheduling reply check job (non-fatal): {str(e)}")
-                    # Don't fail the email send if reply check scheduling fails
+            # if thread_id:
+            #     try:
+            #         from app.background_jobs.delayed_job_scheduler import get_delayed_job_scheduler
+            #         from app.background_jobs.types.job_types import JobType, JobPriority
+            #         
+            #         # Create Convex job record first to get job_id
+            #         job_response = await create_job(
+            #             user_id=user_id,
+            #             job_type=JobType.EMAIL_REPLY_CHECK.value,
+            #             payload={
+            #                 "artifact_id": artifact_id,
+            #                 "thread_id": thread_id
+            #             },
+            #             priority=JobPriority.NORMAL.value
+            #         )
+            #         
+            #         job_result = unwrap_convex_response(job_response, context="create_reply_check_job")
+            #         if not job_result.success or not job_result.data:
+            #             logger.warning(f"[EMAIL_SERVICE] Failed to create Convex job for reply check (non-fatal)")
+            #         else:
+            #             job_id = job_result.data.get("jobId") if isinstance(job_result.data, dict) else job_result.data
+            #             
+            #             # Now schedule delayed job with job_id
+            #             scheduler = get_delayed_job_scheduler()
+            #             reply_check_job_id = await scheduler.schedule_delayed_job(
+            #                 job_type=JobType.EMAIL_REPLY_CHECK,
+            #                 user_id=user_id,
+            #                 payload={
+            #                     "artifact_id": artifact_id,
+            #                     "thread_id": thread_id
+            #                 },
+            #                 delay_seconds=300,  # First check after 5 minutes
+            #                 priority=JobPriority.NORMAL,
+            #                 job_id=job_id  # Use Convex job ID
+            #             )
+            #             
+            #             if reply_check_job_id:
+            #                 logger.info(f"[EMAIL_SERVICE] Scheduled reply check job {reply_check_job_id} for thread {thread_id}")
+            #             else:
+            #                 logger.warning(f"[EMAIL_SERVICE] Failed to schedule reply check job (non-fatal)")
+            #     except Exception as e:
+            #         logger.warning(f"[EMAIL_SERVICE] Error scheduling reply check job (non-fatal): {str(e)}")
+            #         # Don't fail the email send if reply check scheduling fails
             
             logger.info(f"[EMAIL_SERVICE] Email sent successfully and action created")
             return {

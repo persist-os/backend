@@ -1125,7 +1125,14 @@ Your entire output is posted to chat as your progress update.
             )
             
             if formation_result.success:
-                layers_updated = len(formation_result.layer_outputs)
+                # Count non-None layer outputs (model stores individual fields, not a dict)
+                layers_updated = sum([
+                    1 if formation_result.layer_1_core else 0,
+                    1 if formation_result.layer_2_semantic else 0,
+                    1 if formation_result.layer_3_transparency else 0,
+                    1 if formation_result.layer_4_cross_domain else 0,
+                    1 if formation_result.layer_5_user_preferences else 0,
+                ])
                 
                 # If this is a new field (force_all_layers=True and no existing field), persist it
                 if force_all_layers and not existing_field and layers_updated > 0:
