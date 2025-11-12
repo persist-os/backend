@@ -205,7 +205,6 @@ async def gmail_oauth_callback(
         if return_url:
             # Validate return_url is from our frontend domain for security
             try:
-                from urllib.parse import urlparse
                 parsed_return = urlparse(return_url)
                 parsed_frontend = urlparse(FRONTEND_URL)
                 
