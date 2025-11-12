@@ -11,7 +11,8 @@ from typing import Dict, Any, List
 
 from app.background_jobs.executors import register_executor
 from app.background_jobs.types.job_types import JobType
-from app.convex_toolkit.api.artifacts_convex import get_artifact_by_id, update_artifact
+from app.convex_toolkit.api.artifacts_convex import get_artifact_by_id
+from app.convex_toolkit.api.actions_convex import create_action
 from app.gmail_toolkit.email_sender import send_gmail_message
 from app.gmail_toolkit.email_formatting import (
     validate_email_address,
@@ -131,75 +132,54 @@ async def execute_email_send(user_id: str, payload: Dict[str, Any]) -> Dict[str,
         logger.info(f"[EXECUTOR:EMAIL] Sending email to {to_email}, subject: {subject}")
         send_result = await send_gmail_message(user_id, email_message)
         
-        # Phase 7: Record send history instead of updating status
+        # Create action in actions table (replaces sendHistory array update)
         timestamp = int(time.time() * 1000)  # Milliseconds timestamp
-        send_history_entry = {
-            "timestamp": timestamp,
+        action_status = "completed" if send_result.get("success") else "failed"
+        action_data = {
             "to": to_email,
             "subject": subject,
-            "status": "sent" if send_result.get("success") else "failed",
             "emailId": send_result.get("data", {}).get("id") if send_result.get("success") else None,
             "threadId": send_result.get("data", {}).get("thread_id") if send_result.get("success") else None,
-            "error": send_result.get("error") if not send_result.get("success") else None,
-            "scheduledAt": email_data.get("scheduledAt")  # Record if this was a scheduled send
         }
         
-        # Get existing sendHistory or initialize empty array
-        send_history: List[Dict[str, Any]] = email_data.get("sendHistory", []) or []
-        send_history.append(send_history_entry)
+        if not send_result.get("success"):
+            action_data["error"] = send_result.get("error")
+        
+        # Get project_id from artifact if available
+        project_id = artifact.get("projectId")
+        
+        action_result = await create_action(
+            user_id=user_id,
+            action_type="artifact_email_send",
+            status=action_status,
+            action_data=action_data,
+            artifact_id=artifact_id,
+            project_id=project_id,
+            scheduled_at=email_data.get("scheduledAt"),  # Record if this was a scheduled send
+            metadata={
+                "executionId": payload.get("job_id"),  # Background job execution ID
+            }
+        )
+        
+        if not action_result.success:
+            logger.warning(f"[EXECUTOR:EMAIL] Email sent but failed to create action: {action_result.error}")
+            # Don't fail the job - email was sent successfully
+        else:
+            logger.info(f"[EXECUTOR:EMAIL] Action created successfully: {action_result.data}")
         
         if not send_result.get("success"):
             logger.error(f"[EXECUTOR:EMAIL] Failed to send email: {send_result.get('error')}")
-            # Record failed send in history
-            update_result = await update_artifact(
-                artifact_id=artifact_id,
-                data={
-                    **email_data,
-                    "sendHistory": send_history
-                    # Keep status as "draft" to allow retry
-                },
-                updated_by=user_id,
-                edit_source="system"
-            )
-            
-            if not update_result.success:
-                logger.warning(f"[EXECUTOR:EMAIL] Failed to record send history: {update_result.error}")
-            
             return {
                 "success": False,
                 "error": send_result.get("error", "Failed to send email"),
                 "status_code": send_result.get("status_code", 500)
             }
         
-        # Update artifact with send history (keep status as "draft" to allow multiple sends)
-        logger.info(f"[EXECUTOR:EMAIL] Recording send in history (status remains draft for multiple sends)")
-        update_result = await update_artifact(
-            artifact_id=artifact_id,
-            data={
-                **email_data,
-                "sendHistory": send_history
-                # Do NOT change status - keep as "draft" to allow resending
-            },
-            updated_by=user_id,
-            edit_source="system"
-        )
-        
-        if not update_result.success:
-            logger.warning(f"[EXECUTOR:EMAIL] Email sent but failed to update artifact history: {update_result.error}")
-            # Don't fail the job - email was sent successfully
-            return {
-                "success": True,
-                "email_sent": True,
-                "artifact_updated": False,
-                "warning": f"Email sent but artifact update failed: {update_result.error}",
-                "email_id": send_result.get("data", {}).get("id")
-            }
-        
-        logger.info(f"[EXECUTOR:EMAIL] Email sent successfully and history recorded")
+        logger.info(f"[EXECUTOR:EMAIL] Email sent successfully and action created")
         return {
             "success": True,
             "email_sent": True,
-            "artifact_updated": True,
+            "action_created": action_result.success,
             "email_id": send_result.get("data", {}).get("id"),
             "thread_id": send_result.get("data", {}).get("thread_id")
         }

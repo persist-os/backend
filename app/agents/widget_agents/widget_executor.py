@@ -33,6 +33,7 @@ from app.agents.widget_agents.conversational_entity_factory import get_conversat
 from app.agents.widget_agents.artifact_generator import generate_artifacts_from_plan
 from app.services.agent_execution_planner import get_agent_execution_planner
 from app.services.agent_coordinator import get_agent_coordinator
+from app.convex_toolkit.api.actions_convex import create_action
 
 logger = logging.getLogger(__name__)
 
@@ -79,14 +80,41 @@ async def execute_widget(
     if not widget_id:
         raise ValueError("widget_id is required for widget execution")
     
+    # Generate execution ID for tracking (before try block so it's available in except)
+    import time
+    execution_id = f"{widget_id}_{int(datetime.now().timestamp())}"
+    start_time = time.time()
+    
     try:
         family_name, mission = extract_family_info(widget_config)
         agent_roster = widget_config.get("agentRoster", [])
         
         logger.info(
             f"[WIDGET_EXEC] Executing {family_name} "
-            f"with {len(agent_roster)} agents in roster"
+            f"with {len(agent_roster)} agents in roster (execution_id: {execution_id})"
         )
+        
+        # Create widget_execution_start action
+        start_action_result = await create_action(
+            user_id=user_id,
+            action_type="widget_execution_start",
+            status="in_progress",
+            action_data={
+                "executionId": execution_id,
+                "agentRoster": agent_roster,
+            },
+            widget_id=widget_id,
+            project_id=project_id,
+            started_at=int(time.time() * 1000),
+            metadata={
+                "executionId": execution_id,
+            }
+        )
+        
+        if not start_action_result.success:
+            logger.warning(f"[WIDGET_EXEC] Failed to create start action: {start_action_result.error}")
+        else:
+            logger.info(f"[WIDGET_EXEC] Created widget_execution_start action: {start_action_result.data}")
         
         # ====================================================================
         # STEP 1: RUNTIME DISCOVERY (dynamic, no pre-defined relationships)
@@ -276,6 +304,36 @@ async def execute_widget(
             f"[WIDGET_EXEC] Successfully generated {len(generated_artifacts)} artifacts"
         )
         
+        # Create artifact_update actions for each artifact (links widget-artifact relationship)
+        artifact_ids = []
+        for artifact in generated_artifacts:
+            artifact_id = artifact.get("artifact_id") or artifact.get("_id")
+            if artifact_id:
+                artifact_ids.append(artifact_id)
+                
+                # Create artifact_update action
+                artifact_action_result = await create_action(
+                    user_id=user_id,
+                    action_type="artifact_update",
+                    status="completed",
+                    action_data={
+                        "executionId": execution_id,
+                        "updateType": "create",  # Artifacts are created, not updated
+                    },
+                    widget_id=widget_id,
+                    artifact_id=artifact_id,
+                    project_id=project_id,
+                    completed_at=int(time.time() * 1000),
+                    metadata={
+                        "executionId": execution_id,
+                    }
+                )
+                
+                if not artifact_action_result.success:
+                    logger.warning(f"[WIDGET_EXEC] Failed to create artifact_update action for {artifact_id}: {artifact_action_result.error}")
+                else:
+                    logger.debug(f"[WIDGET_EXEC] Created artifact_update action for {artifact_id}")
+        
         # ====================================================================
         # STEP 4: POST ARTIFACTS TO CHAT
         # ====================================================================
@@ -334,8 +392,33 @@ async def execute_widget(
             success=len(generated_artifacts) > 0
         )
         
+        # Create widget_execution_complete action
+        duration_ms = int((time.time() - start_time) * 1000)
+        complete_action_result = await create_action(
+            user_id=user_id,
+            action_type="widget_execution_complete",
+            status="completed",
+            action_data={
+                "executionId": execution_id,
+                "artifactCount": len(generated_artifacts),
+                "artifactIds": artifact_ids,
+            },
+            widget_id=widget_id,
+            project_id=project_id,
+            completed_at=int(time.time() * 1000),
+            metadata={
+                "executionId": execution_id,
+                "durationMs": duration_ms,
+            }
+        )
+        
+        if not complete_action_result.success:
+            logger.warning(f"[WIDGET_EXEC] Failed to create complete action: {complete_action_result.error}")
+        else:
+            logger.info(f"[WIDGET_EXEC] Created widget_execution_complete action: {complete_action_result.data}")
+        
         return {
-            "output_id": f"{widget_id}_{int(datetime.now().timestamp())}",
+            "output_id": execution_id,  # Use consistent execution_id
             "artifacts": generated_artifacts,
             "project_id": project_id,
             "widget_id": widget_id,
@@ -359,16 +442,40 @@ async def execute_widget(
         
         logger.error(
             f"[WIDGET_EXEC] Execution failed for widget {widget_id} "
-            f"(project={project_id}, user={user_id}, family={family_name}): {e}",
+            f"(project={project_id}, user={user_id}, family={family_name}, execution_id={execution_id}): {e}",
             exc_info=True,
             extra={
                 "widget_id": widget_id,
                 "project_id": project_id,
                 "user_id": user_id,
                 "family_name": family_name,
-                "execution_prompt_length": len(execution_prompt) if execution_prompt else 0
+                "execution_prompt_length": len(execution_prompt) if execution_prompt else 0,
+                "execution_id": execution_id
             }
         )
+        
+        # Create widget_execution_failed action
+        duration_ms = int((time.time() - start_time) * 1000)
+        failed_action_result = await create_action(
+            user_id=user_id,
+            action_type="widget_execution_failed",
+            status="failed",
+            action_data={
+                "executionId": execution_id,
+                "error": str(e),
+            },
+            widget_id=widget_id,
+            project_id=project_id,
+            completed_at=int(time.time() * 1000),
+            error=str(e),
+            metadata={
+                "executionId": execution_id,
+                "durationMs": duration_ms,
+            }
+        )
+        
+        if not failed_action_result.success:
+            logger.warning(f"[WIDGET_EXEC] Failed to create failed action: {failed_action_result.error}")
         
         # Blocking tracking (not fire-and-forget)
         await track_prompt_effectiveness(

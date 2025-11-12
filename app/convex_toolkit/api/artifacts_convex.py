@@ -70,7 +70,8 @@ async def update_artifact(
     tags: Optional[List[str]] = None,
     updated_by: str = "",
     edit_source: Optional[str] = "widget",
-    expected_version: Optional[int] = None
+    expected_version: Optional[int] = None,
+    skip_version: Optional[bool] = False  # Skip version creation (e.g., for sends, not content edits)
 ) -> ConvexResponse[bool]:
     """
     Update artifact data and/or tags with edit source tracking and conflict resolution.
@@ -105,6 +106,9 @@ async def update_artifact(
         
         if expected_version is not None:
             args["expectedVersion"] = expected_version
+        
+        if skip_version:
+            args["skipVersion"] = True
         
         response = await call_convex_api(
             path=f"api/artifacts/{artifact_id}",

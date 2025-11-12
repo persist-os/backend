@@ -9,7 +9,11 @@ import logging
 import time
 from typing import Dict, Any, List, Optional
 
-from app.convex_toolkit.api.artifacts_convex import get_artifact_by_id, update_artifact
+from app.convex_toolkit.api.artifacts_convex import get_artifact_by_id
+from app.convex_toolkit.api.actions_convex import create_action
+from app.convex_toolkit.api.background_jobs_convex import create_job
+from app.convex_toolkit.convex_response_handler import unwrap_convex_response
+from app.services.unified_artifact_service import get_unified_artifact_service
 from app.gmail_toolkit.email_sender import send_gmail_message
 from app.gmail_toolkit.email_formatting import (
     validate_email_address,
@@ -37,7 +41,8 @@ class EmailService:
         self,
         user_id: str,
         artifact_id: str,
-        recipient_override: Optional[str] = None
+        recipient_override: Optional[str] = None,
+        form_data: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Send email from an artifact.
@@ -75,11 +80,18 @@ class EmailService:
                     "error": f"Artifact is not an email artifact (type: {artifact.get('type')})"
                 }
             
-            # Extract email data
+            # Extract email data - use form_data if provided (from frontend), otherwise use artifact data
             email_data = artifact.get("data", {})
-            to_email = recipient_override or email_data.get("to", "")
-            subject = email_data.get("subject", "")
-            body = email_data.get("body", "")
+            if form_data:
+                # Use form data from frontend (most up-to-date)
+                to_email = recipient_override or form_data.get("to") or email_data.get("to", "")
+                subject = form_data.get("subject") or email_data.get("subject", "")
+                body = form_data.get("body") or email_data.get("body", "")
+            else:
+                # Fallback to artifact data
+                to_email = recipient_override or email_data.get("to", "")
+                subject = email_data.get("subject", "")
+                body = email_data.get("body", "")
             
             if not to_email or not subject or not body:
                 logger.error(f"[EMAIL_SERVICE] Missing required email fields: to={bool(to_email)}, subject={bool(subject)}, body={bool(body)}")
@@ -135,47 +147,74 @@ class EmailService:
             logger.info(f"[EMAIL_SERVICE] Sending email to {to_email}, subject: {subject}")
             send_result = await send_gmail_message(user_id, email_message)
             
-            # Record send history
-            timestamp = int(time.time() * 1000)  # Milliseconds timestamp
-            send_history_entry = {
-                "timestamp": timestamp,
-                "to": to_email,
-                "subject": subject,
-                "status": "sent" if send_result.get("success") else "failed",
-                "emailId": send_result.get("data", {}).get("id") if send_result.get("success") else None,
-                "threadId": send_result.get("data", {}).get("thread_id") if send_result.get("success") else None,
-                "error": send_result.get("error") if not send_result.get("success") else None,
-                "scheduledAt": email_data.get("scheduledAt")  # Record if this was a scheduled send
+            # Update artifact form data (to, subject, body) - NO sendHistory update
+            logger.info(f"[EMAIL_SERVICE] Updating artifact form data (actions table tracks send history)")
+            
+            # Prepare update data: form data only (NO sendHistory)
+            update_data = {
+                **email_data,  # Preserve existing fields
+                "to": to_email,  # Use actual recipient sent
+                "subject": subject,  # Use current subject
+                "body": body,  # Use current body
+                # Do NOT include sendHistory - actions table tracks this
+                # Do NOT change status - keep as "draft" to allow resending
             }
             
-            # Get existing sendHistory or initialize empty array
-            send_history: List[Dict[str, Any]] = email_data.get("sendHistory", []) or []
-            send_history.append(send_history_entry)
-            
-            # Update artifact with send history (keep status as "draft" to allow multiple sends)
-            logger.info(f"[EMAIL_SERVICE] Recording send in history (status remains draft for multiple sends)")
-            update_result = await update_artifact(
+            # Use unified_artifact_service for merge strategy support
+            # CRITICAL: skip_version=True - sending email is not a content edit, don't create version
+            unified_service = get_unified_artifact_service()
+            update_result = await unified_service.update_artifact(
                 artifact_id=artifact_id,
-                data={
-                    **email_data,
-                    "sendHistory": send_history
-                    # Do NOT change status - keep as "draft" to allow resending
-                },
+                data=update_data,
                 updated_by=user_id,
-                edit_source="system"
+                edit_source="user",  # User triggered the send action (Convex only accepts "widget" or "user")
+                merge_strategy="merge",  # Use merge strategy to preserve existing data
+                skip_version=True  # Don't create version for sends - only for content edits
             )
             
-            if not update_result.success:
-                logger.warning(f"[EMAIL_SERVICE] Email sent but failed to update artifact history: {update_result.error}")
-                # Don't fail the operation - email was sent successfully
-                return {
-                    "success": True,
-                    "email_sent": True,
-                    "artifact_updated": False,
-                    "warning": f"Email sent but artifact update failed: {update_result.error}",
-                    "email_id": send_result.get("data", {}).get("id"),
-                    "thread_id": send_result.get("data", {}).get("thread_id")
-                }
+            # update_result is a Dict, not an object - use .get() instead of .success
+            if not update_result.get("success"):
+                error_msg = update_result.get("error", "Unknown error")
+                logger.error(f"[EMAIL_SERVICE] Email sent but failed to update artifact: {error_msg}")
+                # Still create action even if artifact update fails
+            else:
+                logger.info(f"[EMAIL_SERVICE] Artifact form data updated successfully")
+            
+            # Create action in actions table (replaces sendHistory array update)
+            timestamp = int(time.time() * 1000)  # Milliseconds timestamp
+            action_status = "completed" if send_result.get("success") else "failed"
+            action_data = {
+                "to": to_email,
+                "subject": subject,
+                "emailId": send_result.get("data", {}).get("id") if send_result.get("success") else None,
+                "threadId": send_result.get("data", {}).get("thread_id") if send_result.get("success") else None,
+            }
+            
+            if not send_result.get("success"):
+                action_data["error"] = send_result.get("error")
+            
+            # Get project_id from artifact if available
+            project_id = email_data.get("projectId") or artifact.get("projectId")
+            
+            # Only include metadata if we have actual values (don't send null)
+            action_metadata = None  # No metadata for email sends (duration not tracked)
+            
+            action_result = await create_action(
+                user_id=user_id,
+                action_type="artifact_email_send",
+                status=action_status,
+                action_data=action_data,
+                artifact_id=artifact_id,
+                project_id=project_id,
+                scheduled_at=email_data.get("scheduledAt"),  # Record if this was a scheduled send
+                metadata=action_metadata  # None - don't send empty metadata with null values
+            )
+            
+            if not action_result.success:
+                logger.warning(f"[EMAIL_SERVICE] Email sent but failed to create action: {action_result.error}")
+                # Don't fail the email send if action creation fails (non-critical)
+            else:
+                logger.info(f"[EMAIL_SERVICE] Action created successfully: {action_result.data}")
             
             if not send_result.get("success"):
                 logger.error(f"[EMAIL_SERVICE] Failed to send email: {send_result.get('error')}")
@@ -185,13 +224,61 @@ class EmailService:
                     "status_code": send_result.get("status_code", 500)
                 }
             
-            logger.info(f"[EMAIL_SERVICE] Email sent successfully and history recorded")
+            # Schedule reply checking job (Phase 4: Periodic Reply Checking)
+            # FIX: Create Convex job first to get job_id, then use it for scheduler
+            thread_id = send_result.get("data", {}).get("thread_id")
+            if thread_id:
+                try:
+                    from app.background_jobs.delayed_job_scheduler import get_delayed_job_scheduler
+                    from app.background_jobs.types.job_types import JobType, JobPriority
+                    
+                    # Create Convex job record first to get job_id
+                    job_response = await create_job(
+                        user_id=user_id,
+                        job_type=JobType.EMAIL_REPLY_CHECK.value,
+                        payload={
+                            "artifact_id": artifact_id,
+                            "thread_id": thread_id
+                        },
+                        priority=JobPriority.NORMAL.value
+                    )
+                    
+                    job_result = unwrap_convex_response(job_response, context="create_reply_check_job")
+                    if not job_result.success or not job_result.data:
+                        logger.warning(f"[EMAIL_SERVICE] Failed to create Convex job for reply check (non-fatal)")
+                    else:
+                        job_id = job_result.data.get("jobId") if isinstance(job_result.data, dict) else job_result.data
+                        
+                        # Now schedule delayed job with job_id
+                        scheduler = get_delayed_job_scheduler()
+                        reply_check_job_id = await scheduler.schedule_delayed_job(
+                            job_type=JobType.EMAIL_REPLY_CHECK,
+                            user_id=user_id,
+                            payload={
+                                "artifact_id": artifact_id,
+                                "thread_id": thread_id
+                            },
+                            delay_seconds=300,  # First check after 5 minutes
+                            priority=JobPriority.NORMAL,
+                            job_id=job_id  # Use Convex job ID
+                        )
+                        
+                        if reply_check_job_id:
+                            logger.info(f"[EMAIL_SERVICE] Scheduled reply check job {reply_check_job_id} for thread {thread_id}")
+                        else:
+                            logger.warning(f"[EMAIL_SERVICE] Failed to schedule reply check job (non-fatal)")
+                except Exception as e:
+                    logger.warning(f"[EMAIL_SERVICE] Error scheduling reply check job (non-fatal): {str(e)}")
+                    # Don't fail the email send if reply check scheduling fails
+            
+            logger.info(f"[EMAIL_SERVICE] Email sent successfully and action created")
             return {
                 "success": True,
                 "email_sent": True,
-                "artifact_updated": True,
+                "artifact_updated": update_result.get("success", False),
+                "action_created": action_result.success,
                 "email_id": send_result.get("data", {}).get("id"),
-                "thread_id": send_result.get("data", {}).get("thread_id")
+                "thread_id": thread_id
             }
             
         except Exception as e:

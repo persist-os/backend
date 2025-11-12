@@ -31,8 +31,6 @@ from app.convex_toolkit.api.artifacts_convex import (
     get_artifact_by_id
 )
 from app.services.artifact_lock_service import get_artifact_lock_service
-from app.background_jobs.delayed_job_scheduler import get_delayed_job_scheduler
-from app.background_jobs.types.job_types import JobType, JobPriority
 
 logger = logging.getLogger(__name__)
 
@@ -421,7 +419,8 @@ class UnifiedArtifactService:
         updated_by: str = "",
         edit_source: str = "widget",
         expected_version: Optional[int] = None,
-        merge_strategy: str = "overwrite"  # "overwrite", "merge", "user_precedence"
+        merge_strategy: str = "overwrite",  # "overwrite", "merge", "user_precedence"
+        skip_version: Optional[bool] = False  # Skip version creation (e.g., for sends, not content edits)
     ) -> Dict[str, Any]:
         """
         Update existing artifact with per-artifact locking and conflict resolution.
@@ -583,7 +582,8 @@ class UnifiedArtifactService:
                         tags=merged_tags,
                         updated_by=updated_by,
                         edit_source=edit_source,
-                        expected_version=None  # Don't check version again
+                        expected_version=None,  # Don't check version again
+                        skip_version=skip_version  # Pass through skip_version flag
                     )
                     
                     if update_response.success:
@@ -600,15 +600,6 @@ class UnifiedArtifactService:
                             f"using {merge_strategy} strategy (duration: {operation_duration:.3f}s)",
                             extra={"operation_context": operation_context}
                         )
-                        
-                        # Email artifact hook: Schedule email send job if status changed to "sent" or "scheduled"
-                        if current_artifact.get("type") == "email" and merged_data:
-                            await self._handle_email_status_change(
-                                artifact_id=artifact_id,
-                                current_data=current_data,
-                                new_data=merged_data,
-                                user_id=updated_by if edit_source == "user" else None
-                            )
                         
                         return {
                             "success": True,
@@ -666,7 +657,8 @@ class UnifiedArtifactService:
                         tags=final_tags,
                         updated_by=updated_by,
                         edit_source=edit_source,
-                        expected_version=expected_version
+                        expected_version=expected_version,
+                        skip_version=skip_version  # Pass through skip_version flag
                     )
                     
                     if update_response.success:
@@ -681,15 +673,6 @@ class UnifiedArtifactService:
                             f"(source: {edit_source}, by: {updated_by}, duration: {operation_duration:.3f}s)",
                             extra={"operation_context": operation_context}
                         )
-                        
-                        # Email artifact hook: Schedule email send job if status changed to "sent" or "scheduled"
-                        if current_artifact.get("type") == "email" and final_data:
-                            await self._handle_email_status_change(
-                                artifact_id=artifact_id,
-                                current_data=current_data,
-                                new_data=final_data,
-                                user_id=updated_by if edit_source == "user" else None
-                            )
                         
                         return {
                             "success": True,
@@ -728,105 +711,6 @@ class UnifiedArtifactService:
             )
             error_response["conflict_info"] = None
             return error_response
-    
-    async def _handle_email_status_change(
-        self,
-        artifact_id: str,
-        current_data: Dict[str, Any],
-        new_data: Dict[str, Any],
-        user_id: Optional[str]
-    ):
-        """
-        Handle email artifact status changes - schedule email send jobs and track scheduled sends.
-        
-        Phase 7: Records scheduled sends in scheduledSends array for visibility.
-        Only schedules jobs when status changes from "draft" to "sent" or "scheduled".
-        This ensures emails are only sent when user explicitly approves.
-        
-        Args:
-            artifact_id: Artifact ID
-            current_data: Current artifact data (before update)
-            new_data: New artifact data (after update)
-            user_id: User ID (for job payload)
-        """
-        try:
-            current_status = current_data.get("status", "draft")
-            new_status = new_data.get("status", "draft")
-            
-            # Only schedule if status changed from draft to sent/scheduled
-            if current_status == "draft" and new_status in ("sent", "scheduled"):
-                scheduler = get_delayed_job_scheduler()
-                
-                if new_status == "sent":
-                    # Immediate send - schedule with delay_seconds=0
-                    logger.info(f"[UNIFIED_ARTIFACT] Scheduling immediate email send for artifact {artifact_id}")
-                    await scheduler.schedule_delayed_job(
-                        job_type=JobType.EMAIL_SEND,
-                        user_id=user_id or "system",
-                        payload={"artifact_id": artifact_id},
-                        delay_seconds=0,
-                        priority=JobPriority.NORMAL
-                    )
-                elif new_status == "scheduled":
-                    # Scheduled send - calculate delay and add to scheduledSends array
-                    scheduled_at = new_data.get("scheduledAt")
-                    if scheduled_at:
-                        # Phase 7: Add entry to scheduledSends array
-                        scheduled_sends: List[Dict[str, Any]] = new_data.get("scheduledSends", []) or []
-                        scheduled_sends.append({
-                            "scheduledAt": scheduled_at,
-                            "to": new_data.get("to", ""),
-                            "subject": new_data.get("subject", ""),
-                            "status": "pending"
-                        })
-                        
-                        # Update artifact to add scheduled send entry
-                        await update_artifact(
-                            artifact_id=artifact_id,
-                            data={
-                                **new_data,
-                                "scheduledSends": scheduled_sends
-                            },
-                            updated_by=user_id or "system",
-                            edit_source="system"
-                        )
-                        
-                        delay_seconds = int(scheduled_at - time.time())
-                        if delay_seconds > 0:
-                            logger.info(
-                                f"[UNIFIED_ARTIFACT] Scheduling email send for artifact {artifact_id} "
-                                f"in {delay_seconds} seconds (added to scheduledSends)"
-                            )
-                            await scheduler.schedule_delayed_job(
-                                job_type=JobType.EMAIL_SEND,
-                                user_id=user_id or "system",
-                                payload={"artifact_id": artifact_id},
-                                delay_seconds=delay_seconds,
-                                priority=JobPriority.NORMAL
-                            )
-                        else:
-                            logger.warning(
-                                f"[UNIFIED_ARTIFACT] Scheduled time {scheduled_at} is in the past, "
-                                f"scheduling immediate send for artifact {artifact_id}"
-                            )
-                            await scheduler.schedule_delayed_job(
-                                job_type=JobType.EMAIL_SEND,
-                                user_id=user_id or "system",
-                                payload={"artifact_id": artifact_id},
-                                delay_seconds=0,
-                                priority=JobPriority.NORMAL
-                            )
-                    else:
-                        logger.warning(
-                            f"[UNIFIED_ARTIFACT] Email artifact {artifact_id} marked as scheduled "
-                            f"but no scheduledAt timestamp provided"
-                        )
-        except Exception as e:
-            logger.error(
-                f"[UNIFIED_ARTIFACT] Error handling email status change for artifact {artifact_id}: {str(e)}",
-                exc_info=True
-            )
-            # Don't fail the update - email hook is non-critical
     
     async def delete_artifact(
         self,

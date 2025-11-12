@@ -32,6 +32,9 @@ class SendArtifactEmailRequest(BaseModel):
     """Request to send email from artifact."""
     artifact_id: str
     recipient_override: Optional[str] = None  # Optional: Override recipient (for mass sending)
+    to: Optional[str] = None  # Optional: Current form data (to field)
+    subject: Optional[str] = None  # Optional: Current form data (subject field)
+    body: Optional[str] = None  # Optional: Current form data (body field)
 
 
 class SendArtifactEmailResponse(BaseModel):
@@ -70,7 +73,12 @@ async def send_email_from_artifact(
         result = await email_service.send_email_from_artifact(
             user_id=user_id,
             artifact_id=request_body.artifact_id,
-            recipient_override=request_body.recipient_override
+            recipient_override=request_body.recipient_override,
+            form_data={
+                "to": request_body.to,
+                "subject": request_body.subject,
+                "body": request_body.body
+            } if any([request_body.to, request_body.subject, request_body.body]) else None
         )
         
         if result.get("success"):

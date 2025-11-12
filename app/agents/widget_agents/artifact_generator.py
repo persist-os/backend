@@ -246,10 +246,6 @@ def _normalize_artifact_data(
         normalized["insights"] = []
     
     elif artifact_type == "email":
-        # CRITICAL: Always enforce draft status on creation (user approval required)
-        if "status" not in normalized or normalized.get("status") not in ("draft", "scheduled", "sent"):
-            logger.info("[NORMALIZE] Enforcing status='draft' for email artifact (user approval required)")
-            normalized["status"] = "draft"
         # Ensure required fields exist
         if "to" not in normalized:
             normalized["to"] = ""
@@ -257,11 +253,8 @@ def _normalize_artifact_data(
             normalized["subject"] = ""
         if "body" not in normalized:
             normalized["body"] = ""
-        # Initialize send history arrays if missing (Phase 7: Email History)
-        if "sendHistory" not in normalized:
-            normalized["sendHistory"] = []
-        if "scheduledSends" not in normalized:
-            normalized["scheduledSends"] = []
+        # NOTE: Status, sendHistory, and scheduledSends are now tracked in actions table
+        # Do NOT initialize these fields - they are not stored in artifact data
     
     return normalized
 
