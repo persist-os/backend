@@ -27,7 +27,7 @@ Project Lifecycle States:
 
 Artifacts (Structured Deliverables):
 NOT just text notes - these are typed, structured data:
-- Types: structured_list, report, analysis, summary, tracker, timeline
+- Types: structured_list, report, analysis, summary, tracker, timeline, email
 - Schema: data_model (structure) + data (content) + metadata (version, edit history)
 - Multi-widget collaboration: Multiple families can update same artifact
 - Rendered universally in frontend based on type + schema

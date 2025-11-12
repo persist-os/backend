@@ -485,7 +485,10 @@ def get_default_artifact_type(widget_type: str) -> str:
         "timeline": "timeline",
         "list": "structured_list",
         "report": "report",
-        "analysis": "analysis"
+        "analysis": "analysis",
+        "email": "email",
+        "communication": "email",
+        "outreach": "email"
     }
     return type_map.get(widget_type.lower(), "structured_list")
 

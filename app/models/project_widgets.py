@@ -81,7 +81,8 @@ class Widget(BaseModel):
     capabilities: Optional[WidgetCapabilities] = Field(None, description="Widget agent capabilities")
     
     # Execution History (NEW - self-learning data)
-    execution_history: Optional[WidgetExecutionHistory] = Field(None, description="Execution history for learning")
+    # NOTE: Execution history is now tracked in actions table (widget_execution_start, widget_execution_complete, widget_execution_failed)
+    # Do NOT store execution_history here - query actions table instead
     
     model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
 

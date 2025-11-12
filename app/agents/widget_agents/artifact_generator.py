@@ -245,6 +245,17 @@ def _normalize_artifact_data(
         logger.info("[NORMALIZE] Initializing empty data.insights for analysis artifact")
         normalized["insights"] = []
     
+    elif artifact_type == "email":
+        # Ensure required fields exist
+        if "to" not in normalized:
+            normalized["to"] = ""
+        if "subject" not in normalized:
+            normalized["subject"] = ""
+        if "body" not in normalized:
+            normalized["body"] = ""
+        # NOTE: Status, sendHistory, and scheduledSends are now tracked in actions table
+        # Do NOT initialize these fields - they are not stored in artifact data
+    
     return normalized
 
 

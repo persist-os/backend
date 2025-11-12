@@ -21,6 +21,8 @@ class JobType(str, Enum):
     NATURAL_SELECTION_EVOLUTION = "natural_selection_evolution"  # Natural selection evolution using Convergence SDK
     EVOLUTION_MAB_REWARD = "evolution_mab_reward"  # Evolution MAB reward tracking
     COGNITIVE_FIELD_MERGE = "cognitive_field_merge"  # Usage-triggered cognitive field merging
+    EMAIL_SEND = "email_send"  # Send email artifacts via Gmail API
+    EMAIL_REPLY_CHECK = "email_reply_check"  # Check for replies to sent emails
 
 class JobStatus(str, Enum):
     """Job execution status"""

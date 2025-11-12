@@ -52,22 +52,41 @@ def create_oauth_flow(redirect_uri: str = None) -> Flow:
         redirect_uri=redirect_uri
     )
 
-def get_auth_url(redirect_uri: str = None) -> str:
+def get_auth_url(redirect_uri: str = None, user_id: str = None, return_url: str = None) -> str:
     """
     Generates the authorization URL for Gmail API.
     
     Args:
         redirect_uri: Optional custom redirect URI to use
+        user_id: Optional user ID to encode in state parameter for CSRF protection
+        return_url: Optional URL to redirect to after successful OAuth (encoded in state)
         
     Returns:
         str: The authorization URL
     """
+    import base64
+    import json
+    
     flow = create_oauth_flow(redirect_uri)
-    return flow.authorization_url(
+    
+    # Encode user_id and return_url in state parameter for CSRF protection and redirect tracking
+    state = None
+    if user_id or return_url:
+        state_data = {}
+        if user_id:
+            state_data["userId"] = user_id
+        if return_url:
+            state_data["returnUrl"] = return_url
+        state = base64.b64encode(json.dumps(state_data).encode()).decode()
+    
+    auth_url, state_returned = flow.authorization_url(
         access_type='offline',
         include_granted_scopes='true',
-        prompt='consent'
-    )[0]
+        prompt='consent',
+        state=state
+    )
+    
+    return auth_url
 
 def exchange_code_for_tokens(code: str, redirect_uri: str = None) -> Credentials:
     """

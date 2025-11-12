@@ -419,7 +419,8 @@ class UnifiedArtifactService:
         updated_by: str = "",
         edit_source: str = "widget",
         expected_version: Optional[int] = None,
-        merge_strategy: str = "overwrite"  # "overwrite", "merge", "user_precedence"
+        merge_strategy: str = "overwrite",  # "overwrite", "merge", "user_precedence"
+        skip_version: Optional[bool] = False  # Skip version creation (e.g., for sends, not content edits)
     ) -> Dict[str, Any]:
         """
         Update existing artifact with per-artifact locking and conflict resolution.
@@ -469,7 +470,8 @@ class UnifiedArtifactService:
                 
                 # Fetch current artifact to check version and merge data if needed
                 fetch_start = time.time()
-                current_artifact_response = await get_artifact_by_id(artifact_id)
+                # Use updated_by as user_id for fetching artifact (required by Convex endpoint)
+                current_artifact_response = await get_artifact_by_id(artifact_id, updated_by if updated_by else "system")
                 fetch_duration = time.time() - fetch_start
                 operation_context["fetch_duration_ms"] = int(fetch_duration * 1000)
                 
@@ -580,7 +582,8 @@ class UnifiedArtifactService:
                         tags=merged_tags,
                         updated_by=updated_by,
                         edit_source=edit_source,
-                        expected_version=None  # Don't check version again
+                        expected_version=None,  # Don't check version again
+                        skip_version=skip_version  # Pass through skip_version flag
                     )
                     
                     if update_response.success:
@@ -597,6 +600,7 @@ class UnifiedArtifactService:
                             f"using {merge_strategy} strategy (duration: {operation_duration:.3f}s)",
                             extra={"operation_context": operation_context}
                         )
+                        
                         return {
                             "success": True,
                             "error": None,
@@ -653,7 +657,8 @@ class UnifiedArtifactService:
                         tags=final_tags,
                         updated_by=updated_by,
                         edit_source=edit_source,
-                        expected_version=expected_version
+                        expected_version=expected_version,
+                        skip_version=skip_version  # Pass through skip_version flag
                     )
                     
                     if update_response.success:
@@ -668,6 +673,7 @@ class UnifiedArtifactService:
                             f"(source: {edit_source}, by: {updated_by}, duration: {operation_duration:.3f}s)",
                             extra={"operation_context": operation_context}
                         )
+                        
                         return {
                             "success": True,
                             "error": None,
