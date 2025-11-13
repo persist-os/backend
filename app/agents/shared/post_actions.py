@@ -1041,6 +1041,16 @@ class OrchestratorAnalysisAction(PostAction):
             # Get user input for feedback extraction
             user_input = context.get("user_message", "")
             
+            # Log user_input value when passed to orchestrator
+            if user_input:
+                user_input_preview = user_input[:200] + "..." if len(user_input) > 200 else user_input
+                logger.info(
+                    f"[OrchestratorAction] 📤 Passing user_input to orchestrator - "
+                    f"length: {len(user_input)} chars, preview: '{user_input_preview}'"
+                )
+            else:
+                logger.debug(f"[OrchestratorAction] ⚠️ No user_input available (user_message is None/empty)")
+            
             # Get IDs from context - these MUST be set by PersistConversationAction
             # PersistConversationAction should extract them from project when available
             fingerprint_id = context.get("fingerprint_id")
@@ -1094,6 +1104,13 @@ class OrchestratorAnalysisAction(PostAction):
             except Exception as e:
                 logger.error(f"[OrchestratorAction] ❌ Failed to get orchestrator service: {e}", exc_info=True)
                 return  # Silent failure - don't block chat
+            
+            # Log context flow summary
+            logger.info(
+                f"[OrchestratorAction] 🔄 Context flow: chat → orchestrator → widget execution - "
+                f"user_input_length: {len(user_input) if user_input else 0}, "
+                f"chat_output_length: {len(chat_output) if chat_output else 0}"
+            )
             
             logger.info(
                 f"[OrchestratorAction] 📬 Orchestrator returned A2A note - "

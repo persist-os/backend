@@ -199,6 +199,31 @@ async def generate_preflight_questions(
     """
     widget_id = widget_config.get("_id") or widget_config.get("widget_id")
     
+    # Detect if execution_prompt contains user-provided content (not system message)
+    # System message patterns: "Automatic activation", "Orchestrator trigger", "Check for updates"
+    if execution_prompt and not first_user_message:
+        execution_prompt_lower = execution_prompt.lower()
+        system_patterns = [
+            "automatic activation",
+            "orchestrator trigger",
+            "check for updates"
+        ]
+        
+        is_system_message = any(pattern in execution_prompt_lower for pattern in system_patterns)
+        
+        # If execution_prompt is substantial (>50 chars) and not a system message, treat as user content
+        if len(execution_prompt) > 50 and not is_system_message:
+            first_user_message = execution_prompt
+            logger.info(
+                f"[PREFLIGHT] ✅ Detected user content in execution_prompt - "
+                f"length: {len(execution_prompt)} chars, using as first_user_message"
+            )
+        else:
+            logger.debug(
+                f"[PREFLIGHT] ⚠️ execution_prompt appears to be system message or too short - "
+                f"length: {len(execution_prompt)}, is_system: {is_system_message}"
+            )
+    
     try:
         logger.info(
             f"[PREFLIGHT] Generating preflight questions for widget {widget_id} "
