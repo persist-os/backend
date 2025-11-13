@@ -141,6 +141,22 @@ async def execute_widget(
         
         logger.info(f"[WIDGET_EXEC] Running preflight question generation")
         
+        # Log execution_prompt content and analysis
+        if execution_prompt:
+            execution_prompt_preview = execution_prompt[:200] + "..." if len(execution_prompt) > 200 else execution_prompt
+            execution_prompt_lower = execution_prompt.lower()
+            system_patterns = ["automatic activation", "orchestrator trigger", "check for updates"]
+            is_system_message = any(pattern in execution_prompt_lower for pattern in system_patterns)
+            
+            logger.info(
+                f"[WIDGET_EXEC] 📝 execution_prompt analysis - "
+                f"length: {len(execution_prompt)} chars, "
+                f"is_system_message: {is_system_message}, "
+                f"preview: '{execution_prompt_preview}'"
+            )
+        else:
+            logger.debug(f"[WIDGET_EXEC] ⚠️ No execution_prompt provided")
+        
         from app.agents.widget_agents.preflight_question_generator import (
             generate_preflight_questions,
             post_preflight_questions,
