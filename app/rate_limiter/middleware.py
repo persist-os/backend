@@ -132,6 +132,7 @@ def _is_public_path(path: str, method: str = None) -> bool:
         "/static",
         "/health",
         "/api/v1/chatgpt/upload/",  # ChatGPT file upload (upload_id is auth token)
+        "/api/v1/translate",  # Translation endpoints (public for guest users)
         "/instagram/auth-url",
         "/instagram/full-profile-collect",
         "/instagram/batch-analyze-task",  # Background task endpoint
