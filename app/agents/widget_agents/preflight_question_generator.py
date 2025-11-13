@@ -28,7 +28,8 @@ class PreflightQuestions(BaseModel):
     reasoning: str = Field(
         description="Why these questions are needed"
     )
-    announcement: str = Field(
+    announcement: Optional[str] = Field(
+        default=None,
         description="Conversational announcement about what the preflight question generator is doing (e.g., 'Analyzing widget requirements and identifying information gaps. Generated 3 questions to ensure complete context.')"
     )
 
@@ -64,12 +65,29 @@ def _extract_structured_output(result: Any) -> PreflightQuestions:
     elif isinstance(content, str):
         # Fallback: Parse JSON string manually
         logger.warning("[PREFLIGHT] Received string instead of structured output - parsing manually")
+        
+        # Strip markdown code blocks if present (```json ... ``` or ``` ... ```)
+        cleaned_content = content.strip()
+        if cleaned_content.startswith('```'):
+            # Find the first newline after ```
+            first_newline = cleaned_content.find('\n')
+            if first_newline != -1:
+                cleaned_content = cleaned_content[first_newline + 1:]
+            
+            # Remove trailing ```
+            if cleaned_content.rstrip().endswith('```'):
+                cleaned_content = cleaned_content.rstrip()[:-3]
+            
+            cleaned_content = cleaned_content.strip()
+            logger.debug(f"[PREFLIGHT] Stripped markdown code blocks from content")
+        
         try:
-            content_dict = json.loads(content)
+            content_dict = json.loads(cleaned_content)
             questions = PreflightQuestions(**content_dict)
         except json.JSONDecodeError as e:
             logger.error(f"[PREFLIGHT] Failed to parse JSON: {e}", exc_info=True)
-            logger.error(f"[PREFLIGHT] Content: {content[:500]}")
+            logger.error(f"[PREFLIGHT] Original content (first 500 chars): {content[:500]}")
+            logger.error(f"[PREFLIGHT] Cleaned content (first 500 chars): {cleaned_content[:500]}")
             raise ValueError(f"Failed to parse preflight questions JSON: {e}")
         except (ValueError, TypeError) as e:
             logger.error(f"[PREFLIGHT] Failed to create PreflightQuestions model: {e}", exc_info=True)
@@ -96,21 +114,48 @@ def _extract_structured_output(result: Any) -> PreflightQuestions:
     return questions
 
 
-def _generate_fallback_questions(widget_config: Dict[str, Any]) -> PreflightQuestions:
+def _generate_fallback_questions(
+    widget_config: Dict[str, Any],
+    first_user_message: Optional[str] = None
+) -> PreflightQuestions:
     """Generate fallback questions when LLM generation fails."""
     mission = widget_config.get("familyIdentity", {}).get("mission", "")
     family_name = widget_config.get("familyIdentity", {}).get("familyName", "Widget")
     
     # Generate context-aware fallback questions
-    fallback_questions = [
-        "What specific outcome are you looking for?",
-        "Are there any constraints or deadlines I should be aware of?",
-        "What information should I prioritize?"
-    ]
+    fallback_questions = []
     
-    # Add mission-specific question if mission exists
-    if mission:
-        fallback_questions.insert(0, f"Can you provide more details about: {mission[:100]}...")
+    # If first_user_message provided (early context mode), generate question from it
+    if first_user_message:
+        # Extract key terms and generate contextual question
+        message_lower = first_user_message.lower()
+        
+        # Pattern matching for common request types
+        if "budget" in message_lower:
+            fallback_questions.append("What is the budget amount or budget range?")
+            if "summarize" in message_lower or "summary" in message_lower:
+                fallback_questions.append("How many departments or categories should be included?")
+        elif "timeline" in message_lower or "schedule" in message_lower:
+            fallback_questions.append("What is the target completion date or timeline?")
+        elif "report" in message_lower:
+            fallback_questions.append("What information should the report include?")
+        elif "track" in message_lower or "monitor" in message_lower:
+            fallback_questions.append("What should be tracked or monitored?")
+        else:
+            # Generic question based on user's message
+            fallback_questions.append(f"Can you provide more details about: {first_user_message[:100]}?")
+            fallback_questions.append("What specific information do you need?")
+    else:
+        # Standard fallback questions
+        fallback_questions = [
+            "What specific outcome are you looking for?",
+            "Are there any constraints or deadlines I should be aware of?",
+            "What information should I prioritize?"
+        ]
+        
+        # Add mission-specific question if mission exists
+        if mission:
+            fallback_questions.insert(0, f"Can you provide more details about: {mission[:100]}...")
     
     return PreflightQuestions(
         questions=fallback_questions,
@@ -125,7 +170,8 @@ async def generate_preflight_questions(
     sibling_families: List[Dict[str, Any]],
     project_id: str,
     user_id: str,
-    execution_prompt: Optional[str] = None
+    execution_prompt: Optional[str] = None,
+    first_user_message: Optional[str] = None
 ) -> PreflightQuestions:
     """
     Generate preflight questions that anticipate what widgets will need.
@@ -143,6 +189,7 @@ async def generate_preflight_questions(
         project_id: Project ID
         user_id: User ID
         execution_prompt: Optional execution context
+        first_user_message: Optional first user message for early context question generation
     
     Returns:
         PreflightQuestions with questions and suggested answers (NEVER empty)
@@ -164,7 +211,24 @@ async def generate_preflight_questions(
         
         for attempt in range(max_attempts):
             try:
-                logger.info(f"[PREFLIGHT] Attempt {attempt + 1}/{max_attempts}")
+                logger.info(
+                    f"[PREFLIGHT] Attempt {attempt + 1}/{max_attempts} - "
+                    f"widget_id: {widget_id}, "
+                    f"first_user_message: {bool(first_user_message)}, "
+                    f"first_user_message_preview: {first_user_message[:100] if first_user_message else 'None'}"
+                )
+                
+                # Log template context being passed
+                template_ctx = {
+                    "artifacts": PromptFormatters.format_artifacts_summary(existing_artifacts),
+                    "siblings": PromptFormatters.format_siblings(sibling_families),
+                    "execution_context": PromptFormatters.format_execution_context(execution_prompt),
+                    **({"first_user_message": first_user_message} if first_user_message else {})
+                }
+                logger.debug(
+                    f"[PREFLIGHT] Template context keys: {list(template_ctx.keys())}, "
+                    f"first_user_message in context: {bool(template_ctx.get('first_user_message'))}"
+                )
                 
                 # Run agent to generate questions
                 result = await run_agent(
@@ -177,19 +241,48 @@ async def generate_preflight_questions(
                     widget_id=widget_id,
                     widget_config=widget_config,
                     operation="preflight_question_generation",
-                    template_context={
-                        "artifacts": PromptFormatters.format_artifacts_summary(existing_artifacts),
-                        "siblings": PromptFormatters.format_siblings(sibling_families),
-                        "execution_context": PromptFormatters.format_execution_context(execution_prompt)
-                    },
+                    template_context=template_ctx,
                     output_schema=PreflightQuestions
                 )
                 
                 # Extract structured output using gold standard pattern
                 questions = _extract_structured_output(result)
                 
+                # DETAILED LOGGING: Log what agent returned
+                logger.info(
+                    f"[PREFLIGHT] 📊 Agent response analysis - "
+                    f"questions_count: {len(questions.questions) if questions.questions else 0}, "
+                    f"has_reasoning: {bool(questions.reasoning)}, "
+                    f"has_announcement: {bool(questions.announcement)}, "
+                    f"first_user_message_provided: {bool(first_user_message)}"
+                )
+                
+                if questions.questions:
+                    logger.info(
+                        f"[PREFLIGHT] 📝 Questions received: {questions.questions[:2]}..." 
+                        f"(showing first 2 of {len(questions.questions)})"
+                    )
+                else:
+                    logger.warning(
+                        f"[PREFLIGHT] ⚠️ Agent returned empty questions list. "
+                        f"Reasoning: {questions.reasoning[:200] if questions.reasoning else 'None'}, "
+                        f"First user message: {first_user_message[:100] if first_user_message else 'None'}"
+                    )
+                
                 # CRITICAL: Validate at least one question generated
                 if not questions.questions or len(questions.questions) == 0:
+                    # If in early context mode (first_user_message provided), use fallback immediately
+                    if first_user_message:
+                        logger.warning(
+                            f"[PREFLIGHT] 🔄 Agent returned empty questions in early context mode - "
+                            f"using fallback with first_user_message: '{first_user_message[:100]}'"
+                        )
+                        fallback_questions = _generate_fallback_questions(widget_config, first_user_message=first_user_message)
+                        logger.info(
+                            f"[PREFLIGHT] ✅ Fallback generated {len(fallback_questions.questions)} questions: "
+                            f"{fallback_questions.questions}"
+                        )
+                        return fallback_questions
                     raise ValueError("Empty questions list - generation failed")
                 
                 # Success - log and return
@@ -244,7 +337,7 @@ async def generate_preflight_questions(
             f"Last error: {last_error}"
         )
         
-        fallback_questions = _generate_fallback_questions(widget_config)
+        fallback_questions = _generate_fallback_questions(widget_config, first_user_message=first_user_message)
         
         # Post fallback announcement
         conversation_id = widget_config.get("conversation_id")
@@ -272,7 +365,7 @@ async def generate_preflight_questions(
         )
         
         # ALWAYS return questions (never None or empty)
-        fallback_questions = _generate_fallback_questions(widget_config)
+        fallback_questions = _generate_fallback_questions(widget_config, first_user_message=first_user_message)
         logger.info(f"[PREFLIGHT] Returning fallback questions after error: {len(fallback_questions.questions)} questions")
         return fallback_questions
 
