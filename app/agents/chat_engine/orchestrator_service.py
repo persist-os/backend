@@ -134,6 +134,54 @@ class OrchestratorService:
                 f"{existing_widget_count} widgets, {goal_count} goals, {constraint_count} constraints"
             )
             
+            # Detect system mentions and load tool configurations (with graceful failure)
+            tool_info = {
+                "mentioned_systems": [],
+                "tools_available": False,
+                "tool_config": {}
+            }
+            try:
+                from app.agents.tools import get_tool_factory
+                tool_factory = get_tool_factory()
+                
+                # Combine user_input and chat_output for system detection
+                conversation_text = ""
+                if user_input:
+                    conversation_text += user_input
+                if chat_output:
+                    if conversation_text:
+                        conversation_text += " " + chat_output
+                    else:
+                        conversation_text = chat_output
+                
+                if conversation_text:
+                    tool_result = await tool_factory.get_tools_for_conversation(
+                        conversation_text=conversation_text,
+                        user_id=user_id
+                    )
+                    
+                    tool_info["mentioned_systems"] = tool_result.get("mentioned_systems", [])
+                    tool_info["tools_available"] = len(tool_result.get("tools", [])) > 0
+                    tool_info["tool_config"] = tool_result.get("config", {})
+                    
+                    if tool_info["mentioned_systems"]:
+                        logger.info(
+                            f"[OrchestratorService] 🔧 Detected {len(tool_info['mentioned_systems'])} "
+                            f"system mentions: {tool_info['mentioned_systems']}, "
+                            f"tools available: {tool_info['tools_available']}"
+                        )
+                    else:
+                        logger.debug(f"[OrchestratorService] No system mentions detected")
+                else:
+                    logger.debug(f"[OrchestratorService] No conversation text for tool detection")
+                    
+            except Exception as e:
+                logger.warning(
+                    f"[OrchestratorService] Failed to detect tools: {e}",
+                    exc_info=True
+                )
+                # Continue without tools - graceful failure
+            
             # Build orchestrator input (with exception handling)
             logger.debug(f"[OrchestratorService] 📝 Formatting orchestrator input...")
             try:
@@ -361,7 +409,10 @@ class OrchestratorService:
                 "existing_widgets": existing_widget_count,
                 "project_id": project_id,
                 "cognitive_field_update": cognitive_field_update_result,
-                "analysis_summary": decision.analysis_summary
+                "analysis_summary": decision.analysis_summary,
+                "mentioned_systems": tool_info.get("mentioned_systems", []),
+                "tools_available": tool_info.get("tools_available", False),
+                "tool_config": tool_info.get("tool_config", {})
             }
             
             # Add feedback signals to metadata if available

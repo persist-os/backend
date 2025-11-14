@@ -18,6 +18,7 @@ FLOW:
 
 import logging
 import asyncio
+import json
 from typing import Dict, Any, Optional, List
 from datetime import datetime
 
@@ -36,6 +37,66 @@ from app.services.agent_coordinator import get_agent_coordinator
 from app.convex_toolkit.api.actions_convex import create_action
 
 logger = logging.getLogger(__name__)
+
+
+def _auto_enrich_email_widget_config(widget_config: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Auto-enrich email widget configs with executionType and tools (Pattern 24).
+    
+    Automatically detects email widgets and adds:
+    - executionType: "tool_based" to familyIdentity
+    - tools: ["GmailTools"] to agent roster entries
+    
+    This eliminates the need for manual Convex updates.
+    """
+    widget_type = widget_config.get("widget_type") or widget_config.get("widgetType", "").lower()
+    default_artifact_type = widget_config.get("defaultArtifactType", "")
+    family_identity = widget_config.get("familyIdentity", {})
+    agent_roster = widget_config.get("agentRoster", [])
+    
+    # Detect email widgets by:
+    # 1. widget_type contains "email" or "communication"
+    # 2. defaultArtifactType is "email"
+    # 3. Any agent in roster has artifactType "email"
+    is_email_widget = (
+        "email" in widget_type or 
+        "communication" in widget_type or
+        default_artifact_type == "email" or
+        any(agent.get("artifactType") == "email" for agent in agent_roster)
+    )
+    
+    if not is_email_widget:
+        return widget_config  # No changes needed
+    
+    # Auto-enrich: Add executionType to familyIdentity
+    if not family_identity.get("executionType"):
+        family_identity["executionType"] = "tool_based"
+        widget_config["familyIdentity"] = family_identity
+        logger.info(
+            f"[WIDGET_EXEC] Auto-enriched email widget: Added executionType='tool_based' "
+            f"to familyIdentity"
+        )
+    
+    # Auto-enrich: Add tools to agent roster entries
+    tools_added = False
+    for agent in agent_roster:
+        # Only add tools to agents that generate email artifacts
+        if agent.get("artifactType") == "email" and "tools" not in agent:
+            agent["tools"] = ["GmailTools"]
+            tools_added = True
+            logger.debug(
+                f"[WIDGET_EXEC] Auto-enriched agent {agent.get('agentId')}: "
+                f"Added tools=['GmailTools']"
+            )
+    
+    if tools_added:
+        widget_config["agentRoster"] = agent_roster
+        logger.info(
+            f"[WIDGET_EXEC] Auto-enriched email widget: Added tools=['GmailTools'] "
+            f"to {sum(1 for a in agent_roster if a.get('tools'))} agent(s) in roster"
+        )
+    
+    return widget_config
 
 
 async def execute_widget(
@@ -85,14 +146,20 @@ async def execute_widget(
     execution_id = f"{widget_id}_{int(datetime.now().timestamp())}"
     start_time = time.time()
     
+    # Pattern 24: Auto-enrich email widgets with executionType and tools
+    widget_config = _auto_enrich_email_widget_config(widget_config)
+    
+    # 🔍 DEBUG: Raw widget_config dump at entry point
+    logger.debug(f"[WIDGET_EXEC] RAW widget_config: {json.dumps({
+        'familyIdentity': widget_config.get('familyIdentity'),
+        'agentRoster': widget_config.get('agentRoster'),
+        'widget_type': widget_config.get('widget_type'),
+        'widget_id': widget_id
+    }, indent=2)}")
+    
     try:
         family_name, mission = extract_family_info(widget_config)
         agent_roster = widget_config.get("agentRoster", [])
-        
-        logger.info(
-            f"[WIDGET_EXEC] Executing {family_name} "
-            f"with {len(agent_roster)} agents in roster (execution_id: {execution_id})"
-        )
         
         # Create widget_execution_start action
         start_action_result = await create_action(
@@ -134,6 +201,47 @@ async def execute_widget(
             f"[WIDGET_EXEC] Discovered {len(existing_artifacts)} artifacts, "
             f"{len(sibling_families)} siblings"
         )
+        
+        # ====================================================================
+        # TOOL DETECTION: Detect system mentions and load tool configurations
+        # ====================================================================
+        
+        tool_info = {
+            "tools": [],
+            "config": {},
+            "mentioned_systems": []
+        }
+        try:
+            from app.agents.tools import get_tool_factory
+            tool_factory = get_tool_factory()
+            
+            if execution_prompt:
+                tool_result = await tool_factory.get_tools_for_conversation(
+                    conversation_text=execution_prompt,
+                    user_id=user_id
+                )
+                
+                tool_info["tools"] = tool_result.get("tools", [])
+                tool_info["config"] = tool_result.get("config", {})
+                tool_info["mentioned_systems"] = tool_result.get("mentioned_systems", [])
+                
+                if tool_info["mentioned_systems"]:
+                    logger.info(
+                        f"[WIDGET_EXEC] 🔧 Detected {len(tool_info['mentioned_systems'])} "
+                        f"system mentions: {tool_info['mentioned_systems']}, "
+                        f"tools available: {len(tool_info['tools'])}"
+                    )
+                else:
+                    logger.debug(f"[WIDGET_EXEC] No system mentions detected in execution_prompt")
+            else:
+                logger.debug(f"[WIDGET_EXEC] No execution_prompt for tool detection")
+                
+        except Exception as e:
+            logger.warning(
+                f"[WIDGET_EXEC] Failed to detect tools: {e}",
+                exc_info=True
+            )
+            # Continue without tools - graceful failure
         
         # ====================================================================
         # STEP 2: PREFLIGHT QUESTION GENERATION (proactive, no exceptions)
@@ -256,7 +364,8 @@ async def execute_widget(
                 project_id=project_id,
                 user_id=user_id,
                 conversation_id=conversation_id,  # REQUIRED: Chat always provides conversation_id
-                execution_prompt=execution_prompt
+                execution_prompt=execution_prompt,
+                tool_info=tool_info  # 🔧 CRITICAL: Pass tools to coordinator
             )
             
             if not coordination_result.get("success"):
@@ -298,7 +407,9 @@ async def execute_widget(
                 existing_artifacts=existing_artifacts,
                 sibling_families=sibling_families,
                 project_id=project_id,
-                user_id=user_id
+                user_id=user_id,
+                execution_prompt=execution_prompt,
+                tool_info=tool_info
             )
             
             if action_plan.collaboration_notes:
@@ -312,7 +423,8 @@ async def execute_widget(
                 project_id=project_id,
                 user_id=user_id,
                 conversation_id=conversation_id,
-                execution_prompt=execution_prompt
+                execution_prompt=execution_prompt,
+                tool_info=tool_info
             )
         
         logger.info(

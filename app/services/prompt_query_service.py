@@ -128,12 +128,14 @@ class PromptQueryService:
         """Generate Redis key for prompt generation lock."""
         return f"prompt_gen_lock:{widget_id}:{operation}"
     
-    def _load_prompts_from_files(
+    async def _load_prompts_from_files(
         self,
         agent_type: Optional[str] = None,
         widget_id: Optional[str] = None,
         operation: Optional[str] = None,
-        artifact_type: Optional[str] = None
+        artifact_type: Optional[str] = None,
+        user_id: Optional[str] = None,
+        execution_type: Optional[str] = None  # Pattern 24: Tool-based execution routing
     ) -> List[PromptBlock]:
         """
         Load prompts from files (TIER 0 + TIER 1).
@@ -299,10 +301,70 @@ class PromptQueryService:
                 logger.debug(f"[PromptQuery] Artifact-specific file not found: {artifact_file_path}.txt (OK - using base instructions)")
             except Exception as e:
                 logger.warning(f"[PromptQuery] Failed to load artifact-specific file {artifact_file_path}.txt: {e}")
+            
+            # Pattern 24: Tool-based execution - load tool-first prompts
+            if execution_type == "tool_based" and artifact_type == "email":
+                # Load tool execution prompts FIRST (position 0-5%)
+                tool_execution_path = f"widget_artifact_executor/artifacts/email_tool_execution"
+                try:
+                    tool_content = load_prompt(tool_execution_path)
+                    if tool_content and tool_content.strip():
+                        tool_block = PromptBlock(
+                            id="email_tool_execution",
+                            content=tool_content,
+                            type="block",
+                            tags=["tool", "email", "execution"],
+                            scope="operation",
+                            scope_id="tool_execution",
+                            effectiveness=1.0,
+                            usage_count=0,
+                            success_rate=1.0,
+                            created_by="system",
+                            description="Email tool execution instructions (tool-first)"
+                        )
+                        # Insert at position after platform blocks (0-5% position)
+                        blocks.insert(platform_blocks_loaded, tool_block)
+                        artifact_blocks_loaded += 1
+                        logger.info(f"[PromptQuery] ✅ Loaded tool-first execution prompt: {tool_execution_path}.txt (position {platform_blocks_loaded})")
+                except FileNotFoundError:
+                    logger.warning(f"[PromptQuery] Tool execution prompt not found: {tool_execution_path}.txt")
+                except Exception as e:
+                    logger.warning(f"[PromptQuery] Failed to load tool execution prompt {tool_execution_path}.txt: {e}")
+                
+                # Load composition prompts (after tool execution)
+                composition_path = f"widget_artifact_executor/artifacts/email_composition"
+                try:
+                    comp_content = load_prompt(composition_path)
+                    if comp_content and comp_content.strip():
+                        comp_block = PromptBlock(
+                            id="email_composition",
+                            content=comp_content,
+                            type="block",
+                            tags=["composition", "email"],
+                            scope="operation",
+                            scope_id="composition",
+                            effectiveness=1.0,
+                            usage_count=0,
+                            success_rate=1.0,
+                            created_by="system",
+                            description="Email composition instructions (using tool results)"
+                        )
+                        blocks.append(comp_block)
+                        artifact_blocks_loaded += 1
+                        logger.info(f"[PromptQuery] ✅ Loaded composition prompt: {composition_path}.txt")
+                except FileNotFoundError:
+                    logger.warning(f"[PromptQuery] Composition prompt not found: {composition_path}.txt")
+                except Exception as e:
+                    logger.warning(f"[PromptQuery] Failed to load composition prompt {composition_path}.txt: {e}")
         
-        # Final summary
-        total_blocks = len(blocks)
-        logger.info(f"[PromptQuery] ✅ TOTAL: {total_blocks} blocks loaded ({platform_blocks_loaded} platform + {agent_blocks_loaded} agent-specific + {artifact_blocks_loaded} artifact-specific)")
+        # 🔍 DEBUG: Raw blocks array dump after loading
+        logger.debug(f"[PromptQuery] RAW blocks array ({len(blocks)} blocks): {json.dumps([{
+            'id': block.id,
+            'type': block.type,
+            'scope': block.scope,
+            'content_preview': block.content[:200] + '...' if len(block.content) > 200 else block.content,
+            'position': idx
+        } for idx, block in enumerate(blocks)], indent=2)}")
         
         return blocks
     
@@ -328,20 +390,36 @@ class PromptQueryService:
             ConvexResponse containing list of PromptBlock objects
         """
         try:
+            # 🔍 DEBUG: Raw PromptQueryContext dump at entry
+            logger.debug(f"[PromptQuery] RAW PromptQueryContext: {json.dumps({
+                'agent_type': context.agent_type,
+                'widget_id': context.widget_id,
+                'operation': context.operation,
+                'artifact_type': context.artifact_type,
+                'user_id': context.user_id
+            }, indent=2)}")
+            
             all_blocks: List[PromptBlock] = []
             
+            # Extract execution_type from widget_config (Pattern 24)
+            execution_type = None
+            if context.widget_config:
+                family_identity = context.widget_config.get("familyIdentity", {})
+                execution_type = family_identity.get("executionType", "standard")
+            
             # 1. TIER 1: Try loading agent-specific prompts from FILES FIRST (waterfall pattern)
-            blocks_from_files = self._load_prompts_from_files(
+            blocks_from_files = await self._load_prompts_from_files(
                 agent_type=context.agent_type,
                 widget_id=context.widget_id,
                 operation=context.operation,
-                artifact_type=context.artifact_type  # Load artifact-specific instructions if provided
+                artifact_type=context.artifact_type,  # Load artifact-specific instructions if provided
+                user_id=context.user_id,  # Pass user_id for Gmail tokens check
+                execution_type=execution_type  # Pattern 24: Tool-based execution routing
             )
             
             if blocks_from_files:
                 # Files found - use ONLY them (no Convex query needed)
                 all_blocks.extend(blocks_from_files)
-                logger.info(f"[PromptQuery] ✅ Using {len(blocks_from_files)} blocks from FILES - skipping Convex query")
             else:
                 # No files found - query Convex as fallback
                 logger.info("[PromptQuery] No prompt files found, querying Convex as fallback")

@@ -45,6 +45,34 @@ def create_credentials_from_tokens(tokens: Dict[str, Any]) -> Credentials:
     if not client_id or not client_secret:
         raise ValueError("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET environment variables must be set.")
     
+    # Convert expiry_date (Unix timestamp) to datetime if present
+    # CRITICAL: Credentials object needs expiry to know if token is still valid
+    # IMPORTANT: Google's library expects timezone-naive UTC datetime (not timezone-aware)
+    expiry = None
+    expiry_date = tokens.get("expiry_date")
+    if expiry_date:
+        from datetime import datetime, timezone
+        if isinstance(expiry_date, (int, float)):
+            # Unix timestamp (seconds) -> timezone-aware datetime -> timezone-naive UTC
+            # Google's library expects timezone-naive datetime (assumes UTC)
+            expiry_aware = datetime.fromtimestamp(expiry_date, tz=timezone.utc)
+            expiry = expiry_aware.replace(tzinfo=None)  # Remove timezone info (assumes UTC)
+        elif isinstance(expiry_date, str):
+            # Try to parse ISO format string
+            try:
+                expiry_aware = datetime.fromisoformat(expiry_date.replace('Z', '+00:00'))
+                expiry = expiry_aware.replace(tzinfo=None)  # Remove timezone info (assumes UTC)
+            except (ValueError, AttributeError):
+                logger.warning(f"Could not parse expiry_date string: {expiry_date}")
+    
+    # Use scopes from tokens if available, otherwise use default GMAIL_SCOPES
+    scopes = tokens.get("scope", "")
+    if scopes:
+        # Split space-separated scope string into list
+        scopes_list = scopes.split() if isinstance(scopes, str) else scopes
+    else:
+        scopes_list = GMAIL_SCOPES
+    
     # Create credentials object
     credentials = Credentials(
         token=tokens['access_token'],
@@ -52,10 +80,13 @@ def create_credentials_from_tokens(tokens: Dict[str, Any]) -> Credentials:
         token_uri="https://oauth2.googleapis.com/token",
         client_id=client_id,
         client_secret=client_secret,
-        scopes=GMAIL_SCOPES
+        scopes=scopes_list,
+        expiry=expiry  # Set expiry to prevent 401 errors
     )
     
     logger.debug(f"Created credentials with access token: {tokens['access_token'][:10]}...")
+    if expiry:
+        logger.debug(f"Credentials expiry: {expiry} (UTC)")
     return credentials
 
 

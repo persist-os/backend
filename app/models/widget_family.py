@@ -44,6 +44,11 @@ class FamilyIdentity(BaseModel):
     mission: str = Field(..., description="Family's collective purpose")
     collaboration_style: str = Field(..., alias="collaborationStyle", description="How family members work together")
     quality_standard: str = Field(..., alias="qualityStandard", description="Quality expectations")
+    execution_type: Optional[Literal["standard", "tool_based"]] = Field(
+        default="standard",
+        alias="executionType",
+        description="Execution type: 'standard' (default) or 'tool_based' (for tool-based artifacts like email)"
+    )
     
     model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
 

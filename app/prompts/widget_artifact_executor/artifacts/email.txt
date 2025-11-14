@@ -365,4 +365,3 @@ Before outputting, verify:
 - [ ] **Am I generating emails FOR the user to send, not suggesting they contact themselves?**
 
 Now generate your email artifact.
-

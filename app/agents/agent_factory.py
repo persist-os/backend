@@ -168,8 +168,45 @@ def create_agent(
     logger.info(f"  - Add DateTime to Context: {agent_config.add_datetime_to_context} (MANDATORY)")
     logger.info(f"  - Prompts: Loaded from Convex via Universal Prompt System")
     
+    # 🔍 DEBUG: Log tool configuration before agent creation
+    if agent_config.tools:
+        tool_details = []
+        for tool in agent_config.tools:
+            tool_class = tool.__class__.__name__ if hasattr(tool, '__class__') else str(type(tool))
+            tool_details.append(tool_class)
+        logger.info(f"  - Tools: {len(agent_config.tools)} tools attached: {', '.join(tool_details)}")
+        logger.info(f"  - Tool Choice: {agent_config.tool_choice}")
+    else:
+        logger.info(f"  - Tools: None")
+        logger.info(f"  - Tool Choice: {agent_config.tool_choice}")
+    
+    # 🔍 DEBUG: Log agent_kwargs tool configuration
+    if agent_kwargs.get('tools'):
+        logger.debug(f"[AGENT_FACTORY] agent_kwargs.tools: {len(agent_kwargs['tools'])} tools")
+        logger.debug(f"[AGENT_FACTORY] agent_kwargs.tool_choice: {agent_kwargs.get('tool_choice')}")
+    else:
+        logger.debug(f"[AGENT_FACTORY] agent_kwargs.tools: None")
+        logger.debug(f"[AGENT_FACTORY] agent_kwargs.tool_choice: {agent_kwargs.get('tool_choice')}")
+    
     # Create agent
     agent = Agent(**agent_kwargs)
+    
+    # 🔍 DEBUG: Verify agent instance has tools after creation
+    if hasattr(agent, 'tools'):
+        if agent.tools:
+            logger.info(f"[AGENT_FACTORY] ✅ Agent instance created with {len(agent.tools)} tools")
+            logger.debug(f"[AGENT_FACTORY] Agent.tools type: {type(agent.tools)}")
+            logger.debug(f"[AGENT_FACTORY] Agent.tools value: {agent.tools}")
+        else:
+            logger.warning(f"[AGENT_FACTORY] ⚠️ Agent instance created but tools is empty/None")
+    else:
+        logger.warning(f"[AGENT_FACTORY] ⚠️ Agent instance has no 'tools' attribute")
+    
+    # 🔍 DEBUG: Verify tool_choice on agent instance
+    if hasattr(agent, 'tool_choice'):
+        logger.debug(f"[AGENT_FACTORY] Agent.tool_choice: {agent.tool_choice}")
+    else:
+        logger.debug(f"[AGENT_FACTORY] Agent has no 'tool_choice' attribute")
     
     # Telemetry is handled by AgentInvocation.execute() for all execution paths
     # No wrapper needed - usage tracking happens after agent execution completes
@@ -364,19 +401,40 @@ async def run_agent(
         AgentInvocationResult (non-streaming) or AsyncGenerator[str, None] (streaming)
     """
     from app.agents.agent_config import AgentConfig, AIModelConfig
+    
+    # CRITICAL: Ensure tools is always a list (matches test pattern: tools=[gmail_tools])
+    # Normalize tools to list format for consistent handling
+    tools_list = []
+    if tools:
+        if isinstance(tools, list):
+            tools_list = tools
+        else:
+            tools_list = [tools]  # Wrap single tool in list
+    
+    # CRITICAL: Set tool_choice based on tools presence (matches test pattern: tool_choice="auto")
+    # If tools exist, enable automatic tool calling; otherwise disable
+    tool_choice_value = "auto" if tools_list else "none"
+    
     # Build agent config 
     agent_config = AgentConfig(
         agent_type=agent_type,
         provider=provider or "google",
         model_id=model_id,
         output_schema=output_schema,
-        tools=tools,  # Pass tools for orchestrator agents
-        tool_choice="auto" if tools else "none",  # Enable tool calling if tools provided
+        tools=tools_list,  # Always a list (matches test pattern: tools=[gmail_tools])
+        tool_choice=tool_choice_value,  # "auto" if tools exist, "none" otherwise (matches test pattern)
         model_settings=AIModelConfig(
             temperature=temperature,
             max_tokens=max_tokens
         ) if (temperature is not None or max_tokens is not None) else None
     )
+    
+    # Log tool configuration for debugging (matches test pattern verification)
+    if tools_list:
+        tool_names = [tool.__class__.__name__ if hasattr(tool, '__class__') else str(type(tool)) for tool in tools_list]
+        logger.info(f"[run_agent] ✅ Tools configured: {len(tools_list)} tools ({', '.join(tool_names)}), tool_choice='{tool_choice_value}'")
+    else:
+        logger.debug(f"[run_agent] No tools configured, tool_choice='{tool_choice_value}'")
     
     # MANDATORY: Force add_datetime_to_context=True for ALL agents (no exceptions)
     agent_config.add_datetime_to_context = True

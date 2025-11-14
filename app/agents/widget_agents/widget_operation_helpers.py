@@ -259,12 +259,23 @@ async def plan_artifact_actions(
     existing_artifacts: List[Dict[str, Any]],
     sibling_families: List[Dict[str, Any]],
     project_id: str,
-    user_id: str
+    user_id: str,
+    execution_prompt: Optional[str] = None,
+    tool_info: Optional[Dict[str, Any]] = None
 ) -> ArtifactActionPlan:
     """
     Widget decides what artifacts to create/update/skip.
     
     Uses Universal Prompt System with dynamic block composition.
+    
+    Args:
+        widget_config: Widget configuration
+        existing_artifacts: Existing artifacts in project
+        sibling_families: Sibling widget families
+        project_id: Project ID
+        user_id: User ID
+        execution_prompt: Optional execution context for tool detection
+        tool_info: Optional tool info dict with tools, config, mentioned_systems
     
     Returns:
         ArtifactActionPlan with list of actions to take
@@ -272,13 +283,44 @@ async def plan_artifact_actions(
     try:
         from app.services.prompt_formatters import PromptFormatters
         
+        # Extract tools and config from tool_info (graceful failure)
+        tools = tool_info.get("tools", []) if tool_info else []
+        config = tool_info.get("config", {}) if tool_info else {}
+        mentioned_systems = tool_info.get("mentioned_systems", []) if tool_info else []
+        
+        # Extract config parameters
+        model_id = config.get("model") if config else None
+        temperature = config.get("temperature") if config else None
+        max_tokens = config.get("max_completion_tokens") if config else None
+        
+        # Default provider/model if config doesn't specify
+        provider = "azure"  # Azure Llama 4 Scout
+        default_model_id = "llama-4-scout-17b-16e"
+        
+        # Log tool/config status for clarity
+        if config:
+            logger.info(
+                f"[ARTIFACT_PLAN] Using optimization config for {mentioned_systems}: "
+                f"model={model_id or default_model_id}, temperature={temperature}, "
+                f"max_tokens={max_tokens}, tools={len(tools)}"
+            )
+        elif mentioned_systems:
+            logger.info(
+                f"[ARTIFACT_PLAN] No optimization config found for {mentioned_systems}, "
+                f"using defaults: provider={provider}, model={default_model_id}, "
+                f"tools={len(tools)}"
+            )
+        
         # Execute planning using Universal Prompt System with Convex prompts
         result = await run_agent(
             user_id=user_id,
             input="",  # Prompt composed from Convex blocks
             agent_type="artifact_planner",
-            provider="azure",  # Azure Llama 4 Scout
-            model_id="llama-4-scout-17b-16e",
+            provider=provider,
+            model_id=model_id or default_model_id,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            tools=tools,  # Pass tools if available
             project_id=project_id,
             widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
             widget_config=widget_config,

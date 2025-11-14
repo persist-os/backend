@@ -283,9 +283,25 @@ def _log_tool_calls_async(run_output: RunOutput, telemetry_context: Optional[Dic
     from app.services.tool_call_tracker import tool_call_tracker
     
     # Extract tool calls from RunOutput
-    if not hasattr(run_output, 'tool_calls') or not run_output.tool_calls:
-        logger.debug("[ORACLE] No tools called in this run")
+    # CRITICAL: Check both run_output.tool_calls (direct) and run_output.messages (agno v2.0 pattern)
+    tool_calls_to_track = []
+    
+    # Check 1: Direct tool_calls attribute (agno v2.1+)
+    if hasattr(run_output, 'tool_calls') and run_output.tool_calls:
+        tool_calls_to_track = list(run_output.tool_calls) if not isinstance(run_output.tool_calls, list) else run_output.tool_calls
+    
+    # Check 2: Tool calls in messages (agno v2.0 pattern - from example code)
+    elif hasattr(run_output, 'messages') and run_output.messages:
+        for msg in run_output.messages:
+            if hasattr(msg, 'tool_calls') and msg.tool_calls:
+                tool_calls_to_track.extend(msg.tool_calls)
+    
+    if not tool_calls_to_track:
+        logger.debug("[ORACLE] No tools called in this run (checked both run_output.tool_calls and run_output.messages)")
         return
+    
+    # Use the extracted tool_calls list
+    tool_calls = tool_calls_to_track
     
     # Extract required context
     if not telemetry_context:

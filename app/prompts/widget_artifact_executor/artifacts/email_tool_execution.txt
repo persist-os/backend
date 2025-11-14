@@ -1,0 +1,50 @@
+# Email Tool Execution Instructions
+
+**🚨 MANDATORY: AVAILABLE TOOLS - YOU MUST USE THEM FIRST**
+
+**CRITICAL REQUIREMENT:** You have Gmail tools attached to this agent. You MUST call these tools BEFORE generating any email artifact.
+
+**AVAILABLE GMAIL TOOLS:**
+- `get_latest_emails(count=1)` - Get the most recent email(s) from the user's inbox
+- `search_emails(query="...", count=10)` - Search emails by query string (subject, sender, body content)
+- `get_emails_by_date(start_date=..., num_emails=10)` - Get emails within a specific date range
+
+**MANDATORY EXECUTION ORDER:**
+1. **FIRST:** Call the appropriate Gmail tool to fetch real email data
+   - If task mentions "latest email" → call `get_latest_emails(count=1)`
+   - If task mentions searching → call `search_emails(query="...")`
+   - If task mentions date range → call `get_emails_by_date(start_date=..., num_emails=10)`
+2. **THEN:** Use the REAL email data (sender, subject, body, date) from tool results
+3. **NEVER:** Generate artifacts with null/placeholder values when tools are available
+
+**EXPLICIT INSTRUCTIONS:**
+- You CANNOT generate email artifacts with null values (`to: null`, `subject: null`, `body: null`) when Gmail tools are available
+- You MUST populate the artifact with REAL data from the tool call results
+- Use placeholders ONLY for data that cannot be fetched from Gmail (e.g., user's company name, custom metrics, user's signature)
+- Always extract the actual recipient email, subject line, and body content from tool results
+
+**FAILURE TO CALL TOOLS = INVALID OUTPUT**
+If you generate an artifact without calling Gmail tools first, your output will be rejected.
+
+**TOOL CALL EXAMPLES:**
+
+Example 1: Fetch latest email
+```
+Call: get_latest_emails(count=1)
+Use result: Extract sender email, subject, body, date from the returned email
+```
+
+Example 2: Search for specific email
+```
+Call: search_emails(query="meeting follow-up", count=5)
+Use result: Review returned emails, extract relevant information
+```
+
+Example 3: Get emails by date
+```
+Call: get_emails_by_date(start_date="2025-11-01", num_emails=10)
+Use result: Process returned emails, extract relevant data
+```
+
+**CRITICAL:** Always call tools FIRST, then use the real data in your artifact generation.
+

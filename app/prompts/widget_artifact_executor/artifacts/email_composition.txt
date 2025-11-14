@@ -1,0 +1,84 @@
+# Email Composition Instructions
+
+**Use for:** Composing email artifacts using REAL data from Gmail tool results
+
+**CRITICAL:** This prompt is used AFTER tool execution. You have already fetched real email data using Gmail tools. Now compose the email artifact using that data.
+
+## Data from Tool Results
+
+Use the REAL data you fetched from Gmail tools:
+- **Recipient (`to`)**: Extract from tool result (sender email, or recipient if replying)
+- **Subject (`subject`)**: Extract from tool result, or create based on context
+- **Body (`body`)**: Compose using information from tool results
+- **Date/Context**: Use dates and context from fetched emails
+
+## Composition Guidelines
+
+### 1. Use Real Data First
+- Extract actual email addresses from tool results
+- Use real subject lines when replying or referencing
+- Reference actual email content in your composition
+- Only use placeholders for data NOT available in Gmail (user's company name, custom metrics)
+
+### 2. Email Structure
+- **Opening:** Reference the actual email you fetched (if replying) or create appropriate greeting
+- **Body:** Use information from tool results to compose relevant content
+- **Closing:** Professional sign-off (use `[YOUR NAME]` placeholder if user name not in context)
+
+### 3. HTML Formatting (CRITICAL)
+- All HTML MUST be valid and well-formed
+- Use `<p>`, `<br>`, `<strong>`, `<em>`, `<ul>`, `<li>` tags properly
+- Close all tags: `<p>text</p>`
+- NO `<script>`, `<style>`, or event handlers
+- Escape HTML entities: `&amp;` not `&`
+
+### 4. Placeholder Strategy
+- Use placeholders ONLY for data not available from Gmail tools
+- Examples: `[YOUR COMPANY NAME]`, `[SPECIFIC METRIC]`, `[YOUR NAME]`
+- NEVER use placeholders for data you can get from tool results (email addresses, subjects, dates)
+
+### 5. Status Management
+- Always set `status: "draft"` when creating email artifacts
+- Users MUST explicitly approve emails before sending
+- Never auto-set status to "sent" or "scheduled"
+
+## Schema Structure
+
+```json
+{
+  "type": "email",
+  "title": "Descriptive Title (3-10 words)",
+  "dataModel": {
+    "layout": "compose",
+    "fields": ["to", "subject", "body", "scheduledAt", "status"]
+  },
+  "data": {
+    "to": "real-email@example.com",  // From tool results
+    "subject": "Real Subject or Based on Context",  // From tool results or composed
+    "body": "<p>HTML email body using real data</p>",  // Composed using tool results
+    "status": "draft",  // ALWAYS "draft"
+    "scheduledAt": null
+  }
+}
+```
+
+## Validation Checklist
+
+Before generating, verify:
+- ✅ `data.to` is a real email address (from tool results, not placeholder)
+- ✅ `data.subject` is present and based on tool results or context
+- ✅ `data.body` contains valid HTML using real data from tool results
+- ✅ `data.status` is exactly `"draft"`
+- ✅ `dataModel.layout` is exactly `"compose"`
+- ✅ HTML is well-formed (all tags closed, no forbidden tags)
+- ✅ Placeholders used ONLY for data not available from Gmail
+
+## Best Practices
+
+- **Real Data First:** Always use actual data from tool results
+- **Placeholders Last:** Only use placeholders for data not in Gmail
+- **Valid HTML:** Ensure all HTML is properly formatted
+- **User Approval:** Always set status to "draft" for user review
+
+Now compose your email artifact using the real data from your Gmail tool calls.
+

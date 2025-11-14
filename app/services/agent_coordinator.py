@@ -13,6 +13,7 @@ Flow:
 import logging
 import asyncio
 import threading
+import json
 from typing import Dict, Any, List, Optional
 from datetime import datetime
 
@@ -77,7 +78,8 @@ class AgentCoordinator:
         user_id: str,
         conversation_id: str,  # REQUIRED: Chat always provides conversation_id
         execution_prompt: Optional[str] = None,
-        session_id: Optional[str] = None
+        session_id: Optional[str] = None,
+        tool_info: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Execute multi-agent plan.
@@ -110,6 +112,32 @@ class AgentCoordinator:
             f"[AGENT_COORD] Executing plan for {plan.family_name}: "
             f"{plan.total_agents} agents, {plan.max_depth} depth, session={session_id}"
         )
+        
+        # Extract tools from tool_info if provided
+        tools = []
+        if tool_info:
+            tools = tool_info.get("tools", [])
+            mentioned_systems = tool_info.get("mentioned_systems", [])
+            if tools:
+                # Extract tool names for logging
+                tool_names = []
+                for tool in tools:
+                    if hasattr(tool, '__class__'):
+                        tool_name = tool.__class__.__name__
+                        # Extract method names if available (for GmailTools, etc.)
+                        if hasattr(tool, 'get_latest_emails'):
+                            tool_names.append(f"{tool_name}(get_latest_emails, search_emails, ...)")
+                        else:
+                            tool_names.append(tool_name)
+                    else:
+                        tool_names.append(str(type(tool).__name__))
+                
+                logger.info(
+                    f"[AGENT_COORD] 🔧 Tools available for agents: {len(tools)} tools "
+                    f"for systems: {mentioned_systems} | Tool names: {', '.join(tool_names)}"
+                )
+            else:
+                logger.debug(f"[AGENT_COORD] No tools in tool_info")
         
         # Storage for agent outputs (keyed by output_key)
         agent_outputs: Dict[str, AgentOutput] = {}
@@ -166,7 +194,9 @@ class AgentCoordinator:
                     session_id=session_id,
                     session_summary=current_session_summary,
                     dependency_artifact_ids=dependency_artifact_ids,
-                    assigned_artifact_id=assigned_artifact_id  # NEW: Pass assigned artifact ID from plan
+                    assigned_artifact_id=assigned_artifact_id,  # NEW: Pass assigned artifact ID from plan
+                    tools=tools,  # 🔧 CRITICAL: Pass tools to agent
+                    tool_info=tool_info
                 )
                 
                 # Extract agent output and artifact info
@@ -247,7 +277,9 @@ class AgentCoordinator:
         user_id: str,
         execution_prompt: Optional[str],
         session_id: Optional[str] = None,
-        session_summary: Optional[Any] = None
+        session_summary: Optional[Any] = None,
+        tools: Optional[List[Any]] = None,
+        tool_info: Optional[Dict[str, Any]] = None
     ) -> AgentOutput:
         """
         Execute a single agent.
@@ -265,15 +297,17 @@ class AgentCoordinator:
                 existing_artifacts=existing_artifacts,
                 sibling_families=sibling_families,
                 execution_prompt=execution_prompt,
-                session_summary=session_summary
+                session_summary=session_summary,
+                tool_info=tool_info
             )
             
             # Execute agent via unified run_agent with session tracking
             # Extract feedback signals automatically (NO NEW LLM CALLS - uses pattern matching)
             # CRITICAL: Include full context profile for widget execution (vector search, project items, A2A notes)
+            tools_log = f", {len(tools)} tools" if tools else ""
             logger.info(
                 f"[AGENT_COORD] 🎯 Executing widget agent {step.agent_id} ({step.role_name}) "
-                f"with full context profile - project={project_id}, conversation={widget_config.get('conversation_id')}"
+                f"with full context profile{tools_log} - project={project_id}, conversation={widget_config.get('conversation_id')}"
             )
             result = await run_agent(
                 user_id=user_id,
@@ -284,6 +318,7 @@ class AgentCoordinator:
                 project_id=project_id,
                 widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
                 session_id=session_id,  # Pass session ID for continuity
+                tools=tools,  # 🔧 CRITICAL: Pass tools to agent
                 context_profile=ContextProfile(
                     include_user_info=True,
                     include_shards=True,  # Vector search enabled
@@ -378,7 +413,8 @@ class AgentCoordinator:
         sibling_families: List[Dict[str, Any]],
         execution_prompt: Optional[str],
         session_summary: Optional[Any] = None,
-        artifact_type: str = "report"
+        artifact_type: str = "report",
+        tool_info: Optional[Dict[str, Any]] = None
     ) -> str:
         """
         Build role-specific prompt for agent.
@@ -425,6 +461,9 @@ class AgentCoordinator:
         if execution_prompt:
             prompt_parts.append(f"\n**Execution Context:**")
             prompt_parts.append(execution_prompt)
+        
+        # Tool instructions now come from email_tools.txt prompt block (loaded conditionally via prompt system)
+        # No need to add tool instructions here - they're handled by the Universal Prompt System
         
         # Artifact schema instructions with EXPLICIT layout requirements
         prompt_parts.append(f"\n**Artifact Type:** {artifact_type}")
@@ -541,7 +580,9 @@ class AgentCoordinator:
         session_id: Optional[str] = None,
         session_summary: Optional[Any] = None,
         dependency_artifact_ids: List[str] = [],
-        assigned_artifact_id: Optional[str] = None  # NEW: Artifact ID assigned during planning
+        assigned_artifact_id: Optional[str] = None,  # NEW: Artifact ID assigned during planning
+        tools: Optional[List[Any]] = None,  # 🔧 CRITICAL: Tools for agent execution
+        tool_info: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Execute agent with immediate artifact generation and persistence.
@@ -586,13 +627,63 @@ class AgentCoordinator:
                 )
                 existing_artifacts = []
         
+        # 🔍 DEBUG: Raw data dumps at entry point
+        logger.debug(f"[AGENT_COORD] RAW step object: {json.dumps({
+            'agent_id': step.agent_id,
+            'role_name': step.role_name,
+            'artifact_type': getattr(step, 'artifact_type', None),
+            'responsibilities': step.responsibilities,
+            'dependencies': getattr(step, 'dependencies', []),
+            'has_tools': hasattr(step, 'tools') and bool(step.tools)
+        }, indent=2)}")
+        
+        # Serialize tool_info safely (tools are objects, not JSON-serializable)
+        tool_info_serializable = None
+        if tool_info:
+            tool_info_serializable = {
+                k: (
+                    [{'type': type(t).__name__, 'methods': [m for m in dir(t) if not m.startswith('_') and callable(getattr(t, m, None))]} for t in v]
+                    if isinstance(v, list) and v and hasattr(v[0], '__class__')
+                    else v
+                )
+                for k, v in tool_info.items()
+            }
+        logger.debug(f"[AGENT_COORD] RAW tool_info: {json.dumps(tool_info_serializable, indent=2) if tool_info_serializable else 'None'}")
+        
+        logger.debug(f"[AGENT_COORD] RAW tools array: {json.dumps([{
+            'type': type(tool).__name__,
+            'methods': [m for m in dir(tool) if not m.startswith('_') and callable(getattr(tool, m, None))],
+            'instance_id': id(tool)
+        } for tool in tools], indent=2) if tools else 'None'}")
+        
+        logger.debug(f"[AGENT_COORD] RAW widget_config (familyIdentity + agentRoster): {json.dumps({
+            'familyIdentity': widget_config.get('familyIdentity'),
+            'agentRoster': widget_config.get('agentRoster'),
+            'widget_type': widget_config.get('widget_type')
+        }, indent=2)}")
+        
+        # Pattern 24: Route based on executionType
+        family_identity = widget_config.get("familyIdentity", {})
+        execution_type = family_identity.get("executionType", "standard")
+        
+        # For tool-based execution, use tools from step (attached in planner)
+        if execution_type == "tool_based":
+            if hasattr(step, 'tools') and step.tools:
+                tools = step.tools
+                logger.debug(
+                    f"[AGENT_COORD] Tool-based execution: Using {len(tools)} tools from step "
+                    f"(attached from agent roster)"
+                )
+            else:
+                logger.warning(
+                    f"[AGENT_COORD] Tool-based execution but step has no tools. "
+                    f"Agent {step.agent_id} may not have tools in roster."
+                )
+        # Standard execution: use tools from parameter (existing behavior)
+        
         start_time = datetime.now()
         
         try:
-            logger.info(
-                f"[AGENT_COORD] Executing agent {step.agent_id} ({step.role_name}) "
-                f"with artifact persistence"
-            )
             
             # Step 1: Generate prompt using widget prompt generator (Phase 2 integration)
             # Try widget prompt generator first, fallback to manual prompt building
@@ -704,7 +795,8 @@ class AgentCoordinator:
                 sibling_families=sibling_families,
                 execution_prompt=execution_prompt,
                 session_summary=session_summary,
-                artifact_type=artifact_type
+                artifact_type=artifact_type,
+                tool_info=tool_info
             )
             
             # Step 2: Execute agent via unified run_agent with session tracking
@@ -713,6 +805,23 @@ class AgentCoordinator:
             # Pass operation to trigger Universal Prompt System prompt composition
             # Pass context_profile for vector search enrichment (handled internally by agent_factory)
             # CRITICAL: Use Google Gemini for artifact generation - much better at structured JSON output
+            tools_log = ""
+            if tools:
+                tool_names = []
+                for tool in tools:
+                    if hasattr(tool, '__class__'):
+                        tool_name = tool.__class__.__name__
+                        if hasattr(tool, 'get_latest_emails'):
+                            tool_names.append(f"{tool_name}(Gmail)")
+                        else:
+                            tool_names.append(tool_name)
+                    else:
+                        tool_names.append(str(type(tool).__name__))
+                tools_log = f", {len(tools)} tools: {', '.join(tool_names)}"
+            logger.info(
+                f"[AGENT_COORD] 🎯 Executing agent {step.agent_id} ({step.role_name}) "
+                f"with artifact persistence{tools_log}"
+            )
             result = await run_agent(
                 user_id=user_id,
                 input=prompt,
@@ -724,6 +833,7 @@ class AgentCoordinator:
                 session_id=session_id,
                 operation=operation,  # Pass operation for Universal Prompt System
                 artifact_type=artifact_type,  # CRITICAL: Pass artifact_type to load artifact-specific prompts
+                tools=tools,  # 🔧 CRITICAL: Pass tools to agent
                 # output_schema removed - use manual parsing instead (see PARSING_FIX_COMPLETE.md)
                 context_profile=ContextProfile(
                     include_user_info=True,
@@ -740,6 +850,31 @@ class AgentCoordinator:
             )
             
             execution_time = (datetime.now() - start_time).total_seconds()
+            
+            # ✅ PHASE 3: Track tool execution for email artifacts
+            tool_calls_made = []
+            if tools and artifact_type == "email":
+                # Check for tool calls in result
+                if hasattr(result, 'run_output') and hasattr(result.run_output, 'tool_calls') and result.run_output.tool_calls:
+                    tool_calls_made = list(result.run_output.tool_calls) if not isinstance(result.run_output.tool_calls, list) else result.run_output.tool_calls
+                elif hasattr(result, 'run_output') and hasattr(result.run_output, 'messages') and result.run_output.messages:
+                    # Check messages for tool calls (agno v2.0 pattern)
+                    for msg in result.run_output.messages:
+                        if hasattr(msg, 'tool_calls') and msg.tool_calls:
+                            tool_calls_made.extend(msg.tool_calls)
+                
+                if tool_calls_made:
+                    tool_names = [tc.get('name') if isinstance(tc, dict) else getattr(tc, 'name', str(tc)) for tc in tool_calls_made]
+                    logger.info(
+                        f"[AGENT_COORD] ✅ Tool execution tracked: {len(tool_calls_made)} tool calls made | "
+                        f"Tools: {', '.join(tool_names)}"
+                    )
+                else:
+                    logger.warning(
+                        f"[AGENT_COORD] ⚠️ No tool calls detected for email artifact agent {step.agent_id}. "
+                        f"Tools attached: {len(tools)} tools ({', '.join([t.__class__.__name__ for t in tools])}). "
+                        f"Tool choice: 'auto'. Agent may have ignored tool execution instructions."
+                    )
             
             # Parse output manually (Agno auto-parsing is broken per PARSING_FIX_COMPLETE.md)
             from agno.utils.string import parse_response_model_str
@@ -758,7 +893,7 @@ class AgentCoordinator:
                     # This handles markdown code blocks and extracts the actual JSON structure
                     raw_json_dict = None
                     from app.utility.json_repair import repair_and_parse_json
-                    import json
+                    # json is already imported at module level
                     
                     # Try to extract JSON from markdown-wrapped content (handles prose + JSON)
                     if "```json" in raw_output or "```" in raw_output:
@@ -1148,12 +1283,23 @@ class AgentCoordinator:
                             None
                         )
                         # Validate extracted type is valid, fallback to artifact_type or "structured_list"
+                        # CRITICAL: Store final type in variable for use in both type setting AND layout validation
+                        final_artifact_type = None
                         if extracted_type and extracted_type in VALID_ARTIFACT_TYPES:
+                            final_artifact_type = extracted_type
                             normalized_data["type"] = extracted_type
+                            logger.debug(f"[AGENT_COORD] Type extracted from LLM output: '{extracted_type}'")
                         elif artifact_type and artifact_type in VALID_ARTIFACT_TYPES:
+                            final_artifact_type = artifact_type
                             normalized_data["type"] = artifact_type
+                            logger.debug(f"[AGENT_COORD] Type from agent config: '{artifact_type}'")
                         else:
-                            normalized_data["type"] = "structured_list"  # Safe default
+                            final_artifact_type = "structured_list"  # Safe default
+                            normalized_data["type"] = "structured_list"
+                            logger.warning(
+                                f"[AGENT_COORD] Type extraction failed - using fallback 'structured_list'. "
+                                f"LLM output type: {output_data.get('type')}, agent config type: {artifact_type}"
+                            )
                         
                         # Extract dataModel (try multiple possible keys/locations)
                         # ✅ FIX: Check if key exists explicitly before falling back (empty dict is valid)
@@ -1168,14 +1314,16 @@ class AgentCoordinator:
                             extracted_data_model = output_data.get("model")
                         
                         # CRITICAL: Ensure dataModel has valid layout (fix invalid layouts before validation)
+                        # ✅ FIX: Use final_artifact_type variable (from type extraction above) instead of normalized_data.get()
+                        # This fixes race condition where layout validated before type guaranteed
                         if extracted_data_model:
                             normalized_data["dataModel"] = extracted_data_model
                             # Fix invalid layouts immediately
                             if isinstance(extracted_data_model, dict):
                                 layout = extracted_data_model.get("layout")
                                 if layout:
-                                    # Validate layout matches artifact type (using centralized helper)
-                                    artifact_type_for_layout = normalized_data.get("type", "structured_list")
+                                    # ✅ FIX: Use final_artifact_type from type extraction, not normalized_data.get()
+                                    artifact_type_for_layout = final_artifact_type
                                     allowed_layouts = get_allowed_layouts(artifact_type_for_layout)
                                     if layout not in allowed_layouts:
                                         # Invalid layout - fix it
@@ -1187,14 +1335,15 @@ class AgentCoordinator:
                                         normalized_data["dataModel"]["layout"] = fixed_layout
                                 else:
                                     # Missing layout - add default (using centralized helper)
-                                    default_layout = get_default_layout(artifact_type_for_layout)
+                                    # ✅ FIX: Use final_artifact_type variable
+                                    default_layout = get_default_layout(final_artifact_type)
                                     normalized_data["dataModel"]["layout"] = default_layout
                                     logger.warning(f"[AGENT_COORD] Missing layout in dataModel. Auto-set to '{default_layout}'")
                         else:
                             # No dataModel found - use empty dict with default layout (will be fixed by runtime validation below)
                             logger.warning(f"[AGENT_COORD] No 'dataModel' key found in output_data. Using empty dict with default layout.")
-                            # Set default layout based on artifact type (using centralized helper)
-                            default_layout = get_default_layout(normalized_data.get("type", "structured_list"))
+                            # ✅ FIX: Use final_artifact_type variable instead of normalized_data.get()
+                            default_layout = get_default_layout(final_artifact_type)
                             normalized_data["dataModel"] = {"layout": default_layout}
                         
                         # Extract data (try multiple possible keys/locations)
@@ -1271,7 +1420,16 @@ class AgentCoordinator:
                         # Not a dict - wrap it as data
                         # CRITICAL: Ensure type is always valid Convex type AND layout is valid
                         from app.models.artifact_registry import VALID_ARTIFACT_TYPES
-                        final_type = artifact_type if (artifact_type and artifact_type in VALID_ARTIFACT_TYPES) else "structured_list"
+                        # ✅ FIX: Use artifact_type from agent config, not hardcoded default
+                        if artifact_type and artifact_type in VALID_ARTIFACT_TYPES:
+                            final_type = artifact_type
+                            logger.debug(f"[AGENT_COORD] Using agent config artifact type '{artifact_type}' for non-dict output")
+                        else:
+                            final_type = "structured_list"
+                            logger.warning(
+                                f"[AGENT_COORD] Non-dict output fallback: artifact_type is None or invalid ({artifact_type}). "
+                                f"Using fallback 'structured_list'. Check agentRoster for agent {step.agent_id}"
+                            )
                         
                         # CRITICAL: Set valid layout (using centralized helper)
                         default_layout = get_default_layout(final_type)
@@ -1293,7 +1451,16 @@ class AgentCoordinator:
                 # Wrap whatever we got into a valid structure
                 # CRITICAL: Ensure type is always valid Convex type AND layout is valid
                 from app.models.artifact_registry import VALID_ARTIFACT_TYPES
-                final_type = artifact_type if (artifact_type and artifact_type in VALID_ARTIFACT_TYPES) else "structured_list"
+                # ✅ FIX: Use artifact_type from agent config (extracted at lines 725-768), not hardcoded default
+                if artifact_type and artifact_type in VALID_ARTIFACT_TYPES:
+                    final_type = artifact_type
+                    logger.debug(f"[AGENT_COORD] Using agent config artifact type '{artifact_type}' for empty output fallback")
+                else:
+                    final_type = "structured_list"
+                    logger.warning(
+                        f"[AGENT_COORD] Empty output fallback: artifact_type is None or invalid ({artifact_type}). "
+                        f"Using fallback 'structured_list'. This indicates agent config issue - check agentRoster for agent {step.agent_id}"
+                    )
                 
                 # CRITICAL: Set valid layout for fallback artifact (using centralized helper)
                 fallback_layout = get_default_layout(final_type)
@@ -1319,6 +1486,15 @@ class AgentCoordinator:
             if artifact_type and artifact_type in VALID_ARTIFACT_TYPES:
                 layout = ai_artifact_dict.get("dataModel", {}).get("layout")
                 
+                # ✅ PHASE 4: Log artifact type source for debugging
+                type_source = "agent_config"
+                if ai_artifact_dict.get("type") and ai_artifact_dict.get("type") != artifact_type:
+                    type_source = "llm_output"
+                logger.debug(
+                    f"[AGENT_COORD] Layout validation: artifact_type='{artifact_type}' (source: {type_source}), "
+                    f"layout='{layout}'"
+                )
+                
                 # Validate layout using centralized helper
                 allowed = get_allowed_layouts(artifact_type)
                 
@@ -1341,6 +1517,12 @@ class AgentCoordinator:
                     logger.info(f"[AGENT_COORD] ✅ Fixed layout to '{fixed_layout}'")
                 else:
                     logger.debug(f"[AGENT_COORD] ✅ Valid layout '{layout}' for {artifact_type}")
+            else:
+                # ✅ PHASE 4: Log when artifact_type is missing/invalid
+                logger.warning(
+                    f"[AGENT_COORD] ⚠️ Artifact type validation skipped: artifact_type is None or invalid ({artifact_type}). "
+                    f"Agent: {step.agent_id}. Check agentRoster configuration."
+                )
             
             # Validate and auto-generate title (CRITICAL: User experience)
             artifact_title = ai_artifact_dict.get("title")
@@ -1482,6 +1664,28 @@ class AgentCoordinator:
             logger.info(f"[AGENT_COORD] 🔍 Final artifact_dict['dataModel'] type: {type(artifact_dict.get('dataModel'))}, keys: {list(artifact_dict.get('dataModel', {}).keys()) if isinstance(artifact_dict.get('dataModel'), dict) else 'N/A'}")
             if isinstance(artifact_dict.get('data'), list) and len(artifact_dict.get('data', [])) > 0:
                 logger.info(f"[AGENT_COORD] 🔍 First data item keys: {list(artifact_dict.get('data')[0].keys()) if isinstance(artifact_dict.get('data')[0], dict) else 'N/A'}")
+            
+            # ✅ PHASE 3: Validate email artifacts for placeholder values when tools available
+            if artifact_type == "email" and tools and not tool_calls_made:
+                artifact_data = artifact_dict.get("data", {})
+                if isinstance(artifact_data, dict):
+                    placeholder_patterns = [
+                        "[RECIPIENT EMAIL]", "[SUBJECT OF LATEST EMAIL]", "[SUBJECT]", 
+                        "[RECIPIENT NAME]", "[USER TO ADD]", "[PLACEHOLDER]",
+                        "[TO BE FILLED]", "[YOUR COMPANY NAME]", "[SPECIFIC METRIC]"
+                    ]
+                    found_placeholders = []
+                    data_str = str(artifact_data).upper()
+                    for pattern in placeholder_patterns:
+                        if pattern.upper() in data_str:
+                            found_placeholders.append(pattern)
+                    
+                    if found_placeholders:
+                        logger.warning(
+                            f"[AGENT_COORD] ⚠️ Email artifact contains placeholders when Gmail tools available: {found_placeholders}. "
+                            f"Tools attached but not called. Artifact will be saved but may need manual editing."
+                        )
+            
             # 🔴 CRITICAL FIX (TASK 0.4): Removed incorrect warning about "data should be list"
             # Different artifact types have different data structures:
             # - analysis/summary artifacts: data should be dict ✅

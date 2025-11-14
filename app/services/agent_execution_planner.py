@@ -10,6 +10,7 @@ Analyzes widget family's agent roster and generates execution plan with:
 import logging
 import re
 import threading
+import json
 from typing import Dict, Any, List, Optional
 from app.models.agent_coordination import (
     AgentExecutionPlan,
@@ -34,14 +35,10 @@ class AgentExecutionPlanner:
         user_id: str
     ) -> AgentExecutionPlan:
         """
-        Generate execution plan for widget family.
+        Generate execution plan for widget family with executionType routing.
         
-        Steps:
-        1. Extract agent roster from widget config
-        2. Evaluate spawn conditions (which specialists to spawn)
-        3. Analyze dependencies (which agents depend on which)
-        4. Sort by dependencies (topological sort)
-        5. Generate execution plan
+        Routes to tool-based execution if executionType == "tool_based",
+        otherwise uses standard execution path.
         
         Args:
             widget_config: Widget configuration (includes agent roster)
@@ -53,16 +50,53 @@ class AgentExecutionPlanner:
             AgentExecutionPlan with dependency-sorted steps
         """
         try:
+            # 🔍 DEBUG: Raw widget_config dump at entry
+            logger.debug(f"[EXEC_PLANNER] RAW widget_config: {json.dumps({
+                'familyIdentity': widget_config.get('familyIdentity'),
+                'agentRoster': widget_config.get('agentRoster'),
+                'widget_id': widget_config.get('_id') or widget_config.get('widget_id')
+            }, indent=2)}")
+            
+            family_identity = widget_config.get("familyIdentity", {})
+            execution_type = family_identity.get("executionType", "standard")
+            
+            # Route based on executionType
+            if execution_type == "tool_based":
+                return await self._plan_tool_based_execution(
+                    widget_config=widget_config,
+                    existing_artifacts=existing_artifacts,
+                    project_id=project_id,
+                    user_id=user_id
+                )
+            else:
+                # Standard execution path (existing logic)
+                return await self._plan_standard_execution(
+                    widget_config=widget_config,
+                    existing_artifacts=existing_artifacts,
+                    project_id=project_id,
+                    user_id=user_id
+                )
+        
+        except Exception as e:
+            logger.error(f"[EXEC_PLANNER] Planning failed: {e}", exc_info=True)
+            raise
+    
+    async def _plan_standard_execution(
+        self,
+        widget_config: Dict[str, Any],
+        existing_artifacts: List[Dict[str, Any]],
+        project_id: str,
+        user_id: str
+    ) -> AgentExecutionPlan:
+        """
+        Standard execution planning (existing logic).
+        """
+        try:
             family_identity = widget_config.get("familyIdentity", {})
             agent_roster = widget_config.get("agentRoster", [])
             widget_id = widget_config.get("_id") or widget_config.get("widget_id")
             
             family_name = family_identity.get("familyName", "Unknown Family")
-            
-            logger.info(
-                f"[EXEC_PLANNER] Planning execution for {family_name} "
-                f"with {len(agent_roster)} agents in roster"
-            )
             
             if not agent_roster:
                 raise ValueError(f"No agent roster found for widget {widget_id}")
@@ -165,11 +199,13 @@ class AgentExecutionPlanner:
                 max_depth=max((s.execution_order for s in spawned_steps), default=0) + 1
             )
             
-            logger.info(
-                f"[EXEC_PLANNER] Generated plan: {plan.total_agents} agents, "
-                f"{plan.core_agents} core, {plan.specialist_agents} specialists, "
-                f"max depth: {plan.max_depth}"
-            )
+            # 🔍 DEBUG: Raw execution_plan dump after planning
+            logger.debug(f"[EXEC_PLANNER] RAW execution_plan: {json.dumps([{
+                'agent_id': step.agent_id,
+                'role_name': step.role_name,
+                'artifact_type': getattr(step, 'artifact_type', None),
+                'dependencies': getattr(step, 'dependencies', [])
+            } for step in plan.steps], indent=2)}")
             
             return plan
             
@@ -722,6 +758,148 @@ class AgentExecutionPlanner:
                 }
         
         return assignments
+    
+    async def _plan_tool_based_execution(
+        self,
+        widget_config: Dict[str, Any],
+        existing_artifacts: List[Dict[str, Any]],
+        project_id: str,
+        user_id: str
+    ) -> AgentExecutionPlan:
+        """
+        Plan tool-based execution: tools from agent roster, tool-first prompts.
+        
+        Pattern 24: Tool-Based Agent Team
+        """
+        family_identity = widget_config.get("familyIdentity", {})
+        agent_roster = widget_config.get("agentRoster", [])
+        widget_id = widget_config.get("_id") or widget_config.get("widget_id")
+        family_name = family_identity.get("familyName", "Unknown Family")
+        
+        if not agent_roster:
+            raise ValueError(f"No agent roster found for widget {widget_id}")
+        
+        # Step 1: Evaluate spawn conditions (same as standard)
+        spawn_decisions = await self._evaluate_spawn_conditions(
+            agent_roster=agent_roster,
+            existing_artifacts=existing_artifacts,
+            widget_config=widget_config
+        )
+        
+        # Step 2: Build dependency graph (same as standard)
+        dependency_graph = self._build_dependency_graph(
+            agent_roster=agent_roster,
+            spawn_decisions=spawn_decisions
+        )
+        
+        # Step 3: Topological sort (same as standard)
+        execution_order = self._topological_sort(dependency_graph)
+        
+        # Step 4: Assign existing artifacts (same as standard)
+        if not isinstance(existing_artifacts, list):
+            if isinstance(existing_artifacts, dict) and "data" in existing_artifacts:
+                existing_artifacts = existing_artifacts["data"]
+            else:
+                existing_artifacts = []
+        
+        artifact_assignments = self._assign_existing_artifacts(
+            agent_roster=agent_roster,
+            existing_artifacts=existing_artifacts,
+            spawn_decisions=spawn_decisions,
+            widget_config=widget_config
+        )
+        
+        # Step 5: Generate execution steps with tools from roster
+        steps = []
+        for order_idx, agent_id in enumerate(execution_order):
+            agent = next(a for a in agent_roster if a.get("agentId") == agent_id)
+            
+            # Get artifact assignment
+            artifact_assignment = artifact_assignments.get(agent_id, {})
+            assigned_artifact_id = artifact_assignment.get("artifact_id")
+            artifact_type = artifact_assignment.get("artifact_type") or agent.get("artifactType")
+            
+            # Load tools from agent roster (not conditional)
+            tools = []
+            tool_names = agent.get("tools", [])
+            if tool_names:
+                tools = await self._load_tools_from_names(tool_names, user_id)
+            
+            step = AgentExecutionStep(
+                agent_id=agent_id,
+                role_name=agent.get("roleName"),
+                spawn_condition=agent.get("spawnCondition"),
+                should_spawn=spawn_decisions[agent_id],
+                dependencies=dependency_graph.get(agent_id, []),
+                input_from=dependency_graph.get(agent_id, [None])[0] if dependency_graph.get(agent_id) else None,
+                output_key=f"{agent_id}_output",
+                assigned_artifact_id=assigned_artifact_id,
+                artifact_type=artifact_type,
+                responsibilities=agent.get("responsibilities", []),
+                execution_order=order_idx
+            )
+            
+            # Attach tools to step (Pattern 24)
+            if tools:
+                step.tools = tools
+                logger.debug(
+                    f"[EXEC_PLANNER] Attached {len(tools)} tools to agent {agent_id} "
+                    f"from roster: {tool_names}"
+                )
+            
+            steps.append(step)
+        
+        # Only keep agents that should spawn
+        spawned_steps = [s for s in steps if s.should_spawn]
+        
+        plan = AgentExecutionPlan(
+            widget_id=widget_id,
+            family_name=family_name,
+            steps=spawned_steps,
+            total_agents=len(spawned_steps),
+            core_agents=sum(1 for s in spawned_steps if "always" in s.spawn_condition.lower()),
+            specialist_agents=sum(1 for s in spawned_steps if "always" not in s.spawn_condition.lower()),
+            has_dependencies=any(len(s.dependencies) > 0 for s in spawned_steps),
+            max_depth=max((s.execution_order for s in spawned_steps), default=0) + 1
+        )
+        
+        logger.debug(f"[EXEC_PLANNER] Tool-based execution plan: {len(spawned_steps)} agents")
+        return plan
+    
+    async def _load_tools_from_names(
+        self,
+        tool_names: List[str],
+        user_id: str
+    ) -> List[Any]:
+        """
+        Load tool instances from tool names (Pattern 24).
+        
+        Args:
+            tool_names: List of tool names (e.g., ["GmailTools"])
+            user_id: User ID for tool initialization
+        
+        Returns:
+            List of tool instances
+        """
+        tools = []
+        
+        for tool_name in tool_names:
+            try:
+                if tool_name == "GmailTools":
+                    from app.agents.tools.gmail_tools import GmailTools
+                    gmail_tools = GmailTools(user_id=user_id)
+                    tools.append(gmail_tools)
+                    logger.debug(f"[EXEC_PLANNER] Loaded GmailTools for user {user_id}")
+                # Add other tool types here as needed
+                else:
+                    logger.warning(f"[EXEC_PLANNER] Unknown tool name: {tool_name}")
+            except Exception as e:
+                logger.error(
+                    f"[EXEC_PLANNER] Failed to load tool {tool_name}: {e}",
+                    exc_info=True
+                )
+        
+        return tools
 
 
 # Singleton instance

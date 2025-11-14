@@ -266,7 +266,8 @@ async def generate_artifacts_from_plan(
     project_id: str,
     user_id: str,
     conversation_id: str,  # REQUIRED: Chat always provides conversation_id
-    execution_prompt: Optional[str] = None
+    execution_prompt: Optional[str] = None,
+    tool_info: Optional[Dict[str, Any]] = None
 ) -> List[Dict[str, Any]]:
     """
     Execute artifact action plan (create/update/skip).
@@ -320,7 +321,8 @@ async def generate_artifacts_from_plan(
                         execution_prompt=execution_prompt,
                         existing_artifact_id=action.artifact_id,
                         existing_artifacts=existing_artifacts,
-                        conversation_id=conversation_id
+                        conversation_id=conversation_id,
+                        tool_info=tool_info
                     )
                     
                     if updated_artifact:
@@ -349,7 +351,8 @@ async def generate_artifacts_from_plan(
                     execution_prompt=execution_prompt,
                     existing_artifact_id=None,
                     existing_artifacts=existing_artifacts,
-                    conversation_id=conversation_id
+                    conversation_id=conversation_id,
+                    tool_info=tool_info
                 )
                 
                 if new_artifact:
@@ -374,7 +377,8 @@ async def generate_single_artifact(
     execution_prompt: Optional[str],
     existing_artifact_id: Optional[str],
     existing_artifacts: List[Dict[str, Any]],
-    conversation_id: Optional[str] = None
+    conversation_id: Optional[str] = None,
+    tool_info: Optional[Dict[str, Any]] = None
 ) -> Optional[Dict[str, Any]]:
     """
     Generate or update a single artifact using Universal Prompt System.
@@ -387,6 +391,8 @@ async def generate_single_artifact(
         execution_prompt: Optional execution context
         existing_artifact_id: If updating, ID of existing artifact
         existing_artifacts: All existing artifacts (for context)
+        conversation_id: Optional conversation ID
+        tool_info: Optional tool info dict with tools, config, mentioned_systems
     
     Returns:
         Artifact dict ready for Convex storage, or None on failure
@@ -406,6 +412,34 @@ async def generate_single_artifact(
             logger.error(f"[SINGLE_ARTIFACT] No model found for type: {artifact_type}")
             return None
         
+        # Extract tools and config from tool_info (graceful failure)
+        tools = tool_info.get("tools", []) if tool_info else []
+        config = tool_info.get("config", {}) if tool_info else {}
+        mentioned_systems = tool_info.get("mentioned_systems", []) if tool_info else []
+        
+        # Extract config parameters
+        model_id = config.get("model") if config else None
+        temperature = config.get("temperature") if config else None
+        max_tokens = config.get("max_completion_tokens") if config else None
+        
+        # Default provider/model if config doesn't specify
+        provider = "google"  # Google Gemini - better at structured output
+        default_model_id = "gemini-2.0-flash-exp"
+        
+        # Log tool/config status for clarity
+        if config:
+            logger.info(
+                f"[SINGLE_ARTIFACT] Using optimization config for {mentioned_systems}: "
+                f"model={model_id or default_model_id}, temperature={temperature}, "
+                f"max_tokens={max_tokens}, tools={len(tools)}"
+            )
+        elif mentioned_systems:
+            logger.info(
+                f"[SINGLE_ARTIFACT] No optimization config found for {mentioned_systems}, "
+                f"using defaults: provider={provider}, model={default_model_id}, "
+                f"tools={len(tools)}"
+            )
+        
         # Execute generation using Universal Prompt System with Convex prompts
         # CRITICAL: Use Google Gemini for artifact generation - much better at structured JSON output
         # Extract feedback signals automatically (NO NEW LLM CALLS - uses pattern matching)
@@ -413,8 +447,11 @@ async def generate_single_artifact(
             user_id=user_id,
             input="",  # Prompt composed from Convex blocks
             agent_type=f"artifact_generator_{widget_type}",
-            provider="google",  # Changed from azure - Gemini is better at structured output
-            model_id="gemini-2.0-flash-exp",  # Changed from llama - better JSON generation
+            provider=provider,
+            model_id=model_id or default_model_id,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            tools=tools,  # Pass tools if available
             project_id=project_id,
             widget_config=widget_config,
             widget_id=widget_id,
