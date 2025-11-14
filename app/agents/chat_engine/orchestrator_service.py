@@ -160,9 +160,12 @@ class OrchestratorService:
                         user_id=user_id
                     )
                     
+                    # Store full tool_info (tools list not serializable, but metadata is)
                     tool_info["mentioned_systems"] = tool_result.get("mentioned_systems", [])
                     tool_info["tools_available"] = len(tool_result.get("tools", [])) > 0
                     tool_info["tool_config"] = tool_result.get("config", {})
+                    # Note: tool_result.get("tools") contains instances - not serializable
+                    # Widget executor will re-initialize using mentioned_systems
                     
                     if tool_info["mentioned_systems"]:
                         logger.info(
@@ -369,7 +372,8 @@ class OrchestratorService:
                         mission=decision.widget_action.mission,
                         capabilities=decision.widget_action.capabilities,
                         orchestrator_vision=decision.analysis_summary,  # Pass orchestrator's vision
-                        user_input=user_input  # Pass user input for execution_prompt
+                        user_input=user_input,  # Pass user input for execution_prompt
+                        tool_info=tool_info  # Pass tool_info to eliminate duplicate detection
                     )
                 elif decision.widget_action.action == "update":
                     # Resolve widget name to ID programmatically using enriched context
@@ -658,7 +662,8 @@ Analyze this chat exchange and decide what widgets to create or trigger.
         mission: Optional[str],
         capabilities: Optional[List[str]],
         orchestrator_vision: Optional[str] = None,
-        user_input: Optional[str] = None
+        user_input: Optional[str] = None,
+        tool_info: Optional[Dict[str, Any]] = None
     ) -> Optional[str]:
         """Create widget programmatically using toolkit function.
         
@@ -757,6 +762,21 @@ Analyze this chat exchange and decide what widgets to create or trigger.
                             )
                         
                         # Trigger background execution with actual widget ID
+                        # Store tool_info in metadata (tools list not serializable, but metadata is)
+                        payload_metadata = {
+                            "trigger_source": "auto_activation",
+                            "layout_id": widgets_id,
+                            "execution_prompt_source": execution_prompt_source
+                        }
+                        if tool_info:
+                            # Store tool_info metadata (mentioned_systems, tool_config)
+                            # Tools list not serializable - widget executor will re-initialize using mentioned_systems
+                            payload_metadata["tool_info"] = {
+                                "mentioned_systems": tool_info.get("mentioned_systems", []),
+                                "tools_available": tool_info.get("tools_available", False),
+                                "tool_config": tool_info.get("tool_config", {})
+                            }
+                        
                         payload = WidgetExecutionPayload(
                             widget_id=widget_id,
                             project_id=project_id,
@@ -764,11 +784,7 @@ Analyze this chat exchange and decide what widgets to create or trigger.
                             scheduled=False,
                             execution_prompt=execution_prompt,
                             conversation_id=conversation_id,  # Pass conversation_id from chat
-                            metadata={
-                                "trigger_source": "auto_activation",
-                                "layout_id": widgets_id,
-                                "execution_prompt_source": execution_prompt_source
-                            }
+                            metadata=payload_metadata
                         )
                         
                         job_id = await trigger_background_job(

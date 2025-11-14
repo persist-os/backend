@@ -81,9 +81,21 @@ async def gmail_oauth_callback(
             flow.redirect_uri = redirect_uri
             
         # Use the flow's redirect_uri which is already set
-        flow.fetch_token(code=code)
-        credentials = flow.credentials
-        logger.info("Successfully exchanged code for tokens for user_id=%s", user_id)
+        try:
+            flow.fetch_token(code=code)
+            credentials = flow.credentials
+            logger.info("Successfully exchanged code for tokens for user_id=%s", user_id)
+        except Exception as e:
+            # Handle OAuth errors, including scope mismatch warnings from oauthlib
+            # oauthlib raises Warning as Exception when scope mismatch is detected
+            error_msg = str(e)
+            if "Scope has changed" in error_msg:
+                logger.error(f"OAuth scope mismatch detected for user_id={user_id}: {error_msg}")
+                logger.error("This occurs when previously granted scopes (e.g., YouTube) are merged with current Gmail OAuth flow.")
+                logger.error("User must disconnect and reconnect Gmail to refresh tokens with correct scopes.")
+                return {"success": False, "error": "OAuth scope mismatch detected. Please disconnect and reconnect your Gmail account to refresh tokens with the correct scopes."}
+            # Re-raise other exceptions to be handled by outer try/except
+            raise
         # 2. Validate required scopes
         if not all(scope in credentials.scopes for scope in GMAIL_SCOPES):
             logger.info("Missing required Gmail scopes for user_id=%s. Provided scopes: %s", user_id, credentials.scopes)

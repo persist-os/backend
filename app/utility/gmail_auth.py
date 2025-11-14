@@ -81,7 +81,9 @@ def get_auth_url(redirect_uri: str = None, user_id: str = None, return_url: str 
     
     auth_url, state_returned = flow.authorization_url(
         access_type='offline',
-        include_granted_scopes='true',
+        # CRITICAL: Do NOT use include_granted_scopes='true' as it merges previously granted
+        # scopes (e.g., YouTube) with current Gmail-only OAuth flow, causing scope mismatch
+        # errors during token exchange. Only request explicitly needed Gmail scopes.
         prompt='consent',
         state=state
     )

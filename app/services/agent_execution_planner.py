@@ -809,7 +809,7 @@ class AgentExecutionPlanner:
             widget_config=widget_config
         )
         
-        # Step 5: Generate execution steps with tools from roster
+        # Step 5: Generate execution steps
         steps = []
         for order_idx, agent_id in enumerate(execution_order):
             agent = next(a for a in agent_roster if a.get("agentId") == agent_id)
@@ -818,12 +818,6 @@ class AgentExecutionPlanner:
             artifact_assignment = artifact_assignments.get(agent_id, {})
             assigned_artifact_id = artifact_assignment.get("artifact_id")
             artifact_type = artifact_assignment.get("artifact_type") or agent.get("artifactType")
-            
-            # Load tools from agent roster (not conditional)
-            tools = []
-            tool_names = agent.get("tools", [])
-            if tool_names:
-                tools = await self._load_tools_from_names(tool_names, user_id)
             
             step = AgentExecutionStep(
                 agent_id=agent_id,
@@ -837,14 +831,6 @@ class AgentExecutionPlanner:
                 artifact_type=artifact_type,
                 responsibilities=agent.get("responsibilities", []),
                 execution_order=order_idx
-            )
-            
-            # Attach tools to step (Pattern 24)
-            if tools:
-                step.tools = tools
-                logger.debug(
-                    f"[EXEC_PLANNER] Attached {len(tools)} tools to agent {agent_id} "
-                    f"from roster: {tool_names}"
                 )
             
             steps.append(step)
@@ -865,41 +851,6 @@ class AgentExecutionPlanner:
         
         logger.debug(f"[EXEC_PLANNER] Tool-based execution plan: {len(spawned_steps)} agents")
         return plan
-    
-    async def _load_tools_from_names(
-        self,
-        tool_names: List[str],
-        user_id: str
-    ) -> List[Any]:
-        """
-        Load tool instances from tool names (Pattern 24).
-        
-        Args:
-            tool_names: List of tool names (e.g., ["GmailTools"])
-            user_id: User ID for tool initialization
-        
-        Returns:
-            List of tool instances
-        """
-        tools = []
-        
-        for tool_name in tool_names:
-            try:
-                if tool_name == "GmailTools":
-                    from app.agents.tools.gmail_tools import GmailTools
-                    gmail_tools = GmailTools(user_id=user_id)
-                    tools.append(gmail_tools)
-                    logger.debug(f"[EXEC_PLANNER] Loaded GmailTools for user {user_id}")
-                # Add other tool types here as needed
-                else:
-                    logger.warning(f"[EXEC_PLANNER] Unknown tool name: {tool_name}")
-            except Exception as e:
-                logger.error(
-                    f"[EXEC_PLANNER] Failed to load tool {tool_name}: {e}",
-                    exc_info=True
-                )
-        
-        return tools
 
 
 # Singleton instance

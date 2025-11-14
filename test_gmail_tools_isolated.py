@@ -152,11 +152,15 @@ async def test_gmail_tools_isolated():
         from app.gmail_toolkit.credentials import create_credentials_from_tokens
         
         logger.info("   Creating Credentials object from Convex tokens...")
+        logger.info(f"   Token scopes: {tokens.get('scope', 'N/A')}")
         credentials = create_credentials_from_tokens(tokens)
         logger.info("   ✅ Credentials object created")
+        logger.info(f"   Credentials scopes: {credentials.scopes if hasattr(credentials, 'scopes') else 'N/A'}")
         
         # Initialize GmailTools with credentials directly (no file needed!)
         # According to Agno docs: GmailTools(creds=Credentials) accepts pre-fetched credentials
+        # NOTE: Don't pass scopes explicitly - GmailTools will use scopes from the credentials object
+        # Passing scopes explicitly causes validation errors if token doesn't have exact scope GmailTools expects
         gmail_tools = GmailTools(creds=credentials)
         logger.info(f"✅ GmailTools initialized: {type(gmail_tools).__name__}")
         logger.info("   Using credentials directly from Convex (no token file needed)")

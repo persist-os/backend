@@ -119,6 +119,14 @@ class AgentCoordinator:
             tools = tool_info.get("tools", [])
             mentioned_systems = tool_info.get("mentioned_systems", [])
             if tools:
+                # Validate tools are instances, not string references
+                for tool in tools:
+                    if isinstance(tool, str):
+                        raise ValueError(
+                            f"[AGENT_COORD] CRITICAL: Found string reference in tools: {tool}. "
+                            f"Tools must be initialized instances, not string references."
+                        )
+                
                 # Extract tool names for logging
                 tool_names = []
                 for tool in tools:
@@ -462,8 +470,48 @@ class AgentCoordinator:
             prompt_parts.append(f"\n**Execution Context:**")
             prompt_parts.append(execution_prompt)
         
-        # Tool instructions now come from email_tools.txt prompt block (loaded conditionally via prompt system)
-        # No need to add tool instructions here - they're handled by the Universal Prompt System
+        # 🔧 CRITICAL: Add explicit tool usage instructions when tools are available
+        # The prompt system may not load email_tools.txt for widget_agent_* types, so we add instructions here
+        if tool_info and tool_info.get("tools") and len(tool_info.get("tools", [])) > 0:
+            tools = tool_info.get("tools", [])
+            mentioned_systems = tool_info.get("mentioned_systems", [])
+            
+            prompt_parts.append(f"\n**🚨 MANDATORY: AVAILABLE TOOLS - YOU MUST USE THEM**")
+            prompt_parts.append(f"\n**CRITICAL REQUIREMENT:** You have {len(tools)} tool(s) attached to this agent for system(s): {', '.join(mentioned_systems)}. You MUST call these tools BEFORE generating any artifact with placeholder values.")
+            
+            # Add Gmail-specific instructions if Gmail tools are available
+            if "gmail" in mentioned_systems:
+                gmail_tool = next((t for t in tools if hasattr(t, 'get_latest_emails')), None)
+                if gmail_tool:
+                    prompt_parts.append(f"\n**AVAILABLE GMAIL TOOLS:**")
+                    prompt_parts.append(f"- get_latest_emails(count=1) - Get the most recent email(s)")
+                    prompt_parts.append(f"- search_emails(query='...', count=10) - Search emails by query string")
+                    prompt_parts.append(f"- get_emails_by_date(start_date=..., num_emails=10) - Get emails in date range")
+                    prompt_parts.append(f"- get_unread_emails(count=10) - Get unread emails")
+                    
+                    prompt_parts.append(f"\n**MANDATORY EXECUTION ORDER:**")
+                    prompt_parts.append(f"1. **FIRST:** Call get_latest_emails(count=1) to fetch the actual latest email")
+                    prompt_parts.append(f"2. **THEN:** Use the real email data (sender, subject, body) to generate your artifact")
+                    prompt_parts.append(f"3. **NEVER:** Generate artifacts with null/placeholder values when tools are available")
+                    
+                    prompt_parts.append(f"\n**EXPLICIT INSTRUCTIONS:**")
+                    prompt_parts.append(f"- If the task mentions 'latest email' or 'most recent email', you MUST call get_latest_emails(count=1) FIRST")
+                    prompt_parts.append(f"- If the task mentions searching emails, you MUST call search_emails() FIRST")
+                    prompt_parts.append(f"- If the task mentions date ranges, you MUST call get_emails_by_date() FIRST")
+                    prompt_parts.append(f"- You CANNOT generate email artifacts with placeholder values (to: '[RECIPIENT EMAIL]', subject: '[SUBJECT]') when Gmail tools are available")
+                    prompt_parts.append(f"- You MUST populate the artifact with REAL data from the tool call results")
+                    prompt_parts.append(f"- Only use placeholders for data that cannot be fetched from Gmail (e.g., user's company name, custom metrics)")
+                    
+                    prompt_parts.append(f"\n**FAILURE TO CALL TOOLS = INVALID OUTPUT**")
+                    prompt_parts.append(f"If you generate an artifact without calling Gmail tools first, your output will be rejected.")
+            
+            # Add generic tool instructions for other systems
+            if len(mentioned_systems) > 1 or ("gmail" not in mentioned_systems and len(mentioned_systems) > 0):
+                prompt_parts.append(f"\n**GENERAL TOOL USAGE:**")
+                prompt_parts.append(f"- You have tools available for: {', '.join(mentioned_systems)}")
+                prompt_parts.append(f"- You MUST use these tools to fetch real data before generating artifacts")
+                prompt_parts.append(f"- Do NOT use placeholder values when tools can provide real data")
+                prompt_parts.append(f"- Call tools FIRST, then use the results to populate your artifact")
         
         # Artifact schema instructions with EXPLICIT layout requirements
         prompt_parts.append(f"\n**Artifact Type:** {artifact_type}")
@@ -662,24 +710,15 @@ class AgentCoordinator:
             'widget_type': widget_config.get('widget_type')
         }, indent=2)}")
         
-        # Pattern 24: Route based on executionType
-        family_identity = widget_config.get("familyIdentity", {})
-        execution_type = family_identity.get("executionType", "standard")
-        
-        # For tool-based execution, use tools from step (attached in planner)
-        if execution_type == "tool_based":
-            if hasattr(step, 'tools') and step.tools:
-                tools = step.tools
-                logger.debug(
-                    f"[AGENT_COORD] Tool-based execution: Using {len(tools)} tools from step "
-                    f"(attached from agent roster)"
+        # Validate tools are instances, not string references (fail fast)
+        if tools:
+            for tool in tools:
+                if isinstance(tool, str):
+                    raise ValueError(
+                        f"[AGENT_COORD] CRITICAL: Found string reference in tools parameter: {tool}. "
+                        f"Tools must be initialized instances, not string references. "
+                        f"Agent: {step.agent_id}"
                 )
-            else:
-                logger.warning(
-                    f"[AGENT_COORD] Tool-based execution but step has no tools. "
-                    f"Agent {step.agent_id} may not have tools in roster."
-                )
-        # Standard execution: use tools from parameter (existing behavior)
         
         start_time = datetime.now()
         
@@ -818,6 +857,17 @@ class AgentCoordinator:
                     else:
                         tool_names.append(str(type(tool).__name__))
                 tools_log = f", {len(tools)} tools: {', '.join(tool_names)}"
+                
+                # Pre-execution validation: Log expectation that tools will be called
+                family_identity = widget_config.get("familyIdentity", {})
+                execution_type = family_identity.get("executionType", "standard")
+                tools_required = execution_type == "tool_based"
+                
+                if tools_required:
+                    logger.info(
+                        f"[AGENT_COORD] 🔧 Tool-based execution: Tools required. "
+                        f"Expecting tool calls from agent {step.agent_id}"
+                    )
             logger.info(
                 f"[AGENT_COORD] 🎯 Executing agent {step.agent_id} ({step.role_name}) "
                 f"with artifact persistence{tools_log}"
@@ -851,30 +901,66 @@ class AgentCoordinator:
             
             execution_time = (datetime.now() - start_time).total_seconds()
             
-            # ✅ PHASE 3: Track tool execution for email artifacts
+            # ✅ PHASE 5: Comprehensive tool call verification
             tool_calls_made = []
-            if tools and artifact_type == "email":
-                # Check for tool calls in result
+            if tools:
+                # Check all possible locations for tool calls (comprehensive verification)
+                # 1. Check result.run_output.tool_calls
                 if hasattr(result, 'run_output') and hasattr(result.run_output, 'tool_calls') and result.run_output.tool_calls:
                     tool_calls_made = list(result.run_output.tool_calls) if not isinstance(result.run_output.tool_calls, list) else result.run_output.tool_calls
-                elif hasattr(result, 'run_output') and hasattr(result.run_output, 'messages') and result.run_output.messages:
-                    # Check messages for tool calls (agno v2.0 pattern)
+                    logger.debug(f"[AGENT_COORD] Found tool calls in result.run_output.tool_calls")
+                
+                # 2. Check result.run_output.messages (agno v2.0 pattern)
+                if not tool_calls_made and hasattr(result, 'run_output') and hasattr(result.run_output, 'messages') and result.run_output.messages:
                     for msg in result.run_output.messages:
                         if hasattr(msg, 'tool_calls') and msg.tool_calls:
-                            tool_calls_made.extend(msg.tool_calls)
+                            tool_calls_made.extend(msg.tool_calls if isinstance(msg.tool_calls, list) else [msg.tool_calls])
+                    if tool_calls_made:
+                        logger.debug(f"[AGENT_COORD] Found tool calls in result.run_output.messages")
                 
+                # 3. Check result.tool_calls (direct attribute)
+                if not tool_calls_made and hasattr(result, 'tool_calls') and result.tool_calls:
+                    tool_calls_made = list(result.tool_calls) if not isinstance(result.tool_calls, list) else result.tool_calls
+                    logger.debug(f"[AGENT_COORD] Found tool calls in result.tool_calls")
+                
+                # Log comprehensive tool call details
                 if tool_calls_made:
-                    tool_names = [tc.get('name') if isinstance(tc, dict) else getattr(tc, 'name', str(tc)) for tc in tool_calls_made]
+                    tool_call_details = []
+                    for tc in tool_calls_made:
+                        if isinstance(tc, dict):
+                            name = tc.get('name', 'unknown')
+                            args = tc.get('args', {})
+                            tool_call_details.append(f"{name}({', '.join([f'{k}={v}' for k, v in args.items()])})")
+                        else:
+                            name = getattr(tc, 'name', str(tc))
+                            args = getattr(tc, 'args', {})
+                            tool_call_details.append(f"{name}({args})")
+                    
                     logger.info(
-                        f"[AGENT_COORD] ✅ Tool execution tracked: {len(tool_calls_made)} tool calls made | "
-                        f"Tools: {', '.join(tool_names)}"
+                        f"[AGENT_COORD] ✅ Tool calls detected: {len(tool_calls_made)} call(s) | "
+                        f"Details: {', '.join(tool_call_details)}"
                     )
                 else:
-                    logger.warning(
-                        f"[AGENT_COORD] ⚠️ No tool calls detected for email artifact agent {step.agent_id}. "
-                        f"Tools attached: {len(tools)} tools ({', '.join([t.__class__.__name__ for t in tools])}). "
+                    # Check if tools are required (tool_based execution)
+                    family_identity = widget_config.get("familyIdentity", {})
+                    execution_type = family_identity.get("executionType", "standard")
+                    tools_required = execution_type == "tool_based"
+                    
+                    tool_names = [t.__class__.__name__ for t in tools]
+                    warning_msg = (
+                        f"[AGENT_COORD] ⚠️ No tool calls detected for agent {step.agent_id}. "
+                        f"Tools attached: {len(tools)} tools ({', '.join(tool_names)}). "
                         f"Tool choice: 'auto'. Agent may have ignored tool execution instructions."
                     )
+                    
+                    if tools_required:
+                        logger.error(
+                            f"{warning_msg} "
+                            f"CRITICAL: Tools required for tool_based execution but no calls made!"
+                        )
+                        # Don't fail execution, but log critical error for debugging
+                    else:
+                        logger.warning(warning_msg)
             
             # Parse output manually (Agno auto-parsing is broken per PARSING_FIX_COMPLETE.md)
             from agno.utils.string import parse_response_model_str

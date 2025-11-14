@@ -40,13 +40,22 @@ def normalize_gmail_tokens(tokens: Dict[str, Any]) -> Dict[str, Any]:
         logger.info(f"Extracted 'token' subfield from Convex response")
     
     # Normalize Convex keys (camelCase) to expected snake_case
+    # CRITICAL: Convex stores scope as lowercase 'scope', but check both formats
     normalized_tokens = {
         'access_token': tokens.get('access_token') or tokens.get('accessToken'),
         'refresh_token': tokens.get('refresh_token') or tokens.get('refreshToken'),
         'expiry_date': tokens.get('expiry_date') or tokens.get('expiryDate'),
-        'scope': tokens.get('scope', ''),
+        'scope': tokens.get('scope') or tokens.get('Scope', ''),  # Check both lowercase and camelCase (Convex uses lowercase)
         'token_type': tokens.get('token_type') or tokens.get('tokenType', 'Bearer'),
     }
+    
+    # Log scope for debugging
+    scope_value = normalized_tokens.get('scope', '')
+    if scope_value:
+        logger.debug(f"Normalized scope from Convex: {len(scope_value.split()) if isinstance(scope_value, str) else len(scope_value)} scope(s)")
+    else:
+        logger.warning(f"⚠️  Scope is empty after normalization. Raw token keys: {list(tokens.keys())}")
+        logger.warning(f"Raw token scope value: {tokens.get('scope', 'NOT_FOUND')}")
     
     return normalized_tokens
 
@@ -105,6 +114,15 @@ async def get_validated_gmail_tokens(user_id: str) -> Tuple[Optional[Dict[str, A
         
         # Normalize tokens
         normalized_tokens = normalize_gmail_tokens(tokens)
+        
+        # Log scope information for debugging
+        scope_value = normalized_tokens.get("scope", "")
+        if scope_value:
+            scope_count = len(scope_value.split()) if isinstance(scope_value, str) else len(scope_value)
+            logger.info(f"Token has scope field: {scope_count} scope(s) (first 100 chars: {str(scope_value)[:100]})")
+        else:
+            logger.warning(f"⚠️  Token has NO scope field - this will cause 'invalid_scope' errors during refresh!")
+            logger.warning(f"Raw token keys from Convex: {list(tokens.keys())}")
         
         # Validate tokens
         is_valid, error_msg = validate_gmail_tokens(normalized_tokens)

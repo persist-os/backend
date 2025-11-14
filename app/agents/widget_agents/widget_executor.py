@@ -41,12 +41,12 @@ logger = logging.getLogger(__name__)
 
 def _auto_enrich_email_widget_config(widget_config: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Auto-enrich email widget configs with executionType and tools (Pattern 24).
+    Auto-enrich email widget configs with executionType (Pattern 24).
     
     Automatically detects email widgets and adds:
     - executionType: "tool_based" to familyIdentity
-    - tools: ["GmailTools"] to agent roster entries
     
+    Tools come from tool_info (initialized instances), not string references.
     This eliminates the need for manual Convex updates.
     """
     widget_type = widget_config.get("widget_type") or widget_config.get("widgetType", "").lower()
@@ -77,24 +77,7 @@ def _auto_enrich_email_widget_config(widget_config: Dict[str, Any]) -> Dict[str,
             f"to familyIdentity"
         )
     
-    # Auto-enrich: Add tools to agent roster entries
-    tools_added = False
-    for agent in agent_roster:
-        # Only add tools to agents that generate email artifacts
-        if agent.get("artifactType") == "email" and "tools" not in agent:
-            agent["tools"] = ["GmailTools"]
-            tools_added = True
-            logger.debug(
-                f"[WIDGET_EXEC] Auto-enriched agent {agent.get('agentId')}: "
-                f"Added tools=['GmailTools']"
-            )
-    
-    if tools_added:
-        widget_config["agentRoster"] = agent_roster
-        logger.info(
-            f"[WIDGET_EXEC] Auto-enriched email widget: Added tools=['GmailTools'] "
-            f"to {sum(1 for a in agent_roster if a.get('tools'))} agent(s) in roster"
-        )
+    # Note: Tools come from tool_info (initialized instances), not string references in roster
     
     return widget_config
 
@@ -105,7 +88,8 @@ async def execute_widget(
     user_id: str,
     project_id: str,
     conversation_id: str,  # REQUIRED: Chat always provides conversation_id
-    execution_prompt: Optional[str] = None
+    execution_prompt: Optional[str] = None,
+    tool_info: Optional[Dict[str, Any]] = None  # Tool info from orchestrator (eliminates duplicate detection)
 ) -> Dict[str, Any]:
     """
     Execute widget family with full family awareness and runtime discovery.
@@ -203,45 +187,112 @@ async def execute_widget(
         )
         
         # ====================================================================
-        # TOOL DETECTION: Detect system mentions and load tool configurations
+        # TOOL DETECTION: Use tool_info from orchestrator or detect if not provided
         # ====================================================================
         
-        tool_info = {
+        # Check for tool_info parameter first (from orchestrator)
+        if tool_info is None:
+            # No tool_info provided - initialize empty dict
+            tool_info = {
             "tools": [],
             "config": {},
             "mentioned_systems": []
-        }
-        try:
-            from app.agents.tools import get_tool_factory
-            tool_factory = get_tool_factory()
-            
-            if execution_prompt:
-                tool_result = await tool_factory.get_tools_for_conversation(
-                    conversation_text=execution_prompt,
-                    user_id=user_id
+            }
+        
+        # If tool_info provided but tools not initialized (from orchestrator metadata)
+        # Re-initialize tools using mentioned_systems (tools list not serializable)
+        if tool_info and tool_info.get("mentioned_systems") and not tool_info.get("tools"):
+            try:
+                from app.agents.tools import get_tool_factory
+                tool_factory = get_tool_factory()
+                
+                # Initialize tools for each mentioned system
+                tools = []
+                for system_name in tool_info.get("mentioned_systems", []):
+                    tool_instance = await tool_factory.initialize_tools_for_system(
+                        system_name=system_name,
+                        user_id=user_id
+                    )
+                    if tool_instance:
+                        tools.append(tool_instance)
+                
+                tool_info["tools"] = tools
+                logger.info(
+                    f"[WIDGET_EXEC] 🔧 Re-initialized {len(tools)} tools from orchestrator tool_info: "
+                    f"{tool_info.get('mentioned_systems', [])}"
                 )
                 
-                tool_info["tools"] = tool_result.get("tools", [])
-                tool_info["config"] = tool_result.get("config", {})
-                tool_info["mentioned_systems"] = tool_result.get("mentioned_systems", [])
-                
-                if tool_info["mentioned_systems"]:
-                    logger.info(
-                        f"[WIDGET_EXEC] 🔧 Detected {len(tool_info['mentioned_systems'])} "
-                        f"system mentions: {tool_info['mentioned_systems']}, "
-                        f"tools available: {len(tool_info['tools'])}"
+                # Fail fast if tools required but initialization failed
+                family_identity = widget_config.get("familyIdentity", {})
+                execution_type = family_identity.get("executionType", "standard")
+                if execution_type == "tool_based" and not tools:
+                    raise ValueError(
+                        f"[WIDGET_EXEC] CRITICAL: Tool-based execution requires tools but initialization failed. "
+                        f"Mentioned systems: {tool_info.get('mentioned_systems', [])}. "
+                        f"User may need to connect their account or check credentials."
                     )
+            except ValueError:
+                # Re-raise ValueError (fail fast)
+                raise
+            except Exception as e:
+                # Check if tools are required before graceful failure
+                family_identity = widget_config.get("familyIdentity", {})
+                execution_type = family_identity.get("executionType", "standard")
+                if execution_type == "tool_based":
+                    raise ValueError(
+                        f"[WIDGET_EXEC] CRITICAL: Tool-based execution requires tools but initialization failed: {e}. "
+                        f"Mentioned systems: {tool_info.get('mentioned_systems', [])}"
+                    ) from e
                 else:
-                    logger.debug(f"[WIDGET_EXEC] No system mentions detected in execution_prompt")
-            else:
-                logger.debug(f"[WIDGET_EXEC] No execution_prompt for tool detection")
+                    logger.warning(
+                        f"[WIDGET_EXEC] Failed to re-initialize tools from tool_info: {e}",
+                        exc_info=True
+                    )
+                    # Continue without tools - graceful failure for non-tool-based execution
+                    tool_info["tools"] = []
+        
+        # If no tool_info provided, detect tools from execution_prompt
+        elif not tool_info.get("mentioned_systems"):
+            try:
+                from app.agents.tools import get_tool_factory
+                tool_factory = get_tool_factory()
                 
-        except Exception as e:
-            logger.warning(
-                f"[WIDGET_EXEC] Failed to detect tools: {e}",
-                exc_info=True
-            )
-            # Continue without tools - graceful failure
+                if execution_prompt:
+                    tool_result = await tool_factory.get_tools_for_conversation(
+                        conversation_text=execution_prompt,
+                        user_id=user_id
+                    )
+                    
+                    tool_info["tools"] = tool_result.get("tools", [])
+                    tool_info["config"] = tool_result.get("config", {})
+                    tool_info["mentioned_systems"] = tool_result.get("mentioned_systems", [])
+                    
+                    if tool_info["mentioned_systems"]:
+                        logger.info(
+                            f"[WIDGET_EXEC] 🔧 Detected {len(tool_info['mentioned_systems'])} "
+                            f"system mentions: {tool_info['mentioned_systems']}, "
+                            f"tools available: {len(tool_info['tools'])}"
+                        )
+                    else:
+                        logger.debug(f"[WIDGET_EXEC] No system mentions detected in execution_prompt")
+                else:
+                    logger.debug(f"[WIDGET_EXEC] No execution_prompt for tool detection")
+                    
+            except Exception as e:
+                    # Check if tools are required before graceful failure
+                    family_identity = widget_config.get("familyIdentity", {})
+                    execution_type = family_identity.get("executionType", "standard")
+                    if execution_type == "tool_based":
+                        raise ValueError(
+                            f"[WIDGET_EXEC] CRITICAL: Tool-based execution requires tools but detection failed: {e}. "
+                            f"Widget cannot execute without tools."
+                        ) from e
+                    else:
+                        logger.warning(
+                        f"[WIDGET_EXEC] Failed to detect tools: {e}",
+                        exc_info=True
+                        )
+                        # Continue without tools - graceful failure for non-tool-based execution
         
         # ====================================================================
         # STEP 2: PREFLIGHT QUESTION GENERATION (proactive, no exceptions)

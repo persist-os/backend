@@ -8,7 +8,8 @@ Uses token_handler.py for token fetching and validation to avoid duplication.
 import os
 import logging
 from google.oauth2.credentials import Credentials
-from typing import Dict, Any
+from google.auth.exceptions import RefreshError
+from typing import Dict, Any, Set, Tuple
 
 from .token_handler import get_validated_gmail_tokens
 
@@ -23,6 +24,60 @@ GMAIL_SCOPES = [
     "https://www.googleapis.com/auth/gmail.send",
     "https://www.googleapis.com/auth/gmail.readonly"
 ]
+
+
+def _has_incompatible_scopes(token_scopes: Set[str]) -> bool:
+    """
+    Check if token contains scopes that are incompatible with current Gmail OAuth flow.
+    
+    Incompatible scopes include YouTube scopes that were granted in previous OAuth flows
+    but are not part of the current Gmail-only OAuth flow.
+    
+    Args:
+        token_scopes: Set of scope strings from stored token
+        
+    Returns:
+        True if token contains incompatible scopes (e.g., YouTube scopes)
+    """
+    youtube_scopes = {
+        "https://www.googleapis.com/auth/youtube.readonly",
+        "https://www.googleapis.com/auth/youtube.upload",
+        "https://www.googleapis.com/auth/youtube.force-ssl",
+        "https://www.googleapis.com/auth/youtube",
+    }
+    
+    # Check if token has any YouTube scopes
+    has_youtube = bool(token_scopes & youtube_scopes)
+    
+    if has_youtube:
+        logger.warning(f"Token contains incompatible YouTube scopes: {token_scopes & youtube_scopes}")
+        return True
+    
+    return False
+
+
+def _validate_scope_compatibility(token_scopes: Set[str]) -> Tuple[bool, str]:
+    """
+    Validate that token scopes are compatible with current Gmail OAuth requirements.
+    
+    Args:
+        token_scopes: Set of scope strings from stored token
+        
+    Returns:
+        Tuple of (is_compatible, error_message)
+    """
+    required_gmail_scopes = set(GMAIL_SCOPES)
+    
+    # Check if token has all required Gmail scopes
+    missing_scopes = required_gmail_scopes - token_scopes
+    if missing_scopes:
+        return False, f"Token missing required Gmail scopes: {missing_scopes}"
+    
+    # Check for incompatible scopes (e.g., YouTube)
+    if _has_incompatible_scopes(token_scopes):
+        return False, "Token contains incompatible scopes (e.g., YouTube) from previous OAuth grants. Please reconnect Gmail to refresh tokens."
+    
+    return True, ""
 
 
 def create_credentials_from_tokens(tokens: Dict[str, Any]) -> Credentials:
@@ -65,12 +120,26 @@ def create_credentials_from_tokens(tokens: Dict[str, Any]) -> Credentials:
             except (ValueError, AttributeError):
                 logger.warning(f"Could not parse expiry_date string: {expiry_date}")
     
-    # Use scopes from tokens if available, otherwise use default GMAIL_SCOPES
+    # CRITICAL: Use EXACT scopes from token (must match what token was granted with)
+    # Using different scopes will cause "invalid_scope" error during refresh
+    # DO NOT add scopes that weren't in the original token grant
     scopes = tokens.get("scope", "")
     if scopes:
         # Split space-separated scope string into list
         scopes_list = scopes.split() if isinstance(scopes, str) else scopes
+        scopes_set = set(scopes_list)
+        logger.info(f"Using scopes from token: {len(scopes_list)} scope(s)")
+        logger.debug(f"Token scopes: {scopes_list}")
+        
+        # Validate scope compatibility
+        is_compatible, error_msg = _validate_scope_compatibility(scopes_set)
+        if not is_compatible:
+            logger.error(f"Token scope incompatibility detected: {error_msg}")
+            logger.error(f"Token scopes: {scopes_list}")
+            logger.error("User must reconnect Gmail to refresh tokens with compatible scopes")
+            raise ValueError(f"Gmail token has incompatible scopes. {error_msg}")
     else:
+        logger.warning("No scopes in token, using default GMAIL_SCOPES (may cause invalid_scope error)")
         scopes_list = GMAIL_SCOPES
     
     # Create credentials object
@@ -97,6 +166,7 @@ async def get_gmail_credentials(user_id: str) -> Credentials:
     This is the main entry point for obtaining Gmail credentials. It:
     1. Fetches and validates tokens using token_handler
     2. Creates Google Credentials object
+    3. Validates scope compatibility to prevent refresh errors
     
     Args:
         user_id: The user's ID
@@ -105,7 +175,7 @@ async def get_gmail_credentials(user_id: str) -> Credentials:
         Google OAuth2 Credentials object
         
     Raises:
-        ValueError: If tokens are invalid or credentials cannot be created
+        ValueError: If tokens are invalid, credentials cannot be created, or scopes are incompatible
     """
     logger.info(f"Getting Gmail credentials for user {user_id}")
     
@@ -116,10 +186,14 @@ async def get_gmail_credentials(user_id: str) -> Credentials:
         raise ValueError(f"Cannot create credentials: {error_msg}")
     
     # Create and return credentials
+    # Scope validation happens inside create_credentials_from_tokens()
     try:
         credentials = create_credentials_from_tokens(tokens)
         logger.info(f"Successfully created credentials for user {user_id}")
         return credentials
+    except ValueError as ve:
+        # Re-raise ValueError (scope incompatibility) as-is
+        raise ve
     except Exception as e:
         logger.exception(f"Failed to create credentials for user {user_id}: {e}")
         raise ValueError(f"Error creating Gmail credentials: {e}")

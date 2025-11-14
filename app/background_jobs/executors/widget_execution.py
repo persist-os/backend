@@ -200,7 +200,17 @@ async def execute_widget_background(
         else:
             logger.warning(f"[WIDGET_EXEC] Failed to post working status: {working_result.error}")
         
-        # 2. Execute the widget (with proactive question support)
+        # 2. Extract tool_info from metadata if present (from orchestrator)
+        tool_info = None
+        if typed_payload.metadata and "tool_info" in typed_payload.metadata:
+            tool_info = typed_payload.metadata["tool_info"]
+            logger.info(
+                f"[WIDGET_EXEC] Found tool_info in metadata: "
+                f"mentioned_systems={tool_info.get('mentioned_systems', [])}, "
+                f"tools_available={tool_info.get('tools_available', False)}"
+            )
+        
+        # 3. Execute the widget (with proactive question support)
         try:
             execution_result = await execute_widget(
                 widget_id=typed_payload.widget_id,
@@ -208,7 +218,8 @@ async def execute_widget_background(
                 user_id=typed_payload.user_id,
                 project_id=typed_payload.project_id,
                 execution_prompt=typed_payload.execution_prompt,
-                conversation_id=typed_payload.conversation_id  # Pass conversation_id from payload
+                conversation_id=typed_payload.conversation_id,  # Pass conversation_id from payload
+                tool_info=tool_info  # Pass tool_info from orchestrator to eliminate duplicate detection
             )
             
         except NeedsUserInputException as e:
