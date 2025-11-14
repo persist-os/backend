@@ -79,6 +79,16 @@ class OrchestratorService:
         logger.info(f"[OrchestratorService] 🎯 START orchestration for project {project_id}")
         logger.debug(f"[OrchestratorService] Chat output length: {len(chat_output)} chars")
         
+        # Log user_input received
+        if user_input:
+            user_input_preview = user_input[:200] + "..." if len(user_input) > 200 else user_input
+            logger.info(
+                f"[OrchestratorService] 📝 Received user_input - "
+                f"length: {len(user_input)} chars, preview: '{user_input_preview}'"
+            )
+        else:
+            logger.debug(f"[OrchestratorService] ⚠️ No user_input provided")
+        
         # Extract feedback signals from user input and chat output
         feedback_signals = None
         if user_input:
@@ -295,6 +305,13 @@ class OrchestratorService:
             # Execute widget action programmatically (with exception handling)
             widget_action_result = None
             try:
+                # Log user_input being passed to widget methods
+                if user_input:
+                    logger.info(
+                        f"[OrchestratorService] 📤 Passing user_input to widget action '{decision.widget_action.action}' - "
+                        f"length: {len(user_input)} chars"
+                    )
+                
                 if decision.widget_action.action == "create":
                     widget_action_result = await self._create_widget_programmatically(
                         user_id=user_id,
@@ -303,7 +320,8 @@ class OrchestratorService:
                         widget_name=decision.widget_action.widget_name,
                         mission=decision.widget_action.mission,
                         capabilities=decision.widget_action.capabilities,
-                        orchestrator_vision=decision.analysis_summary  # Pass orchestrator's vision
+                        orchestrator_vision=decision.analysis_summary,  # Pass orchestrator's vision
+                        user_input=user_input  # Pass user input for execution_prompt
                     )
                 elif decision.widget_action.action == "update":
                     # Resolve widget name to ID programmatically using enriched context
@@ -588,7 +606,8 @@ Analyze this chat exchange and decide what widgets to create or trigger.
         widget_name: Optional[str],
         mission: Optional[str],
         capabilities: Optional[List[str]],
-        orchestrator_vision: Optional[str] = None
+        orchestrator_vision: Optional[str] = None,
+        user_input: Optional[str] = None
     ) -> Optional[str]:
         """Create widget programmatically using toolkit function.
         
@@ -600,6 +619,7 @@ Analyze this chat exchange and decide what widgets to create or trigger.
             capabilities: Widget capabilities list (optional)
             orchestrator_vision: Orchestrator's vision for the widget (optional)
             conversation_id: Conversation ID (REQUIRED - chat always provides it)
+            user_input: User's latest message (optional, used as execution_prompt)
         
         Returns:
             Optional[str]: Widget layout ID if successful, None otherwise
@@ -670,15 +690,34 @@ Analyze this chat exchange and decide what widgets to create or trigger.
                         from app.background_jobs.job_trigger import trigger_background_job
                         from dataclasses import asdict
                         
+                        # Use user_input if available, otherwise fallback to default message
+                        if user_input and user_input.strip():
+                            execution_prompt = user_input
+                            execution_prompt_source = "user_input"
+                            logger.info(
+                                f"[OrchestratorService] ✅ Using user_input as execution_prompt - "
+                                f"length: {len(user_input)} chars"
+                            )
+                        else:
+                            execution_prompt = "Automatic activation after creation"
+                            execution_prompt_source = "fallback"
+                            logger.info(
+                                f"[OrchestratorService] ⚠️ No user_input provided, using fallback execution_prompt: '{execution_prompt}'"
+                            )
+                        
                         # Trigger background execution with actual widget ID
                         payload = WidgetExecutionPayload(
                             widget_id=widget_id,
                             project_id=project_id,
                             user_id=user_id,
                             scheduled=False,
-                            execution_prompt="Automatic activation after creation",
+                            execution_prompt=execution_prompt,
                             conversation_id=conversation_id,  # Pass conversation_id from chat
-                            metadata={"trigger_source": "auto_activation", "layout_id": widgets_id}
+                            metadata={
+                                "trigger_source": "auto_activation",
+                                "layout_id": widgets_id,
+                                "execution_prompt_source": execution_prompt_source
+                            }
                         )
                         
                         job_id = await trigger_background_job(
@@ -745,6 +784,24 @@ Analyze this chat exchange and decide what widgets to create or trigger.
             
             logger.info(f"[OrchestratorService] 🔧 Triggering widget update: {widget_id}")
             
+            # Extract latest user message from conversation for execution_prompt
+            latest_user_message = await self._extract_latest_user_message(conversation_id, user_id)
+            
+            # Use latest user message if found, otherwise fallback to reason
+            if latest_user_message:
+                execution_prompt = latest_user_message
+                execution_prompt_source = "user_message"
+                logger.info(
+                    f"[OrchestratorService] ✅ Using latest user message as execution_prompt - "
+                    f"length: {len(latest_user_message)} chars"
+                )
+            else:
+                execution_prompt = f"Orchestrator trigger: {reason or 'Check for updates'}"
+                execution_prompt_source = "fallback"
+                logger.info(
+                    f"[OrchestratorService] ⚠️ No user message found, using fallback execution_prompt: '{execution_prompt}'"
+                )
+            
             # Create payload for widget execution
             from dataclasses import asdict
             
@@ -753,9 +810,13 @@ Analyze this chat exchange and decide what widgets to create or trigger.
                 project_id=project_id,
                 user_id=user_id,
                 scheduled=False,
-                execution_prompt=f"Orchestrator trigger: {reason or 'Check for updates'}",
+                execution_prompt=execution_prompt,
                 conversation_id=conversation_id,
-                metadata={"trigger_source": "orchestrator", "trigger_reason": reason}
+                metadata={
+                    "trigger_source": "orchestrator",
+                    "trigger_reason": reason,
+                    "execution_prompt_source": execution_prompt_source
+                }
             )
             
             # Enqueue background job
@@ -774,6 +835,88 @@ Analyze this chat exchange and decide what widgets to create or trigger.
                 
         except Exception as e:
             logger.error(f"[OrchestratorService] ❌ Exception triggering update: {e}", exc_info=True)
+            return None
+    
+    async def _extract_latest_user_message(
+        self,
+        conversation_id: str,
+        user_id: str
+    ) -> Optional[str]:
+        """
+        Extract the most recent user message from a conversation.
+        
+        Uses Pattern 6 (Toolkit Usage) - calls get_conversation_by_id from toolkit.
+        
+        Args:
+            conversation_id: Conversation ID to fetch
+            user_id: User ID for authentication
+            
+        Returns:
+            Optional[str]: Content of latest user message, or None if not found
+        """
+        try:
+            from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+            
+            logger.debug(
+                f"[OrchestratorService] 🔍 Extracting latest user message from conversation {conversation_id}"
+            )
+            
+            # Use Pattern 6: call toolkit function
+            conversation_response = await get_conversation_by_id(user_id, conversation_id)
+            
+            # Log conversation fetch result
+            if conversation_response.success and conversation_response.data:
+                logger.debug(
+                    f"[OrchestratorService] ✅ Conversation fetch successful - "
+                    f"conversation_id: {conversation_id}"
+                )
+            else:
+                logger.warning(
+                    f"[OrchestratorService] ⚠️ Failed to fetch conversation {conversation_id} - "
+                    f"error: {conversation_response.error}"
+                )
+                return None
+            
+            conversation = conversation_response.data
+            messages = conversation.get("messages", [])
+            
+            # Log message extraction result
+            if not messages:
+                logger.debug(
+                    f"[OrchestratorService] ⚠️ No messages found in conversation {conversation_id}"
+                )
+                return None
+            
+            logger.debug(
+                f"[OrchestratorService] 📨 Found {len(messages)} messages in conversation, "
+                f"searching for latest user message"
+            )
+            
+            # Find most recent user message (iterate backwards)
+            for message in reversed(messages):
+                role = message.get("role")
+                content = message.get("content", "")
+                
+                if role == "user" and content:
+                    content_preview = content[:200] + "..." if len(content) > 200 else content
+                    logger.info(
+                        f"[OrchestratorService] ✅ Found latest user message - "
+                        f"length: {len(content)} chars, preview: '{content_preview}'"
+                    )
+                    return content
+            
+            # Log message extraction result (not found)
+            logger.debug(
+                f"[OrchestratorService] ⚠️ No user message found in {len(messages)} messages - "
+                f"searched all messages, none had role='user' with content"
+            )
+            return None
+            
+        except Exception as e:
+            logger.error(
+                f"[OrchestratorService] ❌ Exception extracting latest user message: {e}",
+                exc_info=True
+            )
             return None
     
     def _resolve_widget_name_to_id(

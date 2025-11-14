@@ -336,6 +336,54 @@ async def get_conversation_by_id(user_id: str, conversation_id: str) -> ConvexRe
         return ConvexResponse(success=False, error=str(e))
 
 
+async def update_conversation_metadata(
+    user_id: str,
+    conversation_id: str,
+    metadata: Dict[str, Any]
+) -> ConvexResponse[bool]:
+    """
+    Update conversation metadata fields atomically.
+    
+    Uses Pattern 2: Backend-to-Convex Bridge.
+    Updates optional metadata fields like awaitingInitialContext.
+    
+    Args:
+        user_id (str): The ID of the user who owns the conversation
+        conversation_id (str): The ID of the conversation to update
+        metadata (Dict[str, Any]): Metadata fields to update (e.g., {"awaitingInitialContext": True})
+        
+    Returns:
+        ConvexResponse[bool]: Success status
+    """
+    try:
+        user_hash = sanitize_user_id_for_log(user_id)
+        logger.info(f"[update_conversation_metadata] Updating metadata for conversation {conversation_id} for user {user_hash}")
+        
+        # Use Pattern 2: Call Convex HTTP endpoint
+        result = await call_convex_api(
+            path="api/chat/conversation/updateMetadata",
+            method="POST",
+            args={
+                "userId": user_id,
+                "conversationId": conversation_id,
+                "metadata": metadata
+            }
+        )
+        
+        # Handle response
+        unwrapped = unwrap_convex_response(result, context="update_conversation_metadata")
+        if unwrapped.success:
+            logger.info(f"[update_conversation_metadata] Successfully updated conversation metadata")
+            return ConvexResponse(success=True, data=True)
+        
+        logger.error(f"[update_conversation_metadata] Failed to update metadata: {unwrapped.error}")
+        return ConvexResponse(success=False, error=unwrapped.error or "Failed to update conversation metadata")
+        
+    except Exception as e:
+        logger.error(f"[update_conversation_metadata] Exception: {str(e)}", exc_info=True)
+        return ConvexResponse(success=False, error=str(e))
+
+
 async def get_user_conversations(user_id: str, limit: Optional[int] = None) -> ConvexResponse[List[Dict[str, Any]]]:
     """
     Fetch conversations for a specific user from Convex.
