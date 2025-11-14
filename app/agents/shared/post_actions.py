@@ -812,6 +812,188 @@ class OrchestratorAnalysisAction(PostAction):
                 )
                 return
             
+            # EARLY MESSAGE GATE CHECK - intercept initial messages and ask questions
+            if conversation_id:
+                try:
+                    from app.convex_toolkit.api.chat_convex import get_conversation_by_id, update_conversation_metadata
+                    
+                    # Get conversation to check messageCount and awaitingInitialContext
+                    conversation_result = await get_conversation_by_id(user_id, conversation_id)
+                    
+                    if conversation_result.success and conversation_result.data:
+                        conversation = conversation_result.data
+                        message_count = conversation.get("messageCount", 0)
+                        awaiting_initial_context = conversation.get("awaitingInitialContext", False)
+                        
+                        # Check if resuming from pause (awaitingInitialContext = true)
+                        if awaiting_initial_context:
+                            logger.info(
+                                f"[OrchestratorAction] 🔄 RESUMING from context pause - "
+                                f"extracting insights from user answer"
+                            )
+                            
+                            # Extract insights from user's answer via fingerprint updater
+                            from app.agents.project_fingerprint.fingerprint_updater_agent import FingerprintUpdaterAgent
+                            fingerprint_updater = FingerprintUpdaterAgent()
+                            
+                            user_input = context.get("user_message", "")
+                            if user_input:
+                                update_success = await fingerprint_updater.update_or_create_fingerprint(
+                                    project_id=project_id,
+                                    user_id=user_id,
+                                    user_message=user_input,
+                                    session_id=conversation_id
+                                )
+                                if update_success:
+                                    logger.info(f"[OrchestratorAction] ✅ Fingerprint updated with insights")
+                                else:
+                                    logger.warning(f"[OrchestratorAction] ⚠️ Fingerprint update failed")
+                            
+                            # Clear awaitingInitialContext flag
+                            await update_conversation_metadata(
+                                user_id=user_id,
+                                conversation_id=conversation_id,
+                                metadata={"awaitingInitialContext": False}
+                            )
+                            logger.info(f"[OrchestratorAction] ✅ Cleared awaitingInitialContext flag")
+                            
+                            # Continue to orchestrator (existing flow below)
+                        
+                        # Check if early message (messageCount < 3)
+                        elif message_count < 3:
+                            logger.info(
+                                f"[OrchestratorAction] 🚪 EARLY MESSAGE GATE - "
+                                f"messageCount={message_count} < 3, generating context question"
+                            )
+                            
+                            # Extract first user message from conversation.messages
+                            messages = conversation.get("messages", [])
+                            logger.debug(
+                                f"[OrchestratorAction] 📨 Conversation has {len(messages)} messages, "
+                                f"extracting first user message"
+                            )
+                            
+                            first_user_message = None
+                            for idx, msg in enumerate(messages):
+                                msg_role = msg.get("role")
+                                logger.debug(
+                                    f"[OrchestratorAction] Message {idx}: role={msg_role}, "
+                                    f"content_preview={msg.get('content', '')[:50] if msg.get('content') else 'None'}"
+                                )
+                                if msg_role == "user":
+                                    first_user_message = msg.get("content", "")
+                                    logger.info(
+                                        f"[OrchestratorAction] ✅ Found first user message: "
+                                        f"'{first_user_message[:100]}'"
+                                    )
+                                    break
+                            
+                            if not first_user_message:
+                                # Fallback: use current user input if available
+                                first_user_message = context.get("user_message", "")
+                                logger.info(
+                                    f"[OrchestratorAction] ⚠️ No user message in conversation.messages, "
+                                    f"using context user_message: '{first_user_message[:100] if first_user_message else 'None'}'"
+                                )
+                            
+                            if first_user_message:
+                                logger.info(
+                                    f"[OrchestratorAction] 📝 Proceeding with first_user_message: "
+                                    f"'{first_user_message[:150]}'"
+                                )
+                                # Get chat output
+                                chat_output = run_output.content if hasattr(run_output, 'content') else str(run_output)
+                                
+                                # Generate question from first user message
+                                from app.agents.widget_agents.preflight_question_generator import (
+                                    generate_preflight_questions,
+                                    post_preflight_questions
+                                )
+                                
+                                # Create minimal widget_config for early context question generation
+                                # Include first_user_message in mission to give agent context
+                                mission_text = f"Gathering initial context based on user's request: {first_user_message[:200]}"
+                                minimal_widget_config = {
+                                    "_id": "early_context_gate",
+                                    "familyIdentity": {
+                                        "familyName": "Context Acquisition",
+                                        "mission": mission_text
+                                    },
+                                    "conversation_id": conversation_id
+                                }
+                                
+                                try:
+                                    logger.info(
+                                        f"[OrchestratorAction] 🎯 Calling generate_preflight_questions with: "
+                                        f"widget_id={minimal_widget_config.get('_id')}, "
+                                        f"mission={minimal_widget_config.get('familyIdentity', {}).get('mission', '')[:100]}, "
+                                        f"first_user_message_length={len(first_user_message) if first_user_message else 0}, "
+                                        f"chat_output_length={len(chat_output) if chat_output else 0}"
+                                    )
+                                    
+                                    questions = await generate_preflight_questions(
+                                        widget_config=minimal_widget_config,
+                                        existing_artifacts=[],
+                                        sibling_families=[],
+                                        project_id=project_id,
+                                        user_id=user_id,
+                                        execution_prompt=chat_output,
+                                        first_user_message=first_user_message
+                                    )
+                                    
+                                    logger.info(
+                                        f"[OrchestratorAction] ✅ generate_preflight_questions returned: "
+                                        f"questions_count={len(questions.questions) if questions.questions else 0}"
+                                    )
+                                    
+                                    # Post questions to conversation
+                                    await post_preflight_questions(
+                                        project_id=project_id,
+                                        user_id=user_id,
+                                        widget_id="early_context_gate",
+                                        family_name="Context Acquisition",
+                                        questions=questions,
+                                        conversation_id=conversation_id
+                                    )
+                                    
+                                    # Set awaitingInitialContext = true
+                                    await update_conversation_metadata(
+                                        user_id=user_id,
+                                        conversation_id=conversation_id,
+                                        metadata={"awaitingInitialContext": True}
+                                    )
+                                    
+                                    logger.info(
+                                        f"[OrchestratorAction] ✅ Early message gate: "
+                                        f"question posted, orchestrator paused"
+                                    )
+                                    
+                                    # Skip orchestrator - return early
+                                    return
+                                    
+                                except Exception as e:
+                                    logger.error(
+                                        f"[OrchestratorAction] ❌ Failed to generate/post questions: {e}",
+                                        exc_info=True
+                                    )
+                                    # Continue to orchestrator on error (fail gracefully)
+                            else:
+                                logger.warning(
+                                    f"[OrchestratorAction] ⚠️ No first user message found, "
+                                    f"skipping early gate check"
+                                )
+                    else:
+                        logger.warning(
+                            f"[OrchestratorAction] ⚠️ Failed to get conversation for gate check: "
+                            f"{conversation_result.error if hasattr(conversation_result, 'error') else 'Unknown error'}"
+                        )
+                except Exception as e:
+                    logger.error(
+                        f"[OrchestratorAction] ❌ Exception in early message gate check: {e}",
+                        exc_info=True
+                    )
+                    # Continue to orchestrator on error (fail gracefully)
+            
             # INTELLIGENT TRIGGER CHECK - prevent orchestrator spam
             logger.info(f"[OrchestratorAction] 🔍 Checking intelligent trigger...")
             
@@ -858,6 +1040,16 @@ class OrchestratorAnalysisAction(PostAction):
             
             # Get user input for feedback extraction
             user_input = context.get("user_message", "")
+            
+            # Log user_input value when passed to orchestrator
+            if user_input:
+                user_input_preview = user_input[:200] + "..." if len(user_input) > 200 else user_input
+                logger.info(
+                    f"[OrchestratorAction] 📤 Passing user_input to orchestrator - "
+                    f"length: {len(user_input)} chars, preview: '{user_input_preview}'"
+                )
+            else:
+                logger.debug(f"[OrchestratorAction] ⚠️ No user_input available (user_message is None/empty)")
             
             # Get IDs from context - these MUST be set by PersistConversationAction
             # PersistConversationAction should extract them from project when available
@@ -912,6 +1104,13 @@ class OrchestratorAnalysisAction(PostAction):
             except Exception as e:
                 logger.error(f"[OrchestratorAction] ❌ Failed to get orchestrator service: {e}", exc_info=True)
                 return  # Silent failure - don't block chat
+            
+            # Log context flow summary
+            logger.info(
+                f"[OrchestratorAction] 🔄 Context flow: chat → orchestrator → widget execution - "
+                f"user_input_length: {len(user_input) if user_input else 0}, "
+                f"chat_output_length: {len(chat_output) if chat_output else 0}"
+            )
             
             logger.info(
                 f"[OrchestratorAction] 📬 Orchestrator returned A2A note - "

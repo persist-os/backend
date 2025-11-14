@@ -214,6 +214,12 @@ class PromptQueryService:
         # Priority: agent_type > widget_id > operation
         folder_name = agent_type or widget_id or operation
         
+        logger.warning(
+            f"[PromptQuery] 🔍 Loading agent-specific prompts - "
+            f"agent_type: {agent_type}, widget_id: {widget_id}, operation: {operation}, "
+            f"selected folder: {folder_name}"
+        )
+        
         if not folder_name:
             logger.debug("[PromptQuery] No agent_type/widget_id/operation provided, returning platform blocks only")
             return blocks
@@ -946,8 +952,35 @@ class PromptQueryService:
         # Use simple double newlines for clean section separation
         complete_prompt = "\n\n".join(sections)
         
+        # Log template variables before substitution
+        if context_vars.get('first_user_message'):
+            logger.warning(
+                f"[PromptQuery] 🔍 Template vars before substitution - "
+                f"first_user_message: '{context_vars.get('first_user_message', '')[:100]}', "
+                f"has_placeholder: {bool('{{first_user_message}}' in complete_prompt or '{first_user_message}' in complete_prompt)}"
+            )
+        
         # Substitute context variables
         complete_prompt = self._substitute_variables(complete_prompt, context_vars)
+        
+        # Log after substitution to verify first_user_message was replaced
+        if context_vars.get('first_user_message'):
+            first_msg = context_vars.get('first_user_message', '')
+            if first_msg[:50] in complete_prompt:
+                logger.warning(
+                    f"[PromptQuery] ✅ first_user_message was substituted in prompt - "
+                    f"found: '{first_msg[:50]}'"
+                )
+            elif '{{first_user_message}}' in complete_prompt or '{first_user_message}' in complete_prompt:
+                logger.error(
+                    f"[PromptQuery] ❌ first_user_message variable NOT substituted - "
+                    f"placeholder still in prompt! Variable: '{first_msg[:100]}'"
+                )
+            else:
+                logger.warning(
+                    f"[PromptQuery] ⚠️ Cannot verify first_user_message substitution - "
+                    f"checking prompt content... Variable: '{first_msg[:100]}'"
+                )
         
         # Sanitize for provider-specific content filters (if provider specified)
         if provider:
