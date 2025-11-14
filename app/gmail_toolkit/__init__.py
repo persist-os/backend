@@ -1,5 +1,5 @@
 """
-Gmail Toolkit - Email sending and authentication for HeyContent.
+Gmail Toolkit - Email sending and authentication for HeyContext.
 
 This package provides Gmail functionality for artifact integration:
 - email_sender: Email sending functionality

@@ -25,7 +25,6 @@ CORS_ALLOWED_ORIGINS = [
     "backend.hicontent.co",
     
     # Frontend Domains (Production)
-    "https://www.heycontent.co", "http://www.heycontent.co",
     "https://www.heycontext.co", "http://www.heycontext.co",
     "https://heycontext.co", "http://heycontext.co",
     

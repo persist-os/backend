@@ -4,7 +4,9 @@ from dotenv import load_dotenv
 # Stripe configuration
 STRIPE_API_KEY = os.getenv("STRIPE_API_KEY")
 
-# Resend configuratio
+# Resend configuration
+RESEND_API_KEY = os.getenv("RESEND_API_KEY")
+
 # Groq configuration
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
@@ -37,10 +39,11 @@ def set_up():
     # Load .env and override any exported env vars (source of truth = .env)
     load_dotenv(override=True)
 
-    global STRIPE_API_KEY, GROQ_API_KEY, GOOGLE_API_KEY, GOOGLE_EMBEDDING_URL
+    global STRIPE_API_KEY, RESEND_API_KEY, GROQ_API_KEY, GOOGLE_API_KEY, GOOGLE_EMBEDDING_URL
     # Azure configuration (loaded from .env, not relying on exported env)
     global AZURE_API_KEY, AZURE_ENDPOINT, AZURE_API_VERSION
     STRIPE_API_KEY = os.getenv("STRIPE_API_KEY")
+    RESEND_API_KEY = os.getenv("RESEND_API_KEY")
     GROQ_API_KEY = os.getenv("GROQ_API_KEY")
     
     GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")

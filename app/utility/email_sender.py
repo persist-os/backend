@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 # Default sender email
-DEFAULT_FROM_EMAIL = "hello@heycontent.co"
+DEFAULT_FROM_EMAIL = "hello@heycontext.co"
 
 class EmailSender:
     """
@@ -52,7 +52,7 @@ class EmailSender:
             to: List of recipient email addresses
             subject: Email subject line
             content: Plain text content of the email
-            from_email: Sender email address (defaults to hello@heycontent.com)
+            from_email: Sender email address (defaults to hello@heycontext.co)
             html_content: Optional HTML version of the email content
             reply_to: Optional reply-to email address
             cc: Optional list of CC recipients
@@ -96,25 +96,68 @@ class EmailSender:
             logger.info(f"Sending email to {len(to)} recipients: {subject}")
             logger.debug(f"Email params: {email_params}")
             
-            # Send email using Resend (run in thread since resend is synchronous)
-            loop = asyncio.get_event_loop()
-            response = await loop.run_in_executor(
-                None,
-                lambda: resend.Emails.send(email_params)
-            )
-            
-            logger.info(f"Email sent successfully. ID: {response.get('id', 'unknown')}")
-            
-            return {
-                "success": True,
-                "message": "Email sent successfully",
-                "data": {
-                    "id": response.get("id"),
-                    "recipients": to,
-                    "subject": subject,
-                    "from": from_email
+            # Use batch send if multiple recipients (more efficient and avoids rate limits)
+            if len(to) > 1:
+                # Prepare batch emails (one per recipient for proper tracking)
+                batch_emails = []
+                for recipient in to:
+                    batch_email = {
+                        "from": from_email,
+                        "to": [recipient],  # Single recipient per email in batch
+                        "subject": subject,
+                        "text": content
+                    }
+                    if html_content:
+                        batch_email["html"] = html_content
+                    if reply_to:
+                        batch_email["reply_to"] = reply_to
+                    if cc:
+                        batch_email["cc"] = cc
+                    if bcc:
+                        batch_email["bcc"] = bcc
+                    batch_emails.append(batch_email)
+                
+                # Send batch using Resend (run in thread since resend is synchronous)
+                loop = asyncio.get_event_loop()
+                response = await loop.run_in_executor(
+                    None,
+                    lambda: resend.Batch.send(batch_emails)
+                )
+                
+                # Batch response has data array with IDs
+                email_ids = [item.get("id") for item in response.get("data", [])] if response.get("data") else []
+                logger.info(f"Batch email sent successfully. {len(email_ids)} emails sent. IDs: {email_ids}")
+                
+                return {
+                    "success": True,
+                    "message": "Batch email sent successfully",
+                    "data": {
+                        "ids": email_ids,
+                        "recipients": to,
+                        "subject": subject,
+                        "from": from_email
+                    }
                 }
-            }
+            else:
+                # Single recipient - use regular send
+                loop = asyncio.get_event_loop()
+                response = await loop.run_in_executor(
+                    None,
+                    lambda: resend.Emails.send(email_params)
+                )
+                
+                logger.info(f"Email sent successfully. ID: {response.get('id', 'unknown')}")
+                
+                return {
+                    "success": True,
+                    "message": "Email sent successfully",
+                    "data": {
+                        "id": response.get("id"),
+                        "recipients": to,
+                        "subject": subject,
+                        "from": from_email
+                    }
+                }
             
         except ValueError as ve:
             logger.error(f"Email validation error: {ve}")
@@ -146,7 +189,7 @@ class EmailSender:
             to: Recipient email address
             subject: Email subject line
             content: Plain text content of the email
-            from_email: Sender email address (defaults to hello@heycontent.com)
+            from_email: Sender email address (defaults to hello@heycontext.co)
             
         Returns:
             Dict containing success status and response data or error message
@@ -174,7 +217,7 @@ class EmailSender:
             subject: Email subject line
             html_content: HTML content of the email
             text_content: Optional plain text fallback content
-            from_email: Sender email address (defaults to hello@heycontent.co)
+            from_email: Sender email address (defaults to hello@heycontext.co)
             
         Returns:
             Dict containing success status and response data or error message
@@ -222,7 +265,7 @@ async def send_email(
         to: List of recipient email addresses
         subject: Email subject line
         content: Plain text content of the email
-        from_email: Sender email address (defaults to hello@heycontent.com)
+        from_email: Sender email address (defaults to hello@heycontext.co)
         html_content: Optional HTML version of the email content
         
     Returns:
@@ -250,7 +293,7 @@ async def send_simple_email(
         to: Recipient email address
         subject: Email subject line
         content: Plain text content of the email
-        from_email: Sender email address (defaults to hello@heycontent.com)
+        from_email: Sender email address (defaults to hello@heycontext.co)
         
     Returns:
         Dict containing success status and response data or error message
@@ -278,7 +321,7 @@ async def send_html_email(
         subject: Email subject line
         html_content: HTML content of the email
         text_content: Optional plain text fallback content
-        from_email: Sender email address (defaults to hello@heycontent.com)
+        from_email: Sender email address (defaults to hello@heycontext.co)
         
     Returns:
         Dict containing success status and response data or error message

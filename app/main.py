@@ -14,6 +14,7 @@ from fastapi import Request, Depends, HTTPException, status
 
 from app.routes import chat, smart_note, api_keys, ambient_insights, feedback, markdown
 from app.routes import smart_notes_inline, user
+from app.routes import admin_emails
 from app.routes.text_refinement import router as text_refinement_router
 from app.routes.file_upload import router as file_upload_router
 from app.routes.embeddings import router as embeddings_router
@@ -601,5 +602,8 @@ from app.routes.gmail import router as gmail_router
 from app.routes.gmail_oauth_callback import router as gmail_oauth_callback_router
 from app.routes.email_artifacts import router as email_artifacts_router
 app.include_router(gmail_router, tags=["Gmail"])
+
+# Admin email routes
+app.include_router(admin_emails.router, prefix="/api/v1", tags=["Admin Emails"])
 app.include_router(gmail_oauth_callback_router, tags=["Gmail"])
 app.include_router(email_artifacts_router, tags=["Email Artifacts"])
