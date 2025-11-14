@@ -10,7 +10,7 @@ from typing import Dict, Any, Optional, Union
 import pendulum
 from pendulum import DateTime
 
-from app.utility.email_sender import send_email
+from app.services.email_service import get_email_service
 from app.convex_toolkit.api.stripe_convex_usage import log_usage_event
 from app.agents.email_campaigns.email_agent import email_campaign_agent
 # User persona fetching removed - persona_data can be provided directly or will be empty
@@ -24,6 +24,7 @@ class EmailCampaignSender:
     
     def __init__(self):
         self.logger = logging.getLogger(__name__)
+        self.email_service = get_email_service()
         
     def _get_user_time_processor(self, user_timezone: Optional[str] = None) -> GmailTimeProcessor:
         """Get a time processor with optional user timezone."""
@@ -98,17 +99,6 @@ class EmailCampaignSender:
         try:
             self.logger.info(f"[WELCOME_EMAIL] Starting welcome email generation for user {user_id} ({user_email})")
             
-            # Check if user has unsubscribed from emails
-            user_data = await get_user_by_email(user_email)
-            if user_data and user_data.get('emailUnsubscribed'):
-                self.logger.info(f"[WELCOME_EMAIL] User {user_email} has unsubscribed from emails, skipping send")
-                return {
-                    "success": False,
-                    "message": "User has unsubscribed from emails",
-                    "user_id": user_id,
-                    "email_type": "welcome_email"
-                }
-            
             # Generate personalized email content using AI
             self.logger.info(f"[WELCOME_EMAIL] Calling AI agent to generate email content for {user_name}")
             email_content = email_campaign_agent.generate_welcome_email(
@@ -124,15 +114,26 @@ class EmailCampaignSender:
             html_content = email_content.html_content
             text_content = email_content.text_content
             
-            # Send the email
+            # Send the email using unified service (automatically filters unsubscribed users)
             self.logger.info(f"[WELCOME_EMAIL] Sending email to {user_email} with subject: {subject}")
-            result = await send_email(
+            result = await self.email_service.send_email(
                 to=[user_email],
                 subject=subject,
                 content=text_content,
                 html_content=html_content,
-                from_email="hello@heycontent.co"
+                from_email="hello@heycontext.co",
+                sender_user_id=user_id,
+                track=True
             )
+            
+            # Check if email was filtered (user unsubscribed)
+            if result.get("filtered_recipients", 0) > 0:
+                self.logger.info(f"[WELCOME_EMAIL] User {user_email} has unsubscribed from emails, skipping send")
+                return {
+                    "success": False,
+                    "message": "User has unsubscribed from emails",
+                    "user_id": user_id
+                }
             
             self.logger.info(f"[WELCOME_EMAIL] Email send result: {result.get('success', False)}")
             
@@ -151,16 +152,14 @@ class EmailCampaignSender:
                     "success": True,
                     "message": "Welcome email sent successfully",
                     "email_id": result.get("data", {}).get("id"),
-                    "user_id": user_id,
-                    "email_type": "welcome_email"
+                    "user_id": user_id
                 }
             else:
                 self.logger.error(f"Failed to send welcome email to {user_email}: {result.get('message')}")
                 return {
                     "success": False,
                     "error": result.get("message", "Failed to send welcome email"),
-                    "user_id": user_id,
-                    "email_type": "welcome_email"
+                    "user_id": user_id
                 }
                 
         except Exception as e:
@@ -178,8 +177,7 @@ class EmailCampaignSender:
             return {
                 "success": False,
                 "error": f"Failed to send welcome email: {str(e)}",
-                "user_id": user_id,
-                "email_type": "welcome_email"
+                "user_id": user_id
             }
     
     async def send_persona_welcome_email(
@@ -204,17 +202,6 @@ class EmailCampaignSender:
         try:
             self.logger.info(f"[PERSONA_EMAIL] Starting persona welcome email generation for user {user_id} ({user_email})")
             
-            # Check if user has unsubscribed from emails
-            user_data = await get_user_by_email(user_email)
-            if user_data and user_data.get('emailUnsubscribed'):
-                self.logger.info(f"[PERSONA_EMAIL] User {user_email} has unsubscribed from emails, skipping send")
-                return {
-                    "success": False,
-                    "message": "User has unsubscribed from emails",
-                    "user_id": user_id,
-                    "email_type": "persona_welcome_email"
-                }
-            
             # Persona data must be provided directly - no automatic fetching
             if not persona_data:
                 self.logger.info(f"[PERSONA_EMAIL] No persona data provided for user {user_id}, using empty dict")
@@ -238,15 +225,26 @@ class EmailCampaignSender:
             html_content = email_content.html_content
             text_content = email_content.text_content
             
-            # Send the email
+            # Send the email using unified service (automatically filters unsubscribed users)
             self.logger.info(f"[PERSONA_EMAIL] Sending email to {user_email} with subject: {subject}")
-            result = await send_email(
+            result = await self.email_service.send_email(
                 to=[user_email],
                 subject=subject,
                 content=text_content,
                 html_content=html_content,
-                from_email="hello@heycontent.co"
+                from_email="hello@heycontext.co",
+                sender_user_id=user_id,
+                track=True
             )
+            
+            # Check if email was filtered (user unsubscribed)
+            if result.get("filtered_recipients", 0) > 0:
+                self.logger.info(f"[PERSONA_EMAIL] User {user_email} has unsubscribed from emails, skipping send")
+                return {
+                    "success": False,
+                    "message": "User has unsubscribed from emails",
+                    "user_id": user_id
+                }
             
             self.logger.info(f"[PERSONA_EMAIL] Email send result: {result.get('success', False)}")
             
@@ -267,7 +265,6 @@ class EmailCampaignSender:
                     "message": "Persona welcome email sent successfully",
                     "email_id": result.get("data", {}).get("id"),
                     "user_id": user_id,
-                    "email_type": "persona_welcome_email",
                     "persona_name": persona_data.get("current_name")
                 }
             else:
@@ -275,8 +272,7 @@ class EmailCampaignSender:
                 return {
                     "success": False,
                     "error": result.get("message", "Failed to send persona welcome email"),
-                    "user_id": user_id,
-                    "email_type": "persona_welcome_email"
+                    "user_id": user_id
                 }
                 
         except Exception as e:
@@ -294,8 +290,7 @@ class EmailCampaignSender:
             return {
                 "success": False,
                 "error": f"Failed to send persona welcome email: {str(e)}",
-                "user_id": user_id,
-                "email_type": "persona_welcome_email"
+                "user_id": user_id
             }
     
     async def _track_email_event(

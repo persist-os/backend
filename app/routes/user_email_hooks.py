@@ -1,5 +1,5 @@
 """
-User email hooks for HeyContent.
+User email hooks for HeyContext.
 Hooks into user creation and persona creation flows to automatically send welcome emails.
 """
 

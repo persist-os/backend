@@ -271,7 +271,7 @@ async def send_to_discord_with_files(feedback_data: dict, webhook_url: str):
     data.add_field('payload_json', json.dumps({
         "embeds": [embed],
         "username": "HeyContent Feedback Bot",
-        "avatar_url": "https://heycontent.com/favicon.ico"
+        "avatar_url": "https://heycontext.co/favicon.ico"
     }))
     
     # Add files to the form data
@@ -421,7 +421,7 @@ async def send_to_discord(feedback_data: dict, webhook_url: str):
     payload = {
         "embeds": [embed],
         "username": "HeyContent Feedback Bot",
-        "avatar_url": "https://heycontent.com/favicon.ico"  # Replace with your logo URL
+        "avatar_url": "https://heycontext.co/favicon.ico"  # Replace with your logo URL
     }
     
     async with aiohttp.ClientSession() as session:
