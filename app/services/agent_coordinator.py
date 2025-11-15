@@ -169,9 +169,71 @@ class AgentCoordinator:
                         f"[AGENT_COORD] Agent {step.agent_id} receiving input from {step.input_from}"
                     )
                 
+                # ====================================================================
+                # EMAIL CONTEXT: Load email context if email_fetcher is a dependency (Phase 2)
+                # ====================================================================
+                # Pattern: Pattern 6 (Toolkit Usage) - use email context storage
+                email_context = None
+                if "email_fetcher" in step.dependencies:
+                    try:
+                        from app.services.email_context_storage import get_email_context_storage
+                        storage = get_email_context_storage()
+                        
+                        email_context = storage.get_email_context(
+                            user_id=user_id,
+                            conversation_id=conversation_id
+                        )
+                        
+                        if email_context:
+                            logger.info(
+                                f"[AGENT_COORD] ✅ Loaded email context for {step.agent_id} - "
+                                f"{email_context.get('email_count', 0)} email(s)"
+                            )
+                            
+                            # Merge email context into agent_input (if exists) or create new dict
+                            if agent_input is None:
+                                agent_input = {}
+                            
+                            # Add email context to agent_input for artifact generation
+                            if isinstance(agent_input, dict):
+                                agent_input["email_context"] = {
+                                    "emails": email_context.get("emails", []),
+                                    "tool_calls_made": email_context.get("tool_calls_made", []),
+                                    "metadata": email_context.get("metadata", {}),
+                                    "email_count": email_context.get("email_count", 0)
+                                }
+                            else:
+                                # If agent_input is not a dict, wrap it
+                                agent_input = {
+                                    "input": agent_input,
+                                    "email_context": {
+                                        "emails": email_context.get("emails", []),
+                                        "tool_calls_made": email_context.get("tool_calls_made", []),
+                                        "metadata": email_context.get("metadata", {}),
+                                        "email_count": email_context.get("email_count", 0)
+                                    }
+                                }
+                        else:
+                            logger.warning(
+                                f"[AGENT_COORD] ⚠️ Email fetcher dependency but no email context found "
+                                f"for {step.agent_id} - continuing without email context"
+                            )
+                            
+                    except Exception as e:
+                        logger.warning(
+                            f"[AGENT_COORD] Failed to load email context for {step.agent_id}: {e} - "
+                            f"continuing without email context",
+                            exc_info=True
+                        )
+                        # Continue without email context - graceful failure
+                
                 # Collect artifact IDs from dependencies
                 dependency_artifact_ids = []
                 for dep_key in step.dependencies:
+                    # Skip email_fetcher (virtual agent - no artifact)
+                    if dep_key == "email_fetcher":
+                        continue
+                    
                     if dep_key in agent_outputs:
                         dep_output = agent_outputs[dep_key]
                         # Check if dependency produced an artifact
@@ -470,48 +532,8 @@ class AgentCoordinator:
             prompt_parts.append(f"\n**Execution Context:**")
             prompt_parts.append(execution_prompt)
         
-        # 🔧 CRITICAL: Add explicit tool usage instructions when tools are available
-        # The prompt system may not load email_tools.txt for widget_agent_* types, so we add instructions here
-        if tool_info and tool_info.get("tools") and len(tool_info.get("tools", [])) > 0:
-            tools = tool_info.get("tools", [])
-            mentioned_systems = tool_info.get("mentioned_systems", [])
-            
-            prompt_parts.append(f"\n**🚨 MANDATORY: AVAILABLE TOOLS - YOU MUST USE THEM**")
-            prompt_parts.append(f"\n**CRITICAL REQUIREMENT:** You have {len(tools)} tool(s) attached to this agent for system(s): {', '.join(mentioned_systems)}. You MUST call these tools BEFORE generating any artifact with placeholder values.")
-            
-            # Add Gmail-specific instructions if Gmail tools are available
-            if "gmail" in mentioned_systems:
-                gmail_tool = next((t for t in tools if hasattr(t, 'get_latest_emails')), None)
-                if gmail_tool:
-                    prompt_parts.append(f"\n**AVAILABLE GMAIL TOOLS:**")
-                    prompt_parts.append(f"- get_latest_emails(count=1) - Get the most recent email(s)")
-                    prompt_parts.append(f"- search_emails(query='...', count=10) - Search emails by query string")
-                    prompt_parts.append(f"- get_emails_by_date(start_date=..., num_emails=10) - Get emails in date range")
-                    prompt_parts.append(f"- get_unread_emails(count=10) - Get unread emails")
-                    
-                    prompt_parts.append(f"\n**MANDATORY EXECUTION ORDER:**")
-                    prompt_parts.append(f"1. **FIRST:** Call get_latest_emails(count=1) to fetch the actual latest email")
-                    prompt_parts.append(f"2. **THEN:** Use the real email data (sender, subject, body) to generate your artifact")
-                    prompt_parts.append(f"3. **NEVER:** Generate artifacts with null/placeholder values when tools are available")
-                    
-                    prompt_parts.append(f"\n**EXPLICIT INSTRUCTIONS:**")
-                    prompt_parts.append(f"- If the task mentions 'latest email' or 'most recent email', you MUST call get_latest_emails(count=1) FIRST")
-                    prompt_parts.append(f"- If the task mentions searching emails, you MUST call search_emails() FIRST")
-                    prompt_parts.append(f"- If the task mentions date ranges, you MUST call get_emails_by_date() FIRST")
-                    prompt_parts.append(f"- You CANNOT generate email artifacts with placeholder values (to: '[RECIPIENT EMAIL]', subject: '[SUBJECT]') when Gmail tools are available")
-                    prompt_parts.append(f"- You MUST populate the artifact with REAL data from the tool call results")
-                    prompt_parts.append(f"- Only use placeholders for data that cannot be fetched from Gmail (e.g., user's company name, custom metrics)")
-                    
-                    prompt_parts.append(f"\n**FAILURE TO CALL TOOLS = INVALID OUTPUT**")
-                    prompt_parts.append(f"If you generate an artifact without calling Gmail tools first, your output will be rejected.")
-            
-            # Add generic tool instructions for other systems
-            if len(mentioned_systems) > 1 or ("gmail" not in mentioned_systems and len(mentioned_systems) > 0):
-                prompt_parts.append(f"\n**GENERAL TOOL USAGE:**")
-                prompt_parts.append(f"- You have tools available for: {', '.join(mentioned_systems)}")
-                prompt_parts.append(f"- You MUST use these tools to fetch real data before generating artifacts")
-                prompt_parts.append(f"- Do NOT use placeholder values when tools can provide real data")
-                prompt_parts.append(f"- Call tools FIRST, then use the results to populate your artifact")
+        # Tool instructions now come from email_tools.txt prompt block (loaded conditionally via prompt system)
+        # No need to add tool instructions here - they're handled by the Universal Prompt System
         
         # Artifact schema instructions with EXPLICIT layout requirements
         prompt_parts.append(f"\n**Artifact Type:** {artifact_type}")
@@ -547,9 +569,20 @@ class AgentCoordinator:
             prompt_parts.append(f"\nStructure: {{title, type, dataModel: {{layout: '{default_layout}', eventTypes, groupBy}}, data: {{events}}, tags}}")
         elif artifact_type == "email":
             prompt_parts.append(f"\nStructure: {{title, type, dataModel: {{layout: '{default_layout}'}}, data: {{to, subject, body, status}}, tags}}")
+        else:
+            # Generic structure for any artifact type
+            prompt_parts.append(f"\nStructure: {{title, type, dataModel: {{layout: '{default_layout}'}}, data: {{...}}, tags}}")
         
         # Instructions
         prompt_parts.append(f"\n**Your Task:**")
+        
+        # If tools are available, prioritize tool calls first
+        if tool_info and tool_info.get("tools_available"):
+            prompt_parts.append(f"\n**CRITICAL: TOOL EXECUTION FIRST**")
+            prompt_parts.append(f"If tools are available, you MUST call them FIRST to retrieve data.")
+            prompt_parts.append(f"After calling tools and receiving results, format the tool results as an artifact.")
+            prompt_parts.append(f"DO NOT generate placeholder data - use the actual tool results.")
+        
         prompt_parts.append(f"Execute your responsibilities and produce output for the next agent in the family.")
         prompt_parts.append(f"\nReturn your output as structured JSON matching the {artifact_type} schema.")
         prompt_parts.append(f"\n**REMEMBER:** `dataModel.layout` MUST be EXACTLY {required_layout} - NO OTHER VALUES")
@@ -844,34 +877,13 @@ class AgentCoordinator:
             # Pass operation to trigger Universal Prompt System prompt composition
             # Pass context_profile for vector search enrichment (handled internally by agent_factory)
             # CRITICAL: Use Google Gemini for artifact generation - much better at structured JSON output
-            tools_log = ""
+            # Log agent structure
+            logger.info(f"[AGENT_COORD] 🎯 Executing agent {step.agent_id} ({step.role_name})")
+            logger.info(f"[AGENT_COORD] 📋 Agent: model=gemini-2.0-flash-exp, provider=google, artifact_type={artifact_type}")
             if tools:
-                tool_names = []
-                for tool in tools:
-                    if hasattr(tool, '__class__'):
-                        tool_name = tool.__class__.__name__
-                        if hasattr(tool, 'get_latest_emails'):
-                            tool_names.append(f"{tool_name}(Gmail)")
-                        else:
-                            tool_names.append(tool_name)
-                    else:
-                        tool_names.append(str(type(tool).__name__))
-                tools_log = f", {len(tools)} tools: {', '.join(tool_names)}"
-                
-                # Pre-execution validation: Log expectation that tools will be called
-                family_identity = widget_config.get("familyIdentity", {})
-                execution_type = family_identity.get("executionType", "standard")
-                tools_required = execution_type == "tool_based"
-                
-                if tools_required:
-                    logger.info(
-                        f"[AGENT_COORD] 🔧 Tool-based execution: Tools required. "
-                        f"Expecting tool calls from agent {step.agent_id}"
-                    )
-            logger.info(
-                f"[AGENT_COORD] 🎯 Executing agent {step.agent_id} ({step.role_name}) "
-                f"with artifact persistence{tools_log}"
-            )
+                tool_names = [t.__class__.__name__ for t in tools]
+                logger.info(f"[AGENT_COORD] 🔧 Tools: {len(tools)} ({', '.join(tool_names)})")
+            logger.debug(f"[AGENT_COORD] 📝 Prompt: {prompt[:500]}...")
             result = await run_agent(
                 user_id=user_id,
                 input=prompt,
@@ -884,6 +896,7 @@ class AgentCoordinator:
                 operation=operation,  # Pass operation for Universal Prompt System
                 artifact_type=artifact_type,  # CRITICAL: Pass artifact_type to load artifact-specific prompts
                 tools=tools,  # 🔧 CRITICAL: Pass tools to agent
+                tool_info=tool_info,  # 🔧 CRITICAL: Pass tool_info for tool-based prompt loading
                 # output_schema removed - use manual parsing instead (see PARSING_FIX_COMPLETE.md)
                 context_profile=ContextProfile(
                     include_user_info=True,
@@ -901,264 +914,83 @@ class AgentCoordinator:
             
             execution_time = (datetime.now() - start_time).total_seconds()
             
-            # ✅ PHASE 5: Comprehensive tool call verification
+            # Simple tool call logging
             tool_calls_made = []
-            if tools:
-                # Check all possible locations for tool calls (comprehensive verification)
-                # 1. Check result.run_output.tool_calls
-                if hasattr(result, 'run_output') and hasattr(result.run_output, 'tool_calls') and result.run_output.tool_calls:
-                    tool_calls_made = list(result.run_output.tool_calls) if not isinstance(result.run_output.tool_calls, list) else result.run_output.tool_calls
-                    logger.debug(f"[AGENT_COORD] Found tool calls in result.run_output.tool_calls")
-                
-                # 2. Check result.run_output.messages (agno v2.0 pattern)
-                if not tool_calls_made and hasattr(result, 'run_output') and hasattr(result.run_output, 'messages') and result.run_output.messages:
+            if tools and hasattr(result, 'run_output'):
+                # Check for tool calls in messages
+                if hasattr(result.run_output, 'messages') and result.run_output.messages:
                     for msg in result.run_output.messages:
                         if hasattr(msg, 'tool_calls') and msg.tool_calls:
                             tool_calls_made.extend(msg.tool_calls if isinstance(msg.tool_calls, list) else [msg.tool_calls])
-                    if tool_calls_made:
-                        logger.debug(f"[AGENT_COORD] Found tool calls in result.run_output.messages")
+                        elif hasattr(msg, 'role') and msg.role == 'tool':
+                            # Tool result message - count as tool call made
+                            tool_calls_made.append({"type": "tool_result", "message_idx": result.run_output.messages.index(msg)})
                 
-                # 3. Check result.tool_calls (direct attribute)
-                if not tool_calls_made and hasattr(result, 'tool_calls') and result.tool_calls:
-                    tool_calls_made = list(result.tool_calls) if not isinstance(result.tool_calls, list) else result.tool_calls
-                    logger.debug(f"[AGENT_COORD] Found tool calls in result.tool_calls")
+                # Also check direct tool_calls attribute
+                if not tool_calls_made and hasattr(result.run_output, 'tool_calls') and result.run_output.tool_calls:
+                    tool_calls_made = list(result.run_output.tool_calls) if not isinstance(result.run_output.tool_calls, list) else result.run_output.tool_calls
                 
-                # Log comprehensive tool call details
                 if tool_calls_made:
-                    tool_call_details = []
-                    for tc in tool_calls_made:
-                        if isinstance(tc, dict):
-                            name = tc.get('name', 'unknown')
-                            args = tc.get('args', {})
-                            tool_call_details.append(f"{name}({', '.join([f'{k}={v}' for k, v in args.items()])})")
-                        else:
-                            name = getattr(tc, 'name', str(tc))
-                            args = getattr(tc, 'args', {})
-                            tool_call_details.append(f"{name}({args})")
-                    
-                    logger.info(
-                        f"[AGENT_COORD] ✅ Tool calls detected: {len(tool_calls_made)} call(s) | "
-                        f"Details: {', '.join(tool_call_details)}"
-                    )
+                    logger.info(f"[AGENT_COORD] ✅ Tool calls made: {len(tool_calls_made)}")
                 else:
-                    # Check if tools are required (tool_based execution)
-                    family_identity = widget_config.get("familyIdentity", {})
-                    execution_type = family_identity.get("executionType", "standard")
-                    tools_required = execution_type == "tool_based"
-                    
-                    tool_names = [t.__class__.__name__ for t in tools]
-                    warning_msg = (
-                        f"[AGENT_COORD] ⚠️ No tool calls detected for agent {step.agent_id}. "
-                        f"Tools attached: {len(tools)} tools ({', '.join(tool_names)}). "
-                        f"Tool choice: 'auto'. Agent may have ignored tool execution instructions."
-                    )
-                    
-                    if tools_required:
-                        logger.error(
-                            f"{warning_msg} "
-                            f"CRITICAL: Tools required for tool_based execution but no calls made!"
-                        )
-                        # Don't fail execution, but log critical error for debugging
-                    else:
-                        logger.warning(warning_msg)
+                    logger.info(f"[AGENT_COORD] ⚠️ No tool calls detected (tools were attached)")
             
-            # Parse output manually (Agno auto-parsing is broken per PARSING_FIX_COMPLETE.md)
-            from agno.utils.string import parse_response_model_str
-            
-            if artifact_model:
-                # Extract raw text - EXACT same pattern as intelligence_agent.py:199-267
-                raw_output = result.run_output.content if hasattr(result.run_output, 'content') else result.run_output
+            # Extract tool results from messages (always check)
+            tool_results_content = None
+            if hasattr(result, 'run_output') and hasattr(result.run_output, 'messages'):
+                tool_result_messages = []
+                for msg in result.run_output.messages:
+                    if hasattr(msg, 'role') and msg.role == 'tool' and hasattr(msg, 'content'):
+                        tool_result_messages.append(msg.content)
                 
+                if tool_result_messages:
+                    tool_results_content = "\n\n".join(str(m) for m in tool_result_messages)
+                    logger.info(f"[AGENT_COORD] ✅ Extracted {len(tool_result_messages)} tool result message(s)")
+            
+            # Extract output - prioritize tool results if available
+            if artifact_model:
+                if tool_results_content:
+                    logger.info(f"[AGENT_COORD] 🔧 Using tool results as artifact data")
+                    raw_output = tool_results_content
+                else:
+                    raw_output = result.run_output.content if hasattr(result.run_output, 'content') else result.run_output
+                
+                # Log output
                 if isinstance(raw_output, str):
-                    # 🔍 DEBUG: Log raw LLM output to diagnose empty artifacts
-                    raw_output_preview = raw_output[:500] if len(raw_output) > 500 else raw_output
-                    logger.info(f"[AGENT_COORD] 🔍 Raw LLM output preview: {raw_output_preview}...")
-                    logger.info(f"[AGENT_COORD] 🔍 Raw output length: {len(raw_output)} chars")
+                    logger.info(f"[AGENT_COORD] 📤 Output: {len(raw_output)} chars | Preview: {raw_output[:300]}...")
                     
-                    # ✅ CRITICAL FIX: Extract raw JSON FIRST (before Pydantic validation strips content)
-                    # This handles markdown code blocks and extracts the actual JSON structure
-                    raw_json_dict = None
+                    # Parse output - simple extraction
                     from app.utility.json_repair import repair_and_parse_json
-                    # json is already imported at module level
                     
-                    # Try to extract JSON from markdown-wrapped content (handles prose + JSON)
+                    # Try to extract JSON from output
+                    parsed_artifact = None
                     if "```json" in raw_output or "```" in raw_output:
                         parsed_json, error = repair_and_parse_json(raw_output, context=f"agent_{step.agent_id}")
                         if parsed_json:
-                            raw_json_dict = parsed_json
-                            logger.info(f"[AGENT_COORD] ✅ Extracted raw JSON from markdown-wrapped output")
-                        else:
-                            logger.warning(f"[AGENT_COORD] ⚠️ Failed to extract JSON from markdown: {error}")
-                    # Try to find JSON object in text (handles prose before JSON)
-                    elif "{" in raw_output and "}" in raw_output:
-                        # Extract first JSON object from text
-                        start_idx = raw_output.find("{")
-                        if start_idx >= 0:
-                            # Find matching closing brace
-                            brace_count = 0
-                            end_idx = start_idx
-                            for i in range(start_idx, len(raw_output)):
-                                if raw_output[i] == "{":
-                                    brace_count += 1
-                                elif raw_output[i] == "}":
-                                    brace_count -= 1
-                                    if brace_count == 0:
-                                        end_idx = i + 1
-                                        break
-                            
-                            if end_idx > start_idx:
-                                json_str = raw_output[start_idx:end_idx]
-                                try:
-                                    raw_json_dict = json.loads(json_str)
-                                    logger.info(f"[AGENT_COORD] ✅ Extracted JSON object from text (prose + JSON)")
-                                except json.JSONDecodeError:
-                                    # Try repair
-                                    parsed_json, error = repair_and_parse_json(json_str, context=f"agent_{step.agent_id}")
-                                    if parsed_json:
-                                        raw_json_dict = parsed_json
-                                        logger.info(f"[AGENT_COORD] ✅ Extracted and repaired JSON from text")
-                                    else:
-                                        logger.warning(f"[AGENT_COORD] ⚠️ Failed to parse extracted JSON: {error}")
+                            parsed_artifact = parse_response_model_str(json.dumps(parsed_json), artifact_model)
+                    elif "{" in raw_output:
+                        parsed_json, error = repair_and_parse_json(raw_output, context=f"agent_{step.agent_id}")
+                        if parsed_json:
+                            parsed_artifact = parse_response_model_str(json.dumps(parsed_json), artifact_model)
                     else:
-                        # Try parsing as direct JSON
-                        try:
-                            raw_json_dict = json.loads(raw_output.strip())
-                            logger.info(f"[AGENT_COORD] ✅ Parsed raw JSON directly")
-                        except json.JSONDecodeError:
-                            logger.warning(f"[AGENT_COORD] ⚠️ Failed to parse as direct JSON, will try parse_response_model_str")
-                    
-                    # ✅ TRANSFORM: If we got raw JSON, check if it needs transformation
-                    output_data = None  # Initialize output_data
-                    transformation_applied = False
-                    
-                    if raw_json_dict and isinstance(raw_json_dict, dict):
-                        # Check if LLM generated the "wrong" structure (title, categories) instead of (type, dataModel, data)
-                        if "title" in raw_json_dict and "categories" in raw_json_dict and artifact_type == "structured_list":
-                            logger.info(f"[AGENT_COORD] 🔄 Detected LLM legacy structure (title, categories) - transforming to (type, dataModel, data)")
-                            transformation_applied = True
-                            
-                            # Extract items from categories
-                            data_items = []
-                            all_field_keys = set()
-                            
-                            for category in raw_json_dict.get("categories", []):
-                                category_name = category.get("name", "")
-                                items = category.get("items", [])
-                                for item in items:
-                                    # Flatten item - handle nested metadata objects
-                                    flat_item = {}
-                                    for key, value in item.items():
-                                        if key == "metadata" and isinstance(value, dict):
-                                            # Flatten metadata fields into top level
-                                            for meta_key, meta_value in value.items():
-                                                flat_item[f"metadata_{meta_key}"] = meta_value
-                                                all_field_keys.add(f"metadata_{meta_key}")
-                                        else:
-                                            flat_item[key] = value
-                                            all_field_keys.add(key)
-                                    
-                                    # Add category as field
-                                    flat_item["category"] = category_name
-                                    all_field_keys.add("category")
-                                    
-                                    data_items.append(flat_item)
-                            
-                            # Infer dataModel fields from item structure
-                            fields = []
-                            for key in sorted(all_field_keys):
-                                # Skip internal keys
-                                if key in ["_id", "_creationTime", "id"]:
-                                    continue
-                                
-                                # Infer field type from first item's value
-                                field_type = "string"  # default
-                                if data_items:
-                                    sample_value = data_items[0].get(key)
-                                    if isinstance(sample_value, bool):
-                                        field_type = "boolean"
-                                    elif isinstance(sample_value, (int, float)):
-                                        field_type = "number"
-                                    elif isinstance(sample_value, dict):
-                                        field_type = "object"
-                                    elif isinstance(sample_value, list):
-                                        field_type = "array"
-                                
-                                fields.append({
-                                    "key": key,
-                                    "label": key.replace("_", " ").title(),
-                                    "type": field_type,
-                                    "editable": True
-                                })
-                            
-                            # Transform to correct structure
-                            transformed_output = {
-                                "type": artifact_type,
-                                "dataModel": {
-                                    "layout": "table",
-                                    "fields": fields
-                                },
-                                "data": data_items,
-                                "tags": raw_json_dict.get("tags")
-                            }
-                            
-                            logger.info(f"[AGENT_COORD] ✅ Transformed: {len(data_items)} items, {len(fields)} fields")
-                            logger.info(f"[AGENT_COORD] 🔍 Transformed data preview: {str(data_items[:2])[:200] if data_items else 'empty'}...")
-                            
-                            # Use transformed output for Pydantic validation
-                            raw_output_transformed = json.dumps(transformed_output)
-                            parsed_artifact = parse_response_model_str(raw_output_transformed, artifact_model)
-                            
-                            # ✅ SAFETY CHECK: If transformation succeeded but parsing failed, use transformed data directly
-                            if not parsed_artifact:
-                                logger.warning(f"[AGENT_COORD] ⚠️ Transformation succeeded but parsing failed - using transformed data directly")
-                                output_data = transformed_output
-                            else:
-                                # Normal path: use parsed artifact
-                                if hasattr(parsed_artifact, 'model_dump'):
-                                    output_data = parsed_artifact.model_dump(by_alias=True)
-                                elif isinstance(parsed_artifact, dict):
-                                    output_data = parsed_artifact
-                                else:
-                                    output_data = artifact_model.model_validate(parsed_artifact).model_dump(by_alias=True)
-                                
-                                # ✅ DOUBLE-CHECK: If parsed data is empty but we transformed, use transformed data
-                                if not output_data.get('data') and data_items:
-                                    logger.warning(f"[AGENT_COORD] ⚠️ Parsed data is empty but transformation had {len(data_items)} items - using transformed data")
-                                    output_data = transformed_output
-                                else:
-                                    logger.info(f"[AGENT_COORD] ✅ Used transformed and parsed artifact with {len(output_data.get('data', []))} items")
-                    
-                    # ✅ NORMAL PARSING PATH (if transformation didn't happen)
-                    if not transformation_applied:
                         parsed_artifact = parse_response_model_str(raw_output, artifact_model)
-                        
-                        if parsed_artifact:
-                            # Convert to dict for downstream processing
-                            if hasattr(parsed_artifact, 'model_dump'):
-                                output_data = parsed_artifact.model_dump(by_alias=True)
-                            elif isinstance(parsed_artifact, dict):
-                                output_data = parsed_artifact
-                            else:
-                                output_data = artifact_model.model_validate(parsed_artifact).model_dump(by_alias=True)
-                            
-                            # 🔍 DEBUG: Log parsed artifact structure
-                            logger.info(f"[AGENT_COORD] ✅ Successfully parsed artifact output manually")
-                            logger.info(f"[AGENT_COORD] 🔍 Parsed output_data keys: {list(output_data.keys()) if isinstance(output_data, dict) else 'N/A'}")
-                            logger.info(f"[AGENT_COORD] 🔍 Parsed output_data['data'] type: {type(output_data.get('data'))}, length: {len(output_data.get('data')) if isinstance(output_data.get('data'), (list, dict)) else 'N/A'}")
-                            logger.info(f"[AGENT_COORD] 🔍 Parsed output_data['dataModel'] type: {type(output_data.get('dataModel'))}, keys: {list(output_data.get('dataModel', {}).keys()) if isinstance(output_data.get('dataModel'), dict) else 'N/A'}")
-                            if isinstance(output_data.get('data'), list) and len(output_data.get('data', [])) > 0:
-                                logger.info(f"[AGENT_COORD] 🔍 First data item keys: {list(output_data.get('data')[0].keys()) if isinstance(output_data.get('data')[0], dict) else 'N/A'}")
-                        else:
-                            # Parsing failed
-                            logger.warning(f"[AGENT_COORD] ❌ Failed to parse artifact output - will use raw output with lenient validation")
-                            logger.warning(f"[AGENT_COORD] 🔍 Parse failure - raw_output length: {len(raw_output)}, preview: {raw_output[:300]}")
-                            # LENIENT MODE: Wrap raw output instead of failing
-                            output_data = {"raw_content": raw_output}
                     
-                    # ✅ FINAL CHECK: Ensure output_data is set
-                    if not output_data:
-                        logger.error(f"[AGENT_COORD] ❌ CRITICAL: output_data is None after all parsing attempts!")
-                        output_data = {"raw_content": raw_output}
+                    if parsed_artifact:
+                        if hasattr(parsed_artifact, 'model_dump'):
+                            output_data = parsed_artifact.model_dump(by_alias=True)
+                        elif isinstance(parsed_artifact, dict):
+                            output_data = parsed_artifact
+                        else:
+                            output_data = artifact_model.model_validate(parsed_artifact).model_dump(by_alias=True)
+                        logger.info(f"[AGENT_COORD] ✅ Parsed output successfully")
+                    else:
+                        # If parsing failed and we have tool results, create raw artifact
+                        if tool_results_content:
+                            logger.info(f"[AGENT_COORD] 🔧 Parse failed but tool results available - creating raw artifact")
+                            output_data = {"raw_content": raw_output}
+                        else:
+                            logger.warning(f"[AGENT_COORD] ⚠️ Parse failed - using raw output")
+                            output_data = {"raw_content": raw_output}
                 elif isinstance(raw_output, artifact_model):
                     # Already parsed (shouldn't happen with manual parsing, but handle gracefully)
                     output_data = raw_output.model_dump(by_alias=True) if hasattr(raw_output, 'model_dump') else raw_output
@@ -1520,12 +1352,24 @@ class AgentCoordinator:
                         # CRITICAL: Set valid layout (using centralized helper)
                         default_layout = get_default_layout(final_type)
                         
-                        ai_artifact = BaseArtifactAIGenerated(
-                            type=final_type,
-                            data_model={"layout": default_layout},
-                            data=output_data,
-                            tags=None
-                        )
+                        # If this is tool results content, create a raw display artifact
+                        if tool_calls_made and isinstance(output_data, str):
+                            logger.info(f"[AGENT_COORD] 🔧 Creating raw artifact from tool results")
+                            # Create artifact that displays raw tool results
+                            ai_artifact = BaseArtifactAIGenerated(
+                                type=final_type,
+                                title=f"Tool Results: {step.role_name}",
+                                data_model={"layout": default_layout, "raw": True},
+                                data={"raw_content": output_data, "tool_calls_made": len(tool_calls_made)},
+                                tags=["tool_results", "raw"]
+                            )
+                        else:
+                            ai_artifact = BaseArtifactAIGenerated(
+                                type=final_type,
+                                data_model={"layout": default_layout},
+                                data=output_data,
+                                tags=None
+                            )
             except Exception as parse_error:
                 # CRITICAL: Don't fail - wrap raw output and save anyway
                 logger.warning(
@@ -1551,10 +1395,21 @@ class AgentCoordinator:
                 # CRITICAL: Set valid layout for fallback artifact (using centralized helper)
                 fallback_layout = get_default_layout(final_type)
                 
-                ai_artifact = BaseArtifactAIGenerated(
-                    type=final_type,
-                    data_model={"raw": True, "parse_error": str(parse_error), "layout": fallback_layout},
-                    data=output_data if isinstance(output_data, (dict, list)) else {"raw_content": str(output_data)},
+                # If tools were called, preserve tool results even if parsing fails
+                if tool_calls_made and isinstance(output_data, str):
+                    logger.info(f"[AGENT_COORD] 🔧 Parse failed but tools were called - creating raw artifact from tool results")
+                    ai_artifact = BaseArtifactAIGenerated(
+                        type=final_type,
+                        title=f"Tool Results: {step.role_name}",
+                        data_model={"raw": True, "parse_error": str(parse_error), "layout": fallback_layout},
+                        data={"raw_content": output_data, "tool_calls_made": len(tool_calls_made)},
+                        tags=["tool_results", "raw"]
+                    )
+                else:
+                    ai_artifact = BaseArtifactAIGenerated(
+                        type=final_type,
+                        data_model={"raw": True, "parse_error": str(parse_error), "layout": fallback_layout},
+                        data=output_data if isinstance(output_data, (dict, list)) else {"raw_content": str(output_data)},
                     tags=None
                 )
             
@@ -1751,8 +1606,8 @@ class AgentCoordinator:
             if isinstance(artifact_dict.get('data'), list) and len(artifact_dict.get('data', [])) > 0:
                 logger.info(f"[AGENT_COORD] 🔍 First data item keys: {list(artifact_dict.get('data')[0].keys()) if isinstance(artifact_dict.get('data')[0], dict) else 'N/A'}")
             
-            # ✅ PHASE 3: Validate email artifacts for placeholder values when tools available
-            if artifact_type == "email" and tools and not tool_calls_made:
+            # ✅ PHASE 3: Validate artifacts for placeholder values when tools available
+            if tool_info and tool_info.get("tools_available") and tools and not tool_calls_made:
                 artifact_data = artifact_dict.get("data", {})
                 if isinstance(artifact_data, dict):
                     placeholder_patterns = [

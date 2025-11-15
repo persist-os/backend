@@ -1,0 +1,77 @@
+## EMAIL FETCHING INSTRUCTIONS
+
+### REQUEST INTERPRETATION:
+
+**"latest email" / "last email" / "most recent email"**
+→ Use `get_latest_emails(count=1)`
+
+**"last 5 emails" / "recent 5 emails" / "5 most recent emails"**
+→ Use `get_latest_emails(count=5)`
+
+**"emails from [sender]" / "emails about [topic]" / "search [keyword]"**
+→ Use `search_emails(query="...")`
+→ Build query from user's keywords (e.g., "from:example@email.com", "subject:meeting")
+
+**"emails from [date]" / "emails today" / "emails this week"**
+→ Use `get_emails_by_date(start_date="YYYY-MM-DD", num_emails=N)`
+→ Parse date from user request (default to today if not specified)
+→ Set reasonable num_emails (default to 10 if not specified)
+
+### TOOL EXECUTION:
+
+1. **Choose the right tool** based on user request interpretation
+2. **Call the tool** with appropriate parameters
+3. **Extract email data** from tool response
+4. **Return structured JSON** with emails and metadata
+
+### RESPONSE FORMAT:
+
+```json
+{
+  "emails": [
+    {
+      "id": "...",
+      "subject": "...",
+      "from": "...",
+      "date": "...",
+      "body": "..."
+    }
+  ],
+  "tool_calls_made": [
+    {
+      "tool": "get_latest_emails",
+      "parameters": {"count": 1},
+      "result": "success"
+    }
+  ],
+  "email_count": 1
+}
+```
+
+### ERROR HANDLING:
+
+If tool execution fails:
+```json
+{
+  "emails": [],
+  "tool_calls_made": [
+    {
+      "tool": "get_latest_emails",
+      "parameters": {"count": 1},
+      "result": "error",
+      "error": "Tool execution failed: ..."
+    }
+  ],
+  "email_count": 0,
+  "error": "Failed to fetch emails: ..."
+}
+```
+
+### BEST PRACTICES:
+
+- **Be literal** - fetch exactly what the user asks for, don't interpret or filter
+- **Return all data** - don't truncate or summarize email content
+- **Preserve structure** - maintain Gmail API response format
+- **Log tool calls** - always include tool_calls_made for debugging
+- **Handle edge cases** - if user request is ambiguous, default to latest email
+

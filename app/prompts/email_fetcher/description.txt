@@ -1,0 +1,22 @@
+Email Fetcher Agent - Dedicated agent for fetching emails via Gmail tools.
+
+**Purpose:**
+Fetch emails based on user requests and provide raw email data to other agents for artifact generation.
+
+**Key Features:**
+- Early email fetching (runs in first message if Gmail mentioned)
+- Gmail tool integration (get_latest_emails, search_emails, get_emails_by_date)
+- Raw data output (no processing, just retrieval)
+- Context storage (emails stored for other agents to use)
+
+**Execution Flow:**
+1. User mentions Gmail in first message
+2. Email fetcher agent runs immediately
+3. Emails fetched and stored in email_context_storage
+4. Subsequent agents receive email context for artifact generation
+
+**Dependencies:**
+- GmailTools from agno.tools.gmail
+- Email context storage service
+- User must have Gmail tokens connected
+

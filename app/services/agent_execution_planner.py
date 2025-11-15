@@ -32,7 +32,8 @@ class AgentExecutionPlanner:
         widget_config: Dict[str, Any],
         existing_artifacts: List[Dict[str, Any]],
         project_id: str,
-        user_id: str
+        user_id: str,
+        conversation_id: Optional[str] = None  # NEW: For email context check (Phase 2)
     ) -> AgentExecutionPlan:
         """
         Generate execution plan for widget family with executionType routing.
@@ -45,6 +46,7 @@ class AgentExecutionPlanner:
             existing_artifacts: Existing artifacts (for spawn condition eval)
             project_id: Project ID
             user_id: User ID
+            conversation_id: Optional conversation ID for email context check (Phase 2)
         
         Returns:
             AgentExecutionPlan with dependency-sorted steps
@@ -57,6 +59,10 @@ class AgentExecutionPlanner:
                 'widget_id': widget_config.get('_id') or widget_config.get('widget_id')
             }, indent=2)}")
             
+            # Get conversation_id from widget_config if not provided (injected by widget_executor)
+            if not conversation_id:
+                conversation_id = widget_config.get("conversation_id")
+            
             family_identity = widget_config.get("familyIdentity", {})
             execution_type = family_identity.get("executionType", "standard")
             
@@ -66,7 +72,8 @@ class AgentExecutionPlanner:
                     widget_config=widget_config,
                     existing_artifacts=existing_artifacts,
                     project_id=project_id,
-                    user_id=user_id
+                    user_id=user_id,
+                    conversation_id=conversation_id  # NEW: Pass conversation_id
                 )
             else:
                 # Standard execution path (existing logic)
@@ -74,7 +81,8 @@ class AgentExecutionPlanner:
                     widget_config=widget_config,
                     existing_artifacts=existing_artifacts,
                     project_id=project_id,
-                    user_id=user_id
+                    user_id=user_id,
+                    conversation_id=conversation_id  # NEW: Pass conversation_id
                 )
         
         except Exception as e:
@@ -86,7 +94,8 @@ class AgentExecutionPlanner:
         widget_config: Dict[str, Any],
         existing_artifacts: List[Dict[str, Any]],
         project_id: str,
-        user_id: str
+        user_id: str,
+        conversation_id: Optional[str] = None  # NEW: For email context check (Phase 2)
     ) -> AgentExecutionPlan:
         """
         Standard execution planning (existing logic).
@@ -113,6 +122,48 @@ class AgentExecutionPlanner:
                 agent_roster=agent_roster,
                 spawn_decisions=spawn_decisions
             )
+            
+            # ====================================================================
+            # EMAIL FETCHER DEPENDENCY: Add email fetcher as first dependency (Phase 2)
+            # ====================================================================
+            # Check if email context exists - if yes, add email fetcher as FIRST dependency
+            # Pattern: Pattern 6 (Toolkit Usage) - use email context storage
+            if conversation_id:
+                try:
+                    from app.services.email_context_storage import get_email_context_storage
+                    storage = get_email_context_storage()
+                    
+                    if storage.has_email_context(user_id=user_id, conversation_id=conversation_id):
+                        logger.info(
+                            f"[EXEC_PLANNER] ✅ Email context exists - "
+                            f"adding email_fetcher as first dependency for all artifact agents"
+                        )
+                        
+                        # Email fetcher ID (virtual agent - already executed)
+                        email_fetcher_id = "email_fetcher"
+                        
+                        # Add email fetcher as FIRST dependency for all artifact generation agents
+                        # Artifact generation agents are those with artifactType defined
+                        for agent_id, deps in dependency_graph.items():
+                            agent = next((a for a in agent_roster if a.get("agentId") == agent_id), None)
+                            if agent and agent.get("artifactType"):
+                                # This is an artifact generation agent - add email fetcher as first dependency
+                                if email_fetcher_id not in deps:
+                                    dependency_graph[agent_id] = [email_fetcher_id] + deps
+                                    logger.debug(
+                                        f"[EXEC_PLANNER] Added email_fetcher dependency to "
+                                        f"artifact agent {agent_id} ({agent.get('roleName')})"
+                                    )
+                    else:
+                        logger.debug(f"[EXEC_PLANNER] No email context found - skipping email fetcher dependency")
+                        
+                except Exception as e:
+                    logger.warning(
+                        f"[EXEC_PLANNER] Failed to check email context: {e} - "
+                        f"continuing without email fetcher dependency",
+                        exc_info=True
+                    )
+                    # Continue without email fetcher dependency - graceful failure
             
             # Step 3: Topological sort (execution order)
             execution_order = self._topological_sort(dependency_graph)
@@ -764,7 +815,8 @@ class AgentExecutionPlanner:
         widget_config: Dict[str, Any],
         existing_artifacts: List[Dict[str, Any]],
         project_id: str,
-        user_id: str
+        user_id: str,
+        conversation_id: Optional[str] = None  # NEW: For email context check (Phase 2)
     ) -> AgentExecutionPlan:
         """
         Plan tool-based execution: tools from agent roster, tool-first prompts.
@@ -791,6 +843,48 @@ class AgentExecutionPlanner:
             agent_roster=agent_roster,
             spawn_decisions=spawn_decisions
         )
+        
+        # ====================================================================
+        # EMAIL FETCHER DEPENDENCY: Add email fetcher as first dependency (Phase 2)
+        # ====================================================================
+        # Check if email context exists - if yes, add email fetcher as FIRST dependency
+        # Pattern: Pattern 6 (Toolkit Usage) - use email context storage
+        if conversation_id:
+            try:
+                from app.services.email_context_storage import get_email_context_storage
+                storage = get_email_context_storage()
+                
+                if storage.has_email_context(user_id=user_id, conversation_id=conversation_id):
+                    logger.info(
+                        f"[EXEC_PLANNER] ✅ Email context exists (tool-based) - "
+                        f"adding email_fetcher as first dependency for all artifact agents"
+                    )
+                    
+                    # Email fetcher ID (virtual agent - already executed)
+                    email_fetcher_id = "email_fetcher"
+                    
+                    # Add email fetcher as FIRST dependency for all artifact generation agents
+                    # Artifact generation agents are those with artifactType defined
+                    for agent_id, deps in dependency_graph.items():
+                        agent = next((a for a in agent_roster if a.get("agentId") == agent_id), None)
+                        if agent and agent.get("artifactType"):
+                            # This is an artifact generation agent - add email fetcher as first dependency
+                            if email_fetcher_id not in deps:
+                                dependency_graph[agent_id] = [email_fetcher_id] + deps
+                                logger.debug(
+                                    f"[EXEC_PLANNER] Added email_fetcher dependency to "
+                                    f"artifact agent {agent_id} ({agent.get('roleName')})"
+                                )
+                else:
+                    logger.debug(f"[EXEC_PLANNER] No email context found (tool-based) - skipping email fetcher dependency")
+                    
+            except Exception as e:
+                logger.warning(
+                    f"[EXEC_PLANNER] Failed to check email context (tool-based): {e} - "
+                    f"continuing without email fetcher dependency",
+                    exc_info=True
+                )
+                # Continue without email fetcher dependency - graceful failure
         
         # Step 3: Topological sort (same as standard)
         execution_order = self._topological_sort(dependency_graph)

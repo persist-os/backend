@@ -26,7 +26,8 @@ async def generate_single_widget_family(
     assignment_fingerprint: Dict[str, Any],
     project_id: str,
     fingerprint_id: str,
-    user_id: str
+    user_id: str,
+    tool_info: Optional[Dict[str, Any]] = None  # NEW: Tool info for tool-aware widget generation
 ) -> ProjectWidgetsResponse:
     """
     Generate ONE widget family based on identified need.
@@ -56,7 +57,8 @@ async def generate_single_widget_family(
             widget_need=widget_need,
             assignment_fingerprint=assignment_fingerprint,
             project_id=project_id,
-            fingerprint_id=fingerprint_id
+            fingerprint_id=fingerprint_id,
+            tool_info=tool_info  # Pass tool info for tool-aware generation
         )
         
         # Generate single widget family with STRUCTURED OUTPUT SCHEMA
@@ -132,7 +134,8 @@ def _format_single_widget_input(
     widget_need: Dict[str, Any],
     assignment_fingerprint: Dict[str, Any],
     project_id: str,
-    fingerprint_id: Optional[str]
+    fingerprint_id: Optional[str],
+    tool_info: Optional[Dict[str, Any]] = None
 ) -> str:
     """
     Format agent input for single widget generation.
@@ -159,6 +162,24 @@ The orchestrator analyzed the conversation and determined this widget is needed.
 Your job: Design the widget family structure to fulfill this vision.
 """ if orchestrator_vision else ""
     
+    # 🔧 CRITICAL: Add tool awareness to widget generation
+    tool_awareness_section = ""
+    if tool_info and tool_info.get("mentioned_systems"):
+        mentioned_systems = tool_info.get("mentioned_systems", [])
+        tool_awareness_section = f"""
+
+🔧 TOOL AWARENESS:
+The orchestrator detected that tools are available for: {', '.join(mentioned_systems)}
+
+CRITICAL REQUIREMENTS FOR EMAIL WIDGETS:
+- If this is an email/communication widget, you MUST set "executionType": "tool_based" in familyIdentity
+- Design agents that are aware they have Gmail tools available
+- Include tool usage in agent responsibilities (e.g., "Fetch latest emails using Gmail tools")
+- Agents should call tools BEFORE generating artifacts with placeholder values
+
+This ensures agents will use real data from Gmail instead of generating placeholders.
+"""
+    
     return f"""Generate ONE widget family to address this specific need:
 
 WIDGET NEED:
@@ -166,7 +187,7 @@ WIDGET NEED:
 - Priority: {widget_need.get('priority')}
 - Mission: {widget_need.get('rationale')}
 - Capabilities: {', '.join(widget_need.get('capabilities', []))}
-{orchestrator_section}
+{orchestrator_section}{tool_awareness_section}
 ASSIGNMENT CONTEXT:
 {context}
 
@@ -177,6 +198,7 @@ INSTRUCTIONS:
 4. Include complete config with all required fields
 5. NO artifacts (widgets will create those themselves during execution)
 6. Focus on fulfilling the orchestrator's vision with intelligent design
+{tool_awareness_section and "7. **CRITICAL:** If tools are available, set executionType='tool_based' in familyIdentity" or ""}
 
 The orchestrator drives WHAT and WHY.
 You design HOW (structure, agents, coordination).

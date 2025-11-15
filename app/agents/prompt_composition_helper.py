@@ -57,7 +57,9 @@ async def compose_prompt_from_blocks(
             tags=build_prompt_tags(invocation_config, agent_type),
             template_vars=build_template_variables(invocation_config),
             artifact_type=invocation_config.artifact_type,  # ✅ Pass artifact_type for artifact-specific prompts
-            agent_type=agent_type  # ✅ CRITICAL: Pass agent_type for agent-specific prompt loading
+            agent_type=agent_type,  # ✅ CRITICAL: Pass agent_type for agent-specific prompt loading
+            widget_config=invocation_config.widget_config,  # ✅ CRITICAL: Pass widget_config so execution_type can be extracted
+            tool_info=invocation_config.tool_info  # ✅ CRITICAL: Pass tool_info for tool-based prompt loading
         )
         
         # Query for relevant prompt blocks

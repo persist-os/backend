@@ -134,56 +134,44 @@ class OrchestratorService:
                 f"{existing_widget_count} widgets, {goal_count} goals, {constraint_count} constraints"
             )
             
-            # Detect system mentions and load tool configurations (with graceful failure)
+            # ====================================================================
+            # EMAIL FETCHER: Check for email context (Phase 3)
+            # ====================================================================
+            # Pattern: Pattern 6 (Toolkit Usage) - check email context storage
+            # PHASE 3 SIMPLIFICATION: Email fetcher already ran in chat agent (Phase 1),
+            # so we just check if email context exists instead of re-initializing tools
             tool_info = {
                 "mentioned_systems": [],
                 "tools_available": False,
+                "tools": [],  # Email fetcher already initialized tools - no need to re-initialize
                 "tool_config": {}
             }
             try:
-                from app.agents.tools import get_tool_factory
-                tool_factory = get_tool_factory()
+                # Check if email context exists (email fetcher already ran in chat agent)
+                from app.services.email_context_storage import get_email_context_storage
+                storage = get_email_context_storage()
                 
-                # Combine user_input and chat_output for system detection
-                conversation_text = ""
-                if user_input:
-                    conversation_text += user_input
-                if chat_output:
-                    if conversation_text:
-                        conversation_text += " " + chat_output
-                    else:
-                        conversation_text = chat_output
-                
-                if conversation_text:
-                    tool_result = await tool_factory.get_tools_for_conversation(
-                        conversation_text=conversation_text,
-                        user_id=user_id
+                if storage.has_email_context(user_id=user_id, conversation_id=conversation_id):
+                    # Email context exists - mark Gmail as mentioned system
+                    # Tools already initialized by email fetcher in Phase 1
+                    tool_info["mentioned_systems"] = ["gmail"]
+                    tool_info["tools_available"] = True  # Email fetcher already initialized tools
+                    logger.info(
+                        f"[OrchestratorService] ✅ Email context exists - "
+                        f"Gmail mentioned system marked (tools already initialized by email fetcher)"
                     )
-                    
-                    # Store full tool_info (tools list not serializable, but metadata is)
-                    tool_info["mentioned_systems"] = tool_result.get("mentioned_systems", [])
-                    tool_info["tools_available"] = len(tool_result.get("tools", [])) > 0
-                    tool_info["tool_config"] = tool_result.get("config", {})
-                    # Note: tool_result.get("tools") contains instances - not serializable
-                    # Widget executor will re-initialize using mentioned_systems
-                    
-                    if tool_info["mentioned_systems"]:
-                        logger.info(
-                            f"[OrchestratorService] 🔧 Detected {len(tool_info['mentioned_systems'])} "
-                            f"system mentions: {tool_info['mentioned_systems']}, "
-                            f"tools available: {tool_info['tools_available']}"
-                        )
-                    else:
-                        logger.debug(f"[OrchestratorService] No system mentions detected")
                 else:
-                    logger.debug(f"[OrchestratorService] No conversation text for tool detection")
+                    tool_info["tools_available"] = False
+                    logger.debug(f"[OrchestratorService] No email context found - Gmail not mentioned")
                     
             except Exception as e:
                 logger.warning(
-                    f"[OrchestratorService] Failed to detect tools: {e}",
+                    f"[OrchestratorService] Failed to check email context: {e} - "
+                    f"continuing without tool info",
                     exc_info=True
                 )
                 # Continue without tools - graceful failure
+                tool_info["tools_available"] = False
             
             # Build orchestrator input (with exception handling)
             logger.debug(f"[OrchestratorService] 📝 Formatting orchestrator input...")
@@ -728,7 +716,8 @@ Analyze this chat exchange and decide what widgets to create or trigger.
                     assignment_fingerprint=assignment_fingerprint,  # Use assignment fingerprint
                     project_id=project_id,
                     fingerprint_id=fingerprint_id,
-                    user_id=user_id
+                    user_id=user_id,
+                    tool_info=tool_info  # Pass tool_info for tool-aware widget generation
                 ),
                 timeout=30.0
             )

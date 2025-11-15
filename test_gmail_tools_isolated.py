@@ -12,9 +12,12 @@ QUICK START:
    - GOOGLE_CLIENT_ID (required for GmailTools)
    - GOOGLE_CLIENT_SECRET (required for GmailTools)
    - GOOGLE_API_KEY (required for Gemini model)
+   - AZURE_API_KEY (required if testing with Llama)
+   - AZURE_ENDPOINT (required if testing with Llama)
    - GOOGLE_PROJECT_ID (optional)
    - CONVEX_HTTP_URL (required to fetch tokens from Convex)
    - TEST_USER_ID (optional - defaults to user from Convex if not set)
+   - TEST_USE_LLAMA=true (optional - set to test with Llama instead of Gemini)
 
 2. Run: python backend/test_gmail_tools_isolated.py
 
@@ -67,6 +70,7 @@ try:
     from agno.agent import Agent
     from agno.tools.gmail import GmailTools
     from agno.models.google import Gemini
+    # Azure models imported conditionally in test function
 except ImportError as e:
     logger.error(f"Failed to import agno: {e}")
     logger.error("Install agno with: pip install agno")
@@ -169,6 +173,11 @@ async def test_gmail_tools_isolated():
         available_methods = [m for m in dir(gmail_tools) if not m.startswith('_') and callable(getattr(gmail_tools, m))]
         logger.info(f"   Available methods: {available_methods[:10]}...")  # Show first 10
         
+        # Check if we're testing with Llama
+        USE_LLAMA = os.getenv("TEST_USE_LLAMA", "false").lower() == "true"
+        if USE_LLAMA:
+            logger.info("\n   ⚠️  TESTING WITH LLAMA - This will verify if model/provider mismatch is the issue")
+        
     except ImportError as e:
         logger.error(f"❌ Failed to import required modules: {e}")
         logger.error("   Make sure you're running from the backend directory")
@@ -184,21 +193,65 @@ async def test_gmail_tools_isolated():
         logger.error("  5. Check that Gmail API is enabled in Google Cloud Console")
         return False
     
-    # Step 2: Create Google Gemini model
-    logger.info("\n[2] Creating Google Gemini model...")
-    try:
-        # According to backend pattern: Gemini(id="gemini-2.0-flash", ...)
-        # For testing, we can use simpler initialization with just the model ID
-        model_id = "gemini-2.5-flash"  # Using the latest stable model
-        model = Gemini(id=model_id)
-        logger.info(f"✅ Gemini model created: {model_id}")
-        logger.info(f"   Model type: {type(model).__name__}")
-    except Exception as e:
-        logger.error(f"❌ Failed to create Gemini model: {e}", exc_info=True)
-        logger.error("\nTroubleshooting:")
-        logger.error("  1. Verify GOOGLE_API_KEY is set correctly")
-        logger.error("  2. Check that agno package is installed: pip install agno")
-        return False
+    # Step 2: Create model (Gemini or Llama for testing)
+    # Test with Llama to verify if model/provider mismatch is the issue
+    USE_LLAMA = os.getenv("TEST_USE_LLAMA", "false").lower() == "true"
+    
+    if USE_LLAMA:
+        logger.info("\n[2] Creating Azure Llama model (testing model/provider compatibility)...")
+        try:
+            from agno.models.azure.ai_foundry import AzureAIFoundry
+            from app.config import AZURE_API_KEY, AZURE_ENDPOINT
+            
+            if not AZURE_API_KEY or not AZURE_ENDPOINT:
+                logger.error("❌ AZURE_API_KEY and AZURE_ENDPOINT must be set to test with Llama")
+                logger.error("   Set TEST_USE_LLAMA=false to use Gemini instead")
+                return False
+            
+            # Use same model as orchestrator flow
+            model_id = "llama-4-scout-17b-16e"
+            deployment_name = "Llama-4-Scout-17B-16E-Instruct"
+            
+            # Format endpoint if needed
+            endpoint = AZURE_ENDPOINT
+            if not endpoint.endswith(f"/openai/deployments/{deployment_name}"):
+                endpoint = f"{endpoint.rstrip('/')}/openai/deployments/{deployment_name}"
+            
+            model = AzureAIFoundry(
+                id=deployment_name,
+                api_key=AZURE_API_KEY,
+                azure_endpoint=endpoint,
+                api_version="2024-06-01"
+            )
+            logger.info(f"✅ Llama model created: {model_id}")
+            logger.info(f"   Model type: {type(model).__name__}")
+            logger.info(f"   Deployment: {deployment_name}")
+        except ImportError as e:
+            logger.error(f"❌ Failed to import AzureAIFoundry: {e}")
+            logger.error("   Make sure agno package supports Azure models")
+            return False
+        except Exception as e:
+            logger.error(f"❌ Failed to create Llama model: {e}", exc_info=True)
+            logger.error("\nTroubleshooting:")
+            logger.error("  1. Verify AZURE_API_KEY and AZURE_ENDPOINT are set correctly")
+            logger.error("  2. Check that agno package is installed: pip install agno")
+            logger.error("  3. Set TEST_USE_LLAMA=false to use Gemini instead")
+            return False
+    else:
+        logger.info("\n[2] Creating Google Gemini model...")
+        try:
+            # According to backend pattern: Gemini(id="gemini-2.0-flash-exp", ...)
+            # Use same model as backend orchestrator flow for consistency
+            model_id = "gemini-2.0-flash-exp"  # Using same model as backend
+            model = Gemini(id=model_id)
+            logger.info(f"✅ Gemini model created: {model_id}")
+            logger.info(f"   Model type: {type(model).__name__}")
+        except Exception as e:
+            logger.error(f"❌ Failed to create Gemini model: {e}", exc_info=True)
+            logger.error("\nTroubleshooting:")
+            logger.error("  1. Verify GOOGLE_API_KEY is set correctly")
+            logger.error("  2. Check that agno package is installed: pip install agno")
+            return False
     
     # Step 3: Create agno Agent with GmailTools
     logger.info("\n[3] Creating agno Agent with GmailTools...")

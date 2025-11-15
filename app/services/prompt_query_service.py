@@ -90,6 +90,7 @@ class PromptQueryContext(BaseModel):
     
     # Widget-specific context (NEW - for lazy generation)
     widget_config: Optional[Dict[str, Any]] = None  # Widget familyIdentity and agentRoster
+    tool_info: Optional[Dict[str, Any]] = None  # Tool info from orchestrator (mentioned_systems, tools_available)
     
     # Query parameters
     tags: List[str] = []
@@ -135,7 +136,8 @@ class PromptQueryService:
         operation: Optional[str] = None,
         artifact_type: Optional[str] = None,
         user_id: Optional[str] = None,
-        execution_type: Optional[str] = None  # Pattern 24: Tool-based execution routing
+        execution_type: Optional[str] = None,  # Pattern 24: Tool-based execution routing
+        tool_info: Optional[Dict[str, Any]] = None  # Tool info for prompt loading
     ) -> List[PromptBlock]:
         """
         Load prompts from files (TIER 0 + TIER 1).
@@ -303,59 +305,64 @@ class PromptQueryService:
                 logger.warning(f"[PromptQuery] Failed to load artifact-specific file {artifact_file_path}.txt: {e}")
             
             # Pattern 24: Tool-based execution - load tool-first prompts
-            if execution_type == "tool_based" and artifact_type == "email":
-                # Load tool execution prompts FIRST (position 0-5%)
-                tool_execution_path = f"widget_artifact_executor/artifacts/email_tool_execution"
-                try:
-                    tool_content = load_prompt(tool_execution_path)
-                    if tool_content and tool_content.strip():
-                        tool_block = PromptBlock(
-                            id="email_tool_execution",
-                            content=tool_content,
-                            type="block",
-                            tags=["tool", "email", "execution"],
-                            scope="operation",
-                            scope_id="tool_execution",
-                            effectiveness=1.0,
-                            usage_count=0,
-                            success_rate=1.0,
-                            created_by="system",
-                            description="Email tool execution instructions (tool-first)"
-                        )
-                        # Insert at position after platform blocks (0-5% position)
-                        blocks.insert(platform_blocks_loaded, tool_block)
-                        artifact_blocks_loaded += 1
-                        logger.info(f"[PromptQuery] ✅ Loaded tool-first execution prompt: {tool_execution_path}.txt (position {platform_blocks_loaded})")
-                except FileNotFoundError:
-                    logger.warning(f"[PromptQuery] Tool execution prompt not found: {tool_execution_path}.txt")
-                except Exception as e:
-                    logger.warning(f"[PromptQuery] Failed to load tool execution prompt {tool_execution_path}.txt: {e}")
+            # Load tool execution prompts based on tool_info.mentioned_systems, not artifact type
+            logger.debug(f"[PromptQuery] 🔍 Checking tool execution prompt loading - tool_info={tool_info}, artifact_type={artifact_type}")
+            if tool_info and tool_info.get("tools_available"):
+                mentioned_systems = tool_info.get("mentioned_systems", [])
+                # Determine which tool execution prompt to load based on mentioned_systems
+                if "gmail" in mentioned_systems:
+                    tool_execution_path = f"widget_artifact_executor/artifacts/email_tool_execution"
+                    try:
+                        tool_content = load_prompt(tool_execution_path)
+                        if tool_content and tool_content.strip():
+                            tool_block = PromptBlock(
+                                id="email_tool_execution",
+                                content=tool_content,
+                                type="block",
+                                tags=["tool", "email", "execution"],
+                                scope="operation",
+                                scope_id="tool_execution",
+                                effectiveness=1.0,
+                                usage_count=0,
+                                success_rate=1.0,
+                                created_by="system",
+                                description="Email tool execution instructions (tool-first)"
+                            )
+                            # Insert at position after platform blocks (0-5% position)
+                            blocks.insert(platform_blocks_loaded, tool_block)
+                            artifact_blocks_loaded += 1
+                            logger.info(f"[PromptQuery] ✅ Loaded tool-first execution prompt: {tool_execution_path}.txt (position {platform_blocks_loaded})")
+                    except FileNotFoundError:
+                        logger.warning(f"[PromptQuery] Tool execution prompt not found: {tool_execution_path}.txt")
+                    except Exception as e:
+                        logger.warning(f"[PromptQuery] Failed to load tool execution prompt {tool_execution_path}.txt: {e}")
                 
-                # Load composition prompts (after tool execution)
-                composition_path = f"widget_artifact_executor/artifacts/email_composition"
-                try:
-                    comp_content = load_prompt(composition_path)
-                    if comp_content and comp_content.strip():
-                        comp_block = PromptBlock(
-                            id="email_composition",
-                            content=comp_content,
-                            type="block",
-                            tags=["composition", "email"],
-                            scope="operation",
-                            scope_id="composition",
-                            effectiveness=1.0,
-                            usage_count=0,
-                            success_rate=1.0,
-                            created_by="system",
-                            description="Email composition instructions (using tool results)"
-                        )
-                        blocks.append(comp_block)
-                        artifact_blocks_loaded += 1
-                        logger.info(f"[PromptQuery] ✅ Loaded composition prompt: {composition_path}.txt")
-                except FileNotFoundError:
-                    logger.warning(f"[PromptQuery] Composition prompt not found: {composition_path}.txt")
-                except Exception as e:
-                    logger.warning(f"[PromptQuery] Failed to load composition prompt {composition_path}.txt: {e}")
+                # Load composition prompts (after tool execution) - only for Gmail
+                if "gmail" in mentioned_systems:
+                    composition_path = f"widget_artifact_executor/artifacts/email_composition"
+                    try:
+                        comp_content = load_prompt(composition_path)
+                        if comp_content and comp_content.strip():
+                            comp_block = PromptBlock(
+                                id="email_composition",
+                                content=comp_content,
+                                type="block",
+                                tags=["composition", "email"],
+                                scope="operation",
+                                scope_id="composition",
+                                effectiveness=1.0,
+                                usage_count=0,
+                                success_rate=1.0,
+                                created_by="system",
+                                description="Email composition instructions (using tool results)"
+                            )
+                            blocks.append(comp_block)
+                            artifact_blocks_loaded += 1
+                            logger.info(f"[PromptQuery] ✅ Loaded composition prompt: {composition_path}.txt")
+                    except FileNotFoundError:
+                        logger.warning(f"[PromptQuery] Composition prompt not found: {composition_path}.txt")
+                    except Exception as e:
+                        logger.warning(f"[PromptQuery] Failed to load composition prompt {composition_path}.txt: {e}")
         
         # 🔍 DEBUG: Raw blocks array dump after loading
         logger.debug(f"[PromptQuery] RAW blocks array ({len(blocks)} blocks): {json.dumps([{
@@ -406,6 +413,9 @@ class PromptQueryService:
             if context.widget_config:
                 family_identity = context.widget_config.get("familyIdentity", {})
                 execution_type = family_identity.get("executionType", "standard")
+                logger.debug(f"[PromptQuery] 🔍 Extracted execution_type={execution_type} from widget_config.familyIdentity")
+            else:
+                logger.debug(f"[PromptQuery] ⚠️ No widget_config in context - cannot extract execution_type")
             
             # 1. TIER 1: Try loading agent-specific prompts from FILES FIRST (waterfall pattern)
             blocks_from_files = await self._load_prompts_from_files(
@@ -414,7 +424,8 @@ class PromptQueryService:
                 operation=context.operation,
                 artifact_type=context.artifact_type,  # Load artifact-specific instructions if provided
                 user_id=context.user_id,  # Pass user_id for Gmail tokens check
-                execution_type=execution_type  # Pattern 24: Tool-based execution routing
+                execution_type=execution_type,  # Pattern 24: Tool-based execution routing
+                tool_info=context.tool_info  # Pass tool_info for tool-based prompt loading
             )
             
             if blocks_from_files:

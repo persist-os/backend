@@ -252,6 +252,72 @@ class ChatAgent:
                     f"[ChatAgent] ⚠️ Model selection returned no decision_id - model_config keys: {list(model_config.keys())}"
                 )
             
+            # ====================================================================
+            # EMAIL FETCHER: Early detection and execution (Phase 1)
+            # ====================================================================
+            # Detect Gmail mention in first message and fetch emails immediately
+            # Pattern: Pattern 6 (Toolkit Usage) - use email fetcher agent
+            if is_first_message:
+                input_text_lower = input_text.lower()
+                has_gmail_mention = "gmail" in input_text_lower or "email" in input_text_lower
+                
+                if has_gmail_mention and safe_session_id:
+                    try:
+                        logger.info(
+                            f"[ChatAgent] 🔧 Detected Gmail mention in first message - "
+                            f"creating email fetcher agent for user {sanitize_user_id_for_log(safe_user_id)}"
+                        )
+                        
+                        # Import email fetcher (Pattern 6: Toolkit Usage)
+                        from app.agents.email_fetcher.email_fetcher_agent import fetch_emails_for_user
+                        from app.services.email_context_storage import get_email_context_storage
+                        
+                        # Fetch emails immediately (synchronous - Pattern 4: Atomicity)
+                        fetch_result = await fetch_emails_for_user(
+                            user_id=safe_user_id,
+                            user_message=input_text,
+                            conversation_id=safe_session_id,
+                            project_id=self.project_id
+                        )
+                        
+                        if fetch_result.get("success") and fetch_result.get("emails"):
+                            emails = fetch_result.get("emails", [])
+                            tool_calls_made = fetch_result.get("tool_calls_made", [])
+                            
+                            # Store email context for other agents (Pattern 4: Atomicity)
+                            storage = get_email_context_storage()
+                            stored = storage.store_email_context(
+                                user_id=safe_user_id,
+                                conversation_id=safe_session_id,
+                                emails=emails,
+                                tool_calls_made=tool_calls_made,
+                                metadata={
+                                    "fetched_at": fetch_result.get("fetched_at"),
+                                    "source": "email_fetcher_agent"
+                                }
+                            )
+                            
+                            if stored:
+                                logger.info(
+                                    f"[ChatAgent] ✅ Email context stored - "
+                                    f"{len(emails)} email(s) fetched, {len(tool_calls_made)} tool call(s)"
+                                )
+                            else:
+                                logger.warning(f"[ChatAgent] ⚠️ Failed to store email context")
+                        else:
+                            error_msg = fetch_result.get("error") or "Unknown error"
+                            logger.warning(
+                                f"[ChatAgent] ⚠️ Email fetch failed: {error_msg} - "
+                                f"continuing without email context"
+                            )
+                        
+                    except Exception as e:
+                        logger.error(
+                            f"[ChatAgent] Failed to fetch emails: {e}",
+                            exc_info=True
+                        )
+                        # Continue without email context - graceful failure
+            
             # Prepare the full context for the agent
             agent_input = prepare_agent_input(
                 input_text, conversation_history, user_info, notepad_context, file_attachments

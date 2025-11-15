@@ -37,49 +37,8 @@ from app.services.agent_coordinator import get_agent_coordinator
 from app.convex_toolkit.api.actions_convex import create_action
 
 logger = logging.getLogger(__name__)
-
-
-def _auto_enrich_email_widget_config(widget_config: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Auto-enrich email widget configs with executionType (Pattern 24).
-    
-    Automatically detects email widgets and adds:
-    - executionType: "tool_based" to familyIdentity
-    
-    Tools come from tool_info (initialized instances), not string references.
-    This eliminates the need for manual Convex updates.
-    """
-    widget_type = widget_config.get("widget_type") or widget_config.get("widgetType", "").lower()
-    default_artifact_type = widget_config.get("defaultArtifactType", "")
-    family_identity = widget_config.get("familyIdentity", {})
-    agent_roster = widget_config.get("agentRoster", [])
-    
-    # Detect email widgets by:
-    # 1. widget_type contains "email" or "communication"
-    # 2. defaultArtifactType is "email"
-    # 3. Any agent in roster has artifactType "email"
-    is_email_widget = (
-        "email" in widget_type or 
-        "communication" in widget_type or
-        default_artifact_type == "email" or
-        any(agent.get("artifactType") == "email" for agent in agent_roster)
-    )
-    
-    if not is_email_widget:
-        return widget_config  # No changes needed
-    
-    # Auto-enrich: Add executionType to familyIdentity
-    if not family_identity.get("executionType"):
-        family_identity["executionType"] = "tool_based"
-        widget_config["familyIdentity"] = family_identity
-        logger.info(
-            f"[WIDGET_EXEC] Auto-enriched email widget: Added executionType='tool_based' "
-            f"to familyIdentity"
-        )
-    
-    # Note: Tools come from tool_info (initialized instances), not string references in roster
-    
-    return widget_config
+# Enable debug logging for widget_artifact_executor
+logger.setLevel(logging.DEBUG)
 
 
 async def execute_widget(
@@ -130,8 +89,7 @@ async def execute_widget(
     execution_id = f"{widget_id}_{int(datetime.now().timestamp())}"
     start_time = time.time()
     
-    # Pattern 24: Auto-enrich email widgets with executionType and tools
-    widget_config = _auto_enrich_email_widget_config(widget_config)
+    # Tool detection handled by orchestrator - no auto-enrichment needed
     
     # 🔍 DEBUG: Raw widget_config dump at entry point
     logger.debug(f"[WIDGET_EXEC] RAW widget_config: {json.dumps({
@@ -201,26 +159,29 @@ async def execute_widget(
         
         # If tool_info provided but tools not initialized (from orchestrator metadata)
         # Re-initialize tools using mentioned_systems (tools list not serializable)
+        # Use same pattern as orchestrator - direct tool initialization
         if tool_info and tool_info.get("mentioned_systems") and not tool_info.get("tools"):
             try:
-                from app.agents.tools import get_tool_factory
-                tool_factory = get_tool_factory()
-                
-                # Initialize tools for each mentioned system
                 tools = []
-                for system_name in tool_info.get("mentioned_systems", []):
-                    tool_instance = await tool_factory.initialize_tools_for_system(
-                        system_name=system_name,
-                        user_id=user_id
-                    )
-                    if tool_instance:
-                        tools.append(tool_instance)
+                mentioned_systems = tool_info.get("mentioned_systems", [])
+                
+                # Initialize tools for each mentioned system (matches orchestrator pattern)
+                for system_name in mentioned_systems:
+                    if system_name == "gmail":
+                        from app.gmail_toolkit.get_gmail_tools import get_gmail_tools_for_user
+                        gmail_tools = await get_gmail_tools_for_user(user_id)
+                        if gmail_tools:
+                            tools.append(gmail_tools)
+                    # Add other systems here as needed (e.g., "slack", "notion")
                 
                 tool_info["tools"] = tools
-                logger.info(
-                    f"[WIDGET_EXEC] 🔧 Re-initialized {len(tools)} tools from orchestrator tool_info: "
-                    f"{tool_info.get('mentioned_systems', [])}"
-                )
+                tool_info["tools_available"] = bool(tools)
+                
+                if tools:
+                    logger.info(
+                        f"[WIDGET_EXEC] 🔧 Re-initialized {len(tools)} tools from orchestrator tool_info: "
+                        f"{mentioned_systems}"
+                    )
                 
                 # Fail fast if tools required but initialization failed
                 family_identity = widget_config.get("familyIdentity", {})
@@ -228,7 +189,7 @@ async def execute_widget(
                 if execution_type == "tool_based" and not tools:
                     raise ValueError(
                         f"[WIDGET_EXEC] CRITICAL: Tool-based execution requires tools but initialization failed. "
-                        f"Mentioned systems: {tool_info.get('mentioned_systems', [])}. "
+                        f"Mentioned systems: {mentioned_systems}. "
                         f"User may need to connect their account or check credentials."
                     )
             except ValueError:
@@ -250,49 +211,12 @@ async def execute_widget(
                     )
                     # Continue without tools - graceful failure for non-tool-based execution
                     tool_info["tools"] = []
+                    tool_info["tools_available"] = False
         
-        # If no tool_info provided, detect tools from execution_prompt
-        elif not tool_info.get("mentioned_systems"):
-            try:
-                from app.agents.tools import get_tool_factory
-                tool_factory = get_tool_factory()
-                
-                if execution_prompt:
-                    tool_result = await tool_factory.get_tools_for_conversation(
-                        conversation_text=execution_prompt,
-                        user_id=user_id
-                    )
-                    
-                    tool_info["tools"] = tool_result.get("tools", [])
-                    tool_info["config"] = tool_result.get("config", {})
-                    tool_info["mentioned_systems"] = tool_result.get("mentioned_systems", [])
-                    
-                    if tool_info["mentioned_systems"]:
-                        logger.info(
-                            f"[WIDGET_EXEC] 🔧 Detected {len(tool_info['mentioned_systems'])} "
-                            f"system mentions: {tool_info['mentioned_systems']}, "
-                            f"tools available: {len(tool_info['tools'])}"
-                        )
-                    else:
-                        logger.debug(f"[WIDGET_EXEC] No system mentions detected in execution_prompt")
-                else:
-                    logger.debug(f"[WIDGET_EXEC] No execution_prompt for tool detection")
-                    
-            except Exception as e:
-                    # Check if tools are required before graceful failure
-                    family_identity = widget_config.get("familyIdentity", {})
-                    execution_type = family_identity.get("executionType", "standard")
-                    if execution_type == "tool_based":
-                        raise ValueError(
-                            f"[WIDGET_EXEC] CRITICAL: Tool-based execution requires tools but detection failed: {e}. "
-                            f"Widget cannot execute without tools."
-                        ) from e
-                    else:
-                        logger.warning(
-                        f"[WIDGET_EXEC] Failed to detect tools: {e}",
-                        exc_info=True
-                        )
-                        # Continue without tools - graceful failure for non-tool-based execution
+        # NO re-detection - orchestrator is single source of truth
+        # If tool_info not provided or missing mentioned_systems, initialize empty
+        if not tool_info.get("mentioned_systems"):
+            logger.debug(f"[WIDGET_EXEC] No tool_info from orchestrator - proceeding without tools")
         
         # ====================================================================
         # STEP 2: PREFLIGHT QUESTION GENERATION (proactive, no exceptions)
@@ -397,7 +321,8 @@ async def execute_widget(
                 widget_config=widget_config,
                 existing_artifacts=existing_artifacts,
                 project_id=project_id,
-                user_id=user_id
+                user_id=user_id,
+                conversation_id=conversation_id  # NEW: Pass conversation_id for email context check (Phase 2)
             )
             
             logger.info(
