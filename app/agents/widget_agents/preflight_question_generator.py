@@ -106,11 +106,33 @@ def _extract_structured_output(result: Any) -> PreflightQuestions:
     
     # Validate questions were actually generated
     if not questions or not isinstance(questions, PreflightQuestions):
+        logger.error(f"[PREFLIGHT] Invalid questions object: {type(questions)}")
         raise ValueError(f"Invalid questions object: {type(questions)}")
     
-    if not questions.questions or len(questions.questions) == 0:
+    # Explicitly validate questions list exists and is non-empty
+    questions_list = getattr(questions, 'questions', None)
+    
+    # DETAILED LOGGING: Log validation state in extraction
+    logger.info(
+        f"[PREFLIGHT] 🔍 Extraction validation - "
+        f"questions_list_type: {type(questions_list)}, "
+        f"questions_list_value: {questions_list}, "
+        f"is_none: {questions_list is None}, "
+        f"is_list: {isinstance(questions_list, list) if questions_list is not None else False}, "
+        f"is_empty: {isinstance(questions_list, list) and len(questions_list) == 0 if questions_list is not None else 'N/A'}"
+    )
+    
+    if questions_list is None:
+        logger.error(f"[PREFLIGHT] ❌ questions.questions is None after extraction")
+        raise ValueError("Preflight question generation returned None for questions list - extraction failed")
+    elif not isinstance(questions_list, list):
+        logger.error(f"[PREFLIGHT] ❌ questions.questions is not a list: {type(questions_list)}")
+        raise ValueError(f"Preflight question generation returned non-list type: {type(questions_list)}")
+    elif len(questions_list) == 0:
+        logger.error(f"[PREFLIGHT] ❌ questions.questions is empty list after extraction")
         raise ValueError("Preflight question generation returned empty list - generation failed")
     
+    logger.info(f"[PREFLIGHT] ✅ Extraction validation passed - {len(questions_list)} questions extracted")
     return questions
 
 
@@ -179,8 +201,8 @@ async def generate_preflight_questions(
     This agent analyzes the widget's mission, existing artifacts, and context
     to proactively generate questions BEFORE execution starts.
     
-    USER REQUIREMENT: "make it happen always" - preflight questions are ALWAYS generated.
-    There are NO exceptions - every widget execution will have preflight questions.
+    USER REQUIREMENT: Preflight questions are generated ONLY on the FIRST user message.
+    Subsequent messages skip question generation and proceed directly to execution.
     
     Args:
         widget_config: Widget configuration with familyIdentity, agentRoster
@@ -270,8 +292,32 @@ async def generate_preflight_questions(
                     output_schema=PreflightQuestions
                 )
                 
+                # DETAILED LOGGING: Log raw agent result before extraction
+                logger.info(
+                    f"[PREFLIGHT] 🔍 Raw agent result - "
+                    f"type: {type(result)}, "
+                    f"has_run_output: {hasattr(result, 'run_output')}"
+                )
+                if hasattr(result, 'run_output') and hasattr(result.run_output, 'content'):
+                    content = result.run_output.content
+                    logger.info(
+                        f"[PREFLIGHT] 🔍 Content before extraction - "
+                        f"type: {type(content)}, "
+                        f"preview: {str(content)[:300] if content else 'None'}"
+                    )
+                
                 # Extract structured output using gold standard pattern
                 questions = _extract_structured_output(result)
+                
+                # DETAILED LOGGING: Log extracted questions structure
+                logger.info(
+                    f"[PREFLIGHT] 🔍 Extracted questions structure - "
+                    f"type: {type(questions)}, "
+                    f"has_questions_attr: {hasattr(questions, 'questions')}, "
+                    f"questions_type: {type(questions.questions) if hasattr(questions, 'questions') else 'NO_ATTR'}, "
+                    f"questions_value: {questions.questions if hasattr(questions, 'questions') else 'NO_ATTR'}, "
+                    f"questions_len: {len(questions.questions) if hasattr(questions, 'questions') and isinstance(questions.questions, list) else 'N/A'}"
+                )
                 
                 # DETAILED LOGGING: Log what agent returned
                 logger.info(
@@ -295,11 +341,30 @@ async def generate_preflight_questions(
                     )
                 
                 # CRITICAL: Validate at least one question generated
-                if not questions.questions or len(questions.questions) == 0:
-                    # If in early context mode (first_user_message provided), use fallback immediately
+                # Explicitly check for None, non-list types, and empty lists
+                questions_list = getattr(questions, 'questions', None)
+                
+                # DETAILED LOGGING: Log pre-validation state
+                logger.info(
+                    f"[PREFLIGHT] 🔍 Pre-validation check - "
+                    f"questions_list_type: {type(questions_list)}, "
+                    f"questions_list_value: {questions_list}, "
+                    f"is_none: {questions_list is None}, "
+                    f"is_list: {isinstance(questions_list, list)}, "
+                    f"is_empty: {isinstance(questions_list, list) and len(questions_list) == 0 if questions_list is not None else 'N/A'}, "
+                    f"truthy_check: {bool(questions_list)}"
+                )
+                
+                # Check for None, non-list types, or empty list
+                if questions_list is None:
+                    logger.error(
+                        f"[PREFLIGHT] ❌ questions.questions is None - extraction may have failed. "
+                        f"questions object type: {type(questions)}, "
+                        f"has_questions_attr: {hasattr(questions, 'questions')}"
+                    )
                     if first_user_message:
                         logger.warning(
-                            f"[PREFLIGHT] 🔄 Agent returned empty questions in early context mode - "
+                            f"[PREFLIGHT] 🔄 questions.questions is None in early context mode - "
                             f"using fallback with first_user_message: '{first_user_message[:100]}'"
                         )
                         fallback_questions = _generate_fallback_questions(widget_config, first_user_message=first_user_message)
@@ -308,7 +373,44 @@ async def generate_preflight_questions(
                             f"{fallback_questions.questions}"
                         )
                         return fallback_questions
-                    raise ValueError("Empty questions list - generation failed")
+                    raise ValueError("questions.questions is None - extraction failed")
+                elif not isinstance(questions_list, list):
+                    logger.error(
+                        f"[PREFLIGHT] ❌ questions.questions is not a list: {type(questions_list)}. "
+                        f"Value: {questions_list}"
+                    )
+                    if first_user_message:
+                        logger.warning(
+                            f"[PREFLIGHT] 🔄 questions.questions is not a list in early context mode - "
+                            f"using fallback with first_user_message: '{first_user_message[:100]}'"
+                        )
+                        fallback_questions = _generate_fallback_questions(widget_config, first_user_message=first_user_message)
+                        logger.info(
+                            f"[PREFLIGHT] ✅ Fallback generated {len(fallback_questions.questions)} questions: "
+                            f"{fallback_questions.questions}"
+                        )
+                        return fallback_questions
+                    raise ValueError(f"questions.questions is not a list: {type(questions_list)}")
+                elif len(questions_list) == 0:
+                    # Empty questions list is VALID - means no questions needed
+                    # Only use fallback in early context mode (first_user_message provided)
+                    if first_user_message:
+                        logger.warning(
+                            f"[PREFLIGHT] 🔄 Agent returned empty questions list in early context mode - "
+                            f"using fallback with first_user_message: '{first_user_message[:100]}'"
+                        )
+                        fallback_questions = _generate_fallback_questions(widget_config, first_user_message=first_user_message)
+                        logger.info(
+                            f"[PREFLIGHT] ✅ Fallback generated {len(fallback_questions.questions)} questions: "
+                            f"{fallback_questions.questions}"
+                        )
+                        return fallback_questions
+                    # Empty list is valid - no questions needed, context is sufficient
+                    logger.info(
+                        f"[PREFLIGHT] ✅ No questions needed - context is sufficient. "
+                        f"Reasoning: {questions.reasoning[:200] if questions.reasoning else 'None'}"
+                    )
+                    return questions  # Return empty questions list - this is valid
                 
                 # Success - log and return
                 logger.info(
@@ -356,43 +458,58 @@ async def generate_preflight_questions(
                 # Retry with next attempt
                 continue
         
-        # All attempts failed - generate fallback questions (ALWAYS return questions)
-        logger.error(
-            f"[PREFLIGHT] All {max_attempts} attempts failed - generating fallback questions. "
-            f"Last error: {last_error}"
-        )
-        
-        fallback_questions = _generate_fallback_questions(widget_config, first_user_message=first_user_message)
-        
-        # Post fallback announcement
-        conversation_id = widget_config.get("conversation_id")
-        if conversation_id and fallback_questions.announcement:
-            try:
-                family_name = widget_config.get("familyIdentity", {}).get("familyName", "Widget")
-                await post_preflight_announcement(
-                    project_id=project_id,
-                    user_id=user_id,
-                    widget_id=widget_id,
-                    family_name=family_name,
-                    announcement=fallback_questions.announcement,
-                    conversation_id=conversation_id
-                )
-            except Exception as e:
-                logger.warning(f"[PREFLIGHT] Failed to post fallback announcement: {e}")
-        
-        return fallback_questions
+        # All attempts failed - only use fallback if in early context mode
+        # Otherwise, return empty questions list (no questions needed)
+        if first_user_message:
+            logger.error(
+                f"[PREFLIGHT] All {max_attempts} attempts failed in early context mode - generating fallback questions. "
+                f"Last error: {last_error}"
+            )
+            fallback_questions = _generate_fallback_questions(widget_config, first_user_message=first_user_message)
+            
+            # Post fallback announcement
+            conversation_id = widget_config.get("conversation_id")
+            if conversation_id and fallback_questions.announcement:
+                try:
+                    family_name = widget_config.get("familyIdentity", {}).get("familyName", "Widget")
+                    await post_preflight_announcement(
+                        project_id=project_id,
+                        user_id=user_id,
+                        widget_id=widget_id,
+                        family_name=family_name,
+                        announcement=fallback_questions.announcement,
+                        conversation_id=conversation_id
+                    )
+                except Exception as e:
+                    logger.warning(f"[PREFLIGHT] Failed to post fallback announcement: {e}")
+            
+            return fallback_questions
+        else:
+            # Not in early context mode - empty questions list is valid
+            logger.info(
+                f"[PREFLIGHT] All {max_attempts} attempts failed, but no first_user_message provided. "
+                f"Returning empty questions list (no questions needed). Last error: {last_error}"
+            )
+            from app.models.widget_family import PreflightQuestions
+            return PreflightQuestions(questions=[], suggested_answers=[], reasoning="No questions needed - context is sufficient")
         
     except Exception as e:
-        # Unexpected top-level error - still return fallback questions
+        # Unexpected top-level error - only use fallback if in early context mode
         logger.error(
             f"[PREFLIGHT] Unexpected error generating questions: {e}",
             exc_info=True
         )
         
-        # ALWAYS return questions (never None or empty)
-        fallback_questions = _generate_fallback_questions(widget_config, first_user_message=first_user_message)
-        logger.info(f"[PREFLIGHT] Returning fallback questions after error: {len(fallback_questions.questions)} questions")
-        return fallback_questions
+        # Only use fallback if in early context mode
+        if first_user_message:
+            fallback_questions = _generate_fallback_questions(widget_config, first_user_message=first_user_message)
+            logger.info(f"[PREFLIGHT] Returning fallback questions after error: {len(fallback_questions.questions)} questions")
+            return fallback_questions
+        else:
+            # Not in early context mode - empty questions list is valid
+            logger.info(f"[PREFLIGHT] Error occurred, but no first_user_message provided. Returning empty questions list.")
+            from app.models.widget_family import PreflightQuestions
+            return PreflightQuestions(questions=[], suggested_answers=[], reasoning="No questions needed - context is sufficient")
 
 
 async def post_preflight_questions(

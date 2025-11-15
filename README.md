@@ -215,7 +215,7 @@ Dynamic project fingerprinting and AI-powered widget generation:
 - **Project Discovery**: AI discovers project characteristics through conversation
 - **Fingerprint Evolution**: Projects learn and adapt based on user interactions
 - **Widget Generation**: AI creates personalized tools for each project
-- **Constellation Mapping**: Visual representation of project relationships
+- **Project Mapping**: Visual representation of project relationships
 
 ### ⚡ Background Job Processing
 Redis-backed async processing for heavy AI operations:
