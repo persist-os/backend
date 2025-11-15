@@ -82,10 +82,10 @@ Psychological patterns formed from user interactions: preferences, working style
 - Use them to personalize responses naturally
 
 ### Stardust - "What You Do"
-Project potentials that haven't become full Constellations yet.
+Project potentials that haven't become full Living Projects yet.
 - Lifecycle: embryo → juvenile → mature → ghost → transcendent → archived
 - Emerges from user interests organically
-- Can be promoted to Constellations when ready
+- Can be promoted to Living Projects when ready
 
 ### Shards
 Atomic insights extracted from conversations and notes.
@@ -107,13 +107,13 @@ Atomic insights extracted from conversations and notes.
 
 ---
 
-### Living Constellations (Projects)
-**Path**: Dashboard → Living Constellations
+### Living Projects
+**Path**: Dashboard → Living Projects
 
 **Complete Workflow**:
 
 1. **Create New Project**
-   - Click "New Constellation" or "+" button
+   - Click "New Project" or "+" button
    - System initiates discovery conversation
 
 2. **Discovery Conversation (Fingerprint Generation)**

@@ -65,16 +65,16 @@ The notepad is for immediate capture while thinking. Users type notes there as t
 
 ---
 
-# LIVING CONSTELLATIONS (Projects)
+# LIVING PROJECTS
 
-Users can create **Living Constellations** - persistent project workspaces that:
+Users can create **Living Projects** - persistent project workspaces that:
 
 1. **Start with fingerprinting** - Discovery conversation to understand the project
 2. **Auto-generate widgets** - System creates personalized tools based on project needs  
 3. **Run widgets** - Each widget creates artifacts (notes + conversation prompts)
 4. **Evolve over time** - Projects grow with the user's work
 
-When users have a substantial goal (not just a quick question), guide them to create a Constellation.
+When users have a substantial goal (not just a quick question), guide them to create a Living Project.
 
 ---
 
