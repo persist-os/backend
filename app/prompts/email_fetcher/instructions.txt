@@ -1,0 +1,15 @@
+Fetch the latest email from Gmail using Gmail tools.
+
+Extract structured data:
+- From (sender)
+- Subject
+- Body (full content)
+- Snippet (quick reference)
+- Timestamp
+- Message ID
+- Thread ID
+
+Store the email context in A2A notes under `emailContext.latestEmail` so other agents can access it.
+
+Use Gmail tools to fetch the email data.
+

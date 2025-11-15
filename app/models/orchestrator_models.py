@@ -5,6 +5,39 @@ from pydantic import BaseModel, Field
 from typing import Optional, List, Literal, Dict, Any
 
 
+class EmailIntent(BaseModel):
+    """Email fetch intent from orchestrator analysis."""
+    
+    query_type: Literal["latest", "search", "unread", "by_sender", "by_date", "by_thread"] = Field(
+        description="Type of email query: latest (most recent), search (by query string), unread (unread emails), by_sender (from specific sender), by_date (date range), by_thread (specific thread)"
+    )
+    
+    search_query: Optional[str] = Field(
+        default=None,
+        description="Search query string for query_type=search (e.g., 'project X', 'meeting notes')"
+    )
+    
+    sender: Optional[str] = Field(
+        default=None,
+        description="Sender email or name for query_type=by_sender (e.g., 'john@example.com', 'John')"
+    )
+    
+    date_range: Optional[str] = Field(
+        default=None,
+        description="Date range for query_type=by_date (e.g., 'last week', '2025-01-01 to 2025-01-31')"
+    )
+    
+    limit: int = Field(
+        default=1,
+        description="Number of emails to fetch (default: 1)"
+    )
+    
+    read_status: Literal["all", "unread", "read"] = Field(
+        default="all",
+        description="Filter by read status: all (no filter), unread (only unread), read (only read)"
+    )
+
+
 class WidgetAction(BaseModel):
     """Widget action decision from orchestrator."""
     
@@ -94,5 +127,10 @@ class OrchestratorDecision(BaseModel):
     needs_immediate_action: bool = Field(
         default=False,
         description="Whether immediate widget action is needed (true if action='create' or action='update', false if action='none')"
+    )
+    
+    email_intent: Optional[EmailIntent] = Field(
+        default=None,
+        description="Email fetch intent if user request involves fetching emails"
     )
 

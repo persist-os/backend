@@ -2,6 +2,16 @@
 
 **Use for:** Key metrics and highlights (KPI cards, dashboards, quick overviews)
 
+## 📧 EMAIL CONTEXT (from A2A notes)
+
+**If summarizing emails:** Check A2A notes for `emailContext.latestEmail`. If email context exists, use email data when available:
+- `latestEmail.from` → Include sender in summary
+- `latestEmail.subject` → Include subject in summary
+- `latestEmail.body` → Summarize email content
+- `latestEmail.snippet` → Use snippet for quick reference
+
+**How to check:** Look for A2A notes with `report.emailContext.latestEmail` field in the enriched context.
+
 **CRITICAL LAYOUT ENFORCEMENT:**
 - The `data_model.layout` field MUST be EXACTLY: `"card"`
 - DO NOT use: "standard", "sections", "grid", or any other layout

@@ -2,6 +2,25 @@
 
 **Use for:** Email composition artifacts (draft emails, outreach emails, follow-ups, proposals)
 
+## 📧 EMAIL CONTEXT (from A2A notes)
+
+**PRIORITY:** Check A2A notes for `emailContext.latestEmail` first. If email context exists, use real data instead of placeholders.
+
+**How to check:** Look for A2A notes with `report.emailContext.latestEmail` field in the enriched context.
+
+**If email context exists, use:**
+- `latestEmail.from` → Use as recipient reference or context (e.g., "In response to email from {from}")
+- `latestEmail.subject` → Use as subject reference or context (e.g., "Re: {subject}" or "Following up on: {subject}")
+- `latestEmail.body` → Use full email body as context for generating response or related content
+- `latestEmail.snippet` → Use snippet for quick reference when body is too long
+
+**FALLBACK:** If no email context exists in A2A notes, use placeholders as described below.
+
+**Example usage:**
+- If generating a reply: Use `latestEmail.from` as the "to" field, `latestEmail.subject` for "Re: {subject}", and reference `latestEmail.body` in your response
+- If generating a follow-up: Reference `latestEmail.subject` and `latestEmail.snippet` for context
+- If generating a new email: Use `latestEmail.body` or `latestEmail.snippet` as context if relevant
+
 **CRITICAL LAYOUT ENFORCEMENT:**
 - The `data_model.layout` field MUST be EXACTLY: `"compose"`
 - DO NOT use: "standard", "sections", "grid", or any other layout

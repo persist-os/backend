@@ -392,6 +392,36 @@ class ContextFormatter:
                             context_parts.append(f"   🎯 Project: {metadata['projectId']}")
                         if metadata.get("conversationId"):
                             context_parts.append(f"   💬 Conversation: {metadata['conversationId']}")
+                
+                # Handle email context (nested structure from email_fetcher)
+                if report.get("emailContext"):
+                    email_context = report["emailContext"]
+                    latest_email = email_context.get("latestEmail")
+                    if latest_email and isinstance(latest_email, dict):
+                        context_parts.append("   📧 Email Context (Latest Email):")
+                        if latest_email.get("from"):
+                            context_parts.append(f"      From: {latest_email['from']}")
+                        if latest_email.get("subject"):
+                            context_parts.append(f"      Subject: {latest_email['subject']}")
+                        if latest_email.get("timestamp"):
+                            from datetime import datetime
+                            try:
+                                ts = latest_email['timestamp']
+                                if isinstance(ts, (int, float)):
+                                    dt = datetime.fromtimestamp(ts / 1000)
+                                    context_parts.append(f"      Timestamp: {dt.strftime('%Y-%m-%d %H:%M:%S')}")
+                            except Exception:
+                                pass  # Skip timestamp formatting on error
+                        if latest_email.get("snippet"):
+                            snippet = latest_email['snippet']
+                            if len(snippet) > 500:
+                                snippet = snippet[:500] + "..."
+                            context_parts.append(f"      Snippet: {snippet}")
+                        if latest_email.get("body"):
+                            body = latest_email['body']
+                            if len(body) > 2000:
+                                body = body[:2000] + "... [truncated - see snippet for full context]"
+                            context_parts.append(f"      Body: {body}")
             elif isinstance(report, str):
                 # Handle simple string reports
                 context_parts.append(f"   📝 Report: {report}")

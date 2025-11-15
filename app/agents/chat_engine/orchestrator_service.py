@@ -15,6 +15,7 @@ from pydantic import BaseModel
 import logging
 import asyncio
 import threading
+from app.agents.email_fetcher.runner import fetch_and_store_email_context
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +140,8 @@ class OrchestratorService:
             try:
                 orchestrator_input = self._format_input(
                     chat_output=chat_output,
-                    enriched_context=enriched_context
+                    enriched_context=enriched_context,
+                    user_input=user_input
                 )
             except Exception as e:
                 logger.error(f"[OrchestratorService] Failed to format input: {e}", exc_info=True)
@@ -253,6 +255,29 @@ class OrchestratorService:
             logger.info(f"[OrchestratorService] 📋 Decision action: {decision.widget_action.action}")
             logger.info(f"[OrchestratorService] 📋 Intelligence updates: cognitive_field={decision.should_update_cognitive_field}")
             
+            # Store email intent in metadata if present
+            email_intent_data = None
+            if decision.email_intent:
+                try:
+                    email_intent_data = decision.email_intent.model_dump() if hasattr(decision.email_intent, 'model_dump') else decision.email_intent
+                    logger.info(f"[OrchestratorService] 📧 Email intent detected: query_type={email_intent_data.get('query_type')}")
+                    
+                    # Trigger email fetcher with dynamic intent (non-blocking)
+                    try:
+                        logger.info(f"[OrchestratorService] Triggering email fetcher with intent")
+                        await fetch_and_store_email_context(
+                            user_id=user_id,
+                            email_intent=email_intent_data,
+                            conversation_id=conversation_id,
+                            project_id=project_id
+                        )
+                        logger.info(f"[OrchestratorService] ✅ Email fetcher triggered successfully")
+                    except Exception as e:
+                        logger.warning(f"[OrchestratorService] Email fetcher failed (non-blocking): {e}", exc_info=True)
+                        # Continue orchestration even if email fetch fails
+                except Exception as e:
+                    logger.warning(f"[OrchestratorService] Failed to extract email intent: {e}", exc_info=True)
+            
             # IDs are required - no lookups needed
             logger.info(
                 f"[OrchestratorService] ✅ Using provided IDs (no lookups): "
@@ -363,6 +388,10 @@ class OrchestratorService:
                 "cognitive_field_update": cognitive_field_update_result,
                 "analysis_summary": decision.analysis_summary
             }
+            
+            # Add email intent to metadata if present
+            if email_intent_data:
+                a2a_metadata["emailIntent"] = email_intent_data
             
             # Add feedback signals to metadata if available
             if feedback_signals:
@@ -681,6 +710,24 @@ Analyze this chat exchange and decide what widgets to create or trigger.
                 widgets_id = result.widgets_id  # Layout ID from Convex
                 widget_id = result.widget_id  # Actual widget ID (Convex ID) - from response
                 logger.info(f"[OrchestratorService] ✅ Widget created: layout_id={widgets_id}, widget_id={widget_id}")
+                
+                # Phase 4: Email fetcher trigger - if email-related widget, fetch email context
+                is_email_widget = (
+                    (capabilities and "email" in [c.lower() for c in capabilities]) or
+                    (widget_name and "email" in widget_name.lower())
+                )
+                if is_email_widget:
+                    try:
+                        logger.info(f"[OrchestratorService] Email-related widget detected, fetching email context")
+                        await fetch_and_store_email_context(
+                            user_id=user_id,
+                            conversation_id=conversation_id,
+                            project_id=project_id
+                        )
+                        logger.info(f"[OrchestratorService] ✅ Email context fetched for email widget")
+                    except Exception as e:
+                        logger.warning(f"[OrchestratorService] Email fetch failed (non-blocking): {e}", exc_info=True)
+                        # Continue widget creation even if email fetch fails (graceful degradation)
                 
                 # ✅ NEW: Automatically trigger widget execution via background job
                 # Widget executor will handle: preflight questions, dependency graph, execution
@@ -1052,7 +1099,8 @@ Analyze this chat exchange and decide what widgets to create or trigger.
     def _format_input(
         self,
         chat_output: str,
-        enriched_context: Dict[str, Any]
+        enriched_context: Dict[str, Any],
+        user_input: Optional[str] = None
     ) -> str:
         """
         Format input prompt for orchestrator.
@@ -1095,10 +1143,17 @@ Analyze this chat exchange and decide what widgets to create or trigger.
         project_goals = enriched_context.get('project_goals', [])
         user_constraints = enriched_context.get('user_constraints', [])
         
+        user_input_section = ""
+        if user_input:
+            user_input_section = f"""
+**USER'S ORIGINAL REQUEST:**
+{user_input}
+"""
+        
         return f"""
 **CHAT SAID TO USER:**
 {chat_output}
-
+{user_input_section}
 **PROJECT CONTEXT:**
 Goals: {', '.join(project_goals) if project_goals else 'None yet'}
 Constraints: {', '.join(user_constraints) if user_constraints else 'None'}
@@ -1108,6 +1163,24 @@ Constraints: {', '.join(user_constraints) if user_constraints else 'None'}
 
 **EXISTING ARTIFACTS ({len(artifacts)}):**
 {chr(10).join(artifact_info) if artifact_info else "  None"}
+
+**EMAIL INTENT EXTRACTION:**
+If the user request involves fetching emails, extract email_intent with the following fields:
+- query_type: "latest" (most recent), "search" (by query string), "unread" (unread emails), "by_sender" (from specific sender), "by_date" (date range), "by_thread" (specific thread)
+- search_query: Optional search string for query_type=search (e.g., "project X", "meeting notes")
+- sender: Optional sender email/name for query_type=by_sender (e.g., "john@example.com", "John")
+- date_range: Optional date range for query_type=by_date (e.g., "last week", "2025-01-01 to 2025-01-31")
+- limit: Number of emails to fetch (default: 1)
+- read_status: "all" (no filter), "unread" (only unread), "read" (only read)
+
+Examples:
+- "get emails from John" → query_type=by_sender, sender="John", limit=1
+- "get unread emails" → query_type=unread, read_status=unread, limit=1
+- "get latest email" → query_type=latest, limit=1
+- "get emails about project X" → query_type=search, search_query="project X", limit=1
+- "get 5 unread emails from last week" → query_type=unread, read_status=unread, date_range="last week", limit=5
+
+If user request does NOT involve fetching emails, set email_intent to null.
 
 **YOUR TASK:**
 Narrate what you're doing naturally (3-5 sentences):
