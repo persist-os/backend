@@ -20,6 +20,7 @@ class ContextProfile(BaseModel):
     include_project_items: bool = False
     include_notepad: bool = False
     include_files: bool = False
+    include_artifacts: bool = False
     manual_overrides: Dict[str, Any] = Field(default_factory=dict)
 
 

@@ -22,7 +22,6 @@ from typing import Dict, Any, Optional, List
 from datetime import datetime
 
 from app.agents.widget_agents.widget_operation_helpers import (
-    discover_project_artifacts,
     discover_sibling_families,
     plan_artifact_actions,
     track_prompt_effectiveness,
@@ -33,6 +32,7 @@ from app.agents.widget_agents.conversational_entity_factory import get_conversat
 from app.agents.widget_agents.artifact_generator import generate_artifacts_from_plan
 from app.services.agent_execution_planner import get_agent_execution_planner
 from app.services.agent_coordinator import get_agent_coordinator
+from app.services.widget_context_coordinator import get_widget_context_coordinator
 from app.convex_toolkit.api.actions_convex import create_action
 
 logger = logging.getLogger(__name__)
@@ -119,20 +119,33 @@ async def execute_widget(
         # STEP 1: RUNTIME DISCOVERY (dynamic, no pre-defined relationships)
         # ====================================================================
         
-        logger.info(f"[WIDGET_EXEC] Discovering artifacts and siblings")
+        logger.info(f"[WIDGET_EXEC] Discovering siblings (artifacts handled by coordinator)")
         
         # Inject conversation_id into widget_config for agent announcements
         widget_config_with_conversation = {**widget_config, "conversation_id": conversation_id}
         
-        # Fetch in parallel for speed
-        existing_artifacts, sibling_families = await asyncio.gather(
-            discover_project_artifacts(project_id, user_id),
-            discover_sibling_families(project_id, user_id, widget_id)
+        # Fetch siblings only (artifacts will be fetched by coordinator)
+        sibling_families = await discover_sibling_families(project_id, user_id, widget_id)
+        
+        # Get coordinator instance and initialize context (empty list, coordinator will fetch)
+        coordinator = get_widget_context_coordinator()
+        await coordinator.initialize_context(
+            project_id=project_id,
+            user_id=user_id,
+            execution_id=execution_id,
+            initial_artifacts=[]  # Empty list, coordinator will fetch via refresh_artifacts()
+        )
+        
+        # Refresh artifacts to populate coordinator state
+        await coordinator.refresh_artifacts(
+            project_id=project_id,
+            user_id=user_id,
+            execution_id=execution_id
         )
         
         logger.info(
-            f"[WIDGET_EXEC] Discovered {len(existing_artifacts)} artifacts, "
-            f"{len(sibling_families)} siblings"
+            f"[WIDGET_EXEC] Discovered {len(sibling_families)} siblings "
+            f"(artifacts managed by coordinator)"
         )
         
         # ====================================================================
@@ -153,6 +166,17 @@ async def execute_widget(
             )
             
             # Step 1: Plan multi-agent execution
+            # Get artifacts from coordinator for planning
+            context = await coordinator.get_context_for_agent(
+                agent_id="planner",
+                step="planning",
+                dependencies=[],
+                project_id=project_id,
+                user_id=user_id,
+                execution_id=execution_id
+            )
+            existing_artifacts = context.get("existing_artifacts", [])
+            
             planner = get_agent_execution_planner()
             execution_plan = await planner.plan_execution(
                 widget_config=widget_config,
@@ -167,16 +191,18 @@ async def execute_widget(
             )
             
             # Step 2: Execute multi-agent plan (agents coordinate with dependencies)
-            coordinator = get_agent_coordinator()
-            coordination_result = await coordinator.execute_plan(
+            # Coordinator is already initialized above, execute_plan will use it internally
+            agent_coordinator = get_agent_coordinator()
+            coordination_result = await agent_coordinator.execute_plan(
                 plan=execution_plan,
                 widget_config=widget_config,
-                existing_artifacts=existing_artifacts,
+                existing_artifacts=[],  # Empty list, coordinator will fetch internally
                 sibling_families=sibling_families,
                 project_id=project_id,
                 user_id=user_id,
                 conversation_id=conversation_id,  # REQUIRED: Chat always provides conversation_id
-                execution_prompt=execution_prompt
+                execution_prompt=execution_prompt,
+                session_id=execution_id  # Pass execution_id as session_id
             )
             
             if not coordination_result.get("success"):
@@ -234,6 +260,17 @@ async def execute_widget(
                 f"(no roster or single agent)"
             )
             
+            # Get artifacts from coordinator for single-agent path
+            context = await coordinator.get_context_for_agent(
+                agent_id="single_agent",
+                step="execution",
+                dependencies=[],
+                project_id=project_id,
+                user_id=user_id,
+                execution_id=execution_id
+            )
+            existing_artifacts = context.get("existing_artifacts", [])
+            
             # Plan actions first
             action_plan = await plan_artifact_actions(
                 widget_config=widget_config_with_conversation,
@@ -247,11 +284,7 @@ async def execute_widget(
                 logger.info(f"[WIDGET_EXEC] Collaboration: {action_plan.collaboration_notes}")
             
             # Execute plan (create/update artifacts with proper locking)
-            # Pass user answers to artifact generation
-            execution_context = {
-                'user_answers': user_answers,
-                'execution_prompt': execution_prompt
-            }
+            # Note: Chat handles user questions via orchestrator structured output - widgets don't collect user input
             generated_artifacts = await generate_artifacts_from_plan(
                 action_plan=action_plan,
                 widget_config=widget_config_with_conversation,
@@ -259,13 +292,18 @@ async def execute_widget(
                 project_id=project_id,
                 user_id=user_id,
                 conversation_id=conversation_id,
-                execution_prompt=execution_prompt,
-                user_answers=user_answers  # Pass answers to artifact generation
+                execution_prompt=execution_prompt
             )
         
         logger.info(
             f"[WIDGET_EXEC] Successfully generated {len(generated_artifacts)} artifacts"
         )
+        
+        # Cleanup coordinator context after execution
+        try:
+            await coordinator.cleanup(project_id=project_id, execution_id=execution_id)
+        except Exception as e:
+            logger.warning(f"[WIDGET_EXEC] Failed to cleanup coordinator context: {e}")
         
         # ====================================================================
         # STEP 3: STORE A2A NOTE (Pattern B: A2A Posting)
