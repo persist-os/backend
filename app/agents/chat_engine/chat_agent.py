@@ -23,6 +23,7 @@ from app.agents.chat_engine.core.context_preparation import enrich_chat_context
 from app.agents.chat_engine.persistence.conversation_manager import persist_conversation
 from app.agents.shared.context_formatter import context_formatter
 from app.models.agent_invocation_models import ContextProfile
+from app.models.chat_models import ChatResponse
 from app.services.adaptive_model_selector import adaptive_model_selector
 from app.utility.log_sanitizer import sanitize_user_id_for_log
 
@@ -292,6 +293,7 @@ class ChatAgent:
             
             # Use run_agent() with stream=False for non-streaming response
             # Extract feedback signals automatically (NO NEW LLM CALLS - uses pattern matching)
+            # ✅ STRUCTURED OUTPUT: Use ChatResponse model for reliable question detection and A2A notes
             response = await run_agent(
                 user_id=safe_user_id,
                 input=agent_input,
@@ -307,6 +309,7 @@ class ChatAgent:
                 max_tokens=2048,
                 project_id=self.project_id,
                 widget_id=self.widget_id,
+                output_schema=ChatResponse,  # ✅ Structured output for reliable question detection and A2A notes
                 extract_feedback=True,  # NEW: Extract feedback signals from interaction
                 # ✨ CONSOLIDATED POST-ACTIONS: All actions in one place
                 post_actions=[
@@ -347,17 +350,79 @@ class ChatAgent:
                         feedback_signals=response.feedback_signals
             )
             
-            # Extract response content from run_agent result
-            from app.utils.runoutput_utils import extract_content_from_runoutput
-            response_content = extract_content_from_runoutput(
-                response,
-                fallback_content="I'm here to help! What would you like to discuss?"
-            )
+            # Extract structured response from run_agent result
+            # ✅ STRUCTURED OUTPUT: Extract ChatResponse Pydantic model, fallback to plain text
+            # CRITICAL: Agno puts parsed Pydantic model in run_output.content when output_schema is used
+            chat_response = None
+            response_content = "I'm here to help! What would you like to discuss?"
+            
+            try:
+                # Extract structured output using centralized function
+                from app.utils.structured_output import get_structured_output
+                chat_response = get_structured_output(response, ChatResponse)
+                
+                if chat_response:
+                    response_content = chat_response.content
+                    logger.info(f"[ChatAgent] ✅ Using ChatResponse from structured output")
+                elif hasattr(response, 'run_output') and response.run_output:
+                    content = response.run_output.content if hasattr(response.run_output, 'content') else None
+                    
+                    if isinstance(content, str):
+                        # Step 2: Try to parse JSON string to ChatResponse
+                        try:
+                            # Check if it's a JSON string
+                            if content.strip().startswith('{'):
+                                content_dict = json.loads(content)
+                                chat_response = ChatResponse(**content_dict)
+                                response_content = chat_response.content
+                                logger.info(f"[ChatAgent] ✅ Parsed ChatResponse from JSON string")
+                            else:
+                                # Not JSON, use as plain text
+                                response_content = content
+                                logger.info(f"[ChatAgent] ⚠️ Content is not JSON, using as plain text")
+                        except (json.JSONDecodeError, ValueError, TypeError) as e:
+                            # Not valid JSON, use as plain text
+                            response_content = content
+                            logger.info(f"[ChatAgent] ⚠️ Failed to parse JSON, using as plain text: {e}")
+                    elif isinstance(content, dict):
+                        # Already a dict, create ChatResponse model
+                        chat_response = ChatResponse(**content)
+                        response_content = chat_response.content
+                        logger.info(f"[ChatAgent] ✅ Created ChatResponse from dict")
+                    elif content is not None:
+                        # Use content as-is (fallback)
+                        response_content = str(content)
+                        logger.warning(f"[ChatAgent] ⚠️ Unexpected content type: {type(content)}, using as string")
+                
+                # Step 3: Fallback to plain text extraction if nothing worked
+                if not response_content or response_content == "I'm here to help! What would you like to discuss?":
+                    from app.utils.runoutput_utils import extract_content_from_runoutput
+                    extracted = extract_content_from_runoutput(
+                        response,
+                        fallback_content="I'm here to help! What would you like to discuss?"
+                    )
+                    if extracted and extracted != "I'm here to help! What would you like to discuss?":
+                        response_content = extracted
+                        logger.info(f"[ChatAgent] ⚠️ Using fallback extraction")
+                        
+            except Exception as e:
+                logger.error(f"[ChatAgent] Error extracting ChatResponse: {e}", exc_info=True)
+                # Fallback to plain text extraction
+                from app.utils.runoutput_utils import extract_content_from_runoutput
+                response_content = extract_content_from_runoutput(
+                    response,
+                    fallback_content="I'm here to help! What would you like to discuss?"
+                )
+            
+            # Store chat_response in result for post-actions to access
+            if chat_response:
+                logger.debug(f"[ChatAgent] Structured response: hasQuestions={chat_response.hasQuestions}, awaitingUserResponse={chat_response.awaitingUserResponse}")
             
             # Add AI response to memory
             await self.memory.append(memory_key, "Assistant", response_content, safe_user_id)
             
             # Prepare result to return immediately
+            # Include structured response data if available
             result = {
                 "response": response_content,
                 "status": "success",
@@ -368,6 +433,18 @@ class ChatAgent:
                     "background_processing": True
                 }
             }
+            
+            # Add structured response fields if ChatResponse was extracted
+            if chat_response:
+                result["hasQuestions"] = chat_response.hasQuestions
+                result["questions"] = chat_response.questions
+                result["awaitingUserResponse"] = chat_response.awaitingUserResponse
+                result["responseOptions"] = chat_response.responseOptions.model_dump() if chat_response.responseOptions else None
+                # Store chat_response in response object for post-actions to access
+                # response.output_data should already be set by run_agent() when output_schema is used
+                if not hasattr(response, 'output_data') or not response.output_data:
+                    # Fallback: ensure output_data is available for post-actions
+                    response.output_data = chat_response
             
             logger.info(
                 f"[ChatAgent] ⚡ RESPONSE SENT (post-actions executing in background) - user: {safe_user_id} | "
@@ -623,15 +700,16 @@ class ChatAgent:
                 "output_type": "chat"
             }
             
-            # Get the stream generator (await the coroutine first)
-            stream = await run_agent(
+            # ✅ STRUCTURED OUTPUT: Wait for full response, parse, then stream only content
+            # CRITICAL: Must use stream=False to get structured output, then stream parsed content
+            response = await run_agent(
                 user_id=safe_user_id,
                 input=agent_input,
                 agent_type="chat",
                 session_id=safe_session_id,
-                stream=True,  # Enable streaming
-                provider="azure",  # ✅ Use Azure AI Foundry
-                model_id="gpt-4.1",  # ✅ Use GPT 4.1 from azure_registry
+                stream=False,  # ✅ Non-streaming to get structured output
+                provider=model_config.get("provider") or "azure",
+                model_id=model_config.get("model_id") or "gpt-4.1",
                 context_profile=context_profile,  # ✅ Context enrichment handled by agent_factory
                 user_info=user_info,
                 notepad_context=notepad_context,
@@ -639,6 +717,8 @@ class ChatAgent:
                 max_tokens=2048,
                 project_id=self.project_id,
                 widget_id=self.widget_id,
+                output_schema=ChatResponse,  # ✅ Structured output for reliable question detection and A2A notes
+                extract_feedback=True,
                 # ✨ CONSOLIDATED POST-ACTIONS: All actions in one place
                 post_actions=[
                     "PersistConversation",       # Persist messages FIRST (required for title generation)
@@ -653,43 +733,91 @@ class ChatAgent:
                 telemetry_context=telemetry_context
             )
             
-            full_response = ""
-            async for chunk in stream:
-                # Accumulate response
-                if chunk.startswith("data: "):
-                    if chunk.strip() != "data: [DONE]\n\n":
-                        try:
-                            chunk_data = json.loads(chunk[6:])
-                            if chunk_data.get("type") == "content":
-                                full_response += chunk_data.get("data", "")
-                        except json.JSONDecodeError:
-                            pass
+            # Extract structured response - same logic as non-streaming path
+            chat_response = None
+            response_content = "I'm here to help! What would you like to discuss?"
+            
+            try:
+                # Extract structured output using centralized function
+                from app.utils.structured_output import get_structured_output
+                chat_response = get_structured_output(response, ChatResponse)
                 
-                # Yield chunk as-is (already SSE formatted)
-                yield chunk
+                if chat_response:
+                    response_content = chat_response.content
+                    logger.info(f"[ChatAgent:Stream] ✅ Using ChatResponse from structured output")
+                elif hasattr(response, 'run_output') and response.run_output:
+                    content = response.run_output.content if hasattr(response.run_output, 'content') else None
+                    
+                    if isinstance(content, str):
+                        try:
+                            if content.strip().startswith('{'):
+                                content_dict = json.loads(content)
+                                chat_response = ChatResponse(**content_dict)
+                                response_content = chat_response.content
+                                logger.info(f"[ChatAgent:Stream] ✅ Parsed ChatResponse from JSON string")
+                            else:
+                                response_content = content
+                        except (json.JSONDecodeError, ValueError, TypeError) as e:
+                            response_content = content
+                    elif isinstance(content, dict):
+                        chat_response = ChatResponse(**content)
+                        response_content = chat_response.content
+                        logger.info(f"[ChatAgent:Stream] ✅ Created ChatResponse from dict")
+                    elif content is not None:
+                        response_content = str(content)
+            except Exception as e:
+                logger.error(f"[ChatAgent:Stream] Error extracting ChatResponse: {e}", exc_info=True)
+                from app.utils.runoutput_utils import extract_content_from_runoutput
+                response_content = extract_content_from_runoutput(
+                    response,
+                    fallback_content="I'm here to help! What would you like to discuss?"
+                )
+            
+            # Stream only content (not JSON) - simulate streaming by chunking content
+            # This provides the streaming UX while using structured output
+            chunk_size = 50  # Characters per chunk
+            for i in range(0, len(response_content), chunk_size):
+                chunk_text = response_content[i:i + chunk_size]
+                chunk_data = json.dumps({
+                    "type": "content",
+                    "data": chunk_text
+                })
+                yield f"data: {chunk_data}\n\n"
+                # Small delay to simulate real streaming
+                await asyncio.sleep(0.01)
             
             logger.info(
                 f"[ChatAgent:Stream] ✅ Streaming complete - user: {safe_user_id} | "
-                f"response_length: {len(full_response)} chars"
+                f"response_length: {len(response_content)} chars"
             )
             
             # Add AI response to memory
-            await self.memory.append(memory_key, "Assistant", full_response, safe_user_id)
+            await self.memory.append(memory_key, "Assistant", response_content, safe_user_id)
             
             # ✅ FIX: Persistence is handled by PersistConversationAction post-action (line 634)
             # Removed duplicate persist_conversation() call to prevent message duplication
             # Streaming path now matches non-streaming path: both use post-actions only
             
-            # Yield completion event IMMEDIATELY (user gets response)
+            # Yield completion event with structured response fields
+            complete_metadata = {
+                "is_first_message": is_first_message,
+                "has_notepad_context": bool(notepad_context),
+                "background_processing": True
+            }
+            
+            # Add structured response fields if ChatResponse was extracted
+            if chat_response:
+                complete_metadata["hasQuestions"] = chat_response.hasQuestions
+                complete_metadata["questions"] = chat_response.questions
+                complete_metadata["awaitingUserResponse"] = chat_response.awaitingUserResponse
+                if chat_response.responseOptions:
+                    complete_metadata["responseOptions"] = chat_response.responseOptions.model_dump()
+            
             complete_data = json.dumps({
                 "type": "complete",
                 "data": {
                     "session_id": safe_session_id,  # Use session_id from context (persisted by post-action)
-                    "metadata": {
-                        "is_first_message": is_first_message,
-                        "has_notepad_context": bool(notepad_context),
-                        "background_processing": True
-                    }
+                    "metadata": complete_metadata
                 }
             })
             yield f"data: {complete_data}\n\n"

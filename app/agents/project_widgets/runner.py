@@ -192,7 +192,19 @@ def _parse_single_widget(run_output: Any) -> Optional[Dict[str, Any]]:
     This eliminates JSON parsing errors.
     """
     try:
-        # Extract content from run_output (AgentInvocationResult)
+        # Extract structured output using centralized function
+        from app.utils.structured_output import get_structured_output
+        content = get_structured_output(run_output, WidgetFamily)
+        
+        if content:
+            logger.info(f"[SingleWidget] ✅ Received structured WidgetFamily from agent")
+            # Convert Pydantic model to dict (use by_alias=True for camelCase)
+            widget_family = content.model_dump(by_alias=True)
+            widget_type = widget_family.get('widgetType') or widget_family.get('widget_type')
+            logger.info(f"[SingleWidget] Parsed: {widget_type}")
+            return widget_family
+        
+        # Fallback: Try to extract content manually if centralized function didn't find it
         if hasattr(run_output, 'run_output') and hasattr(run_output.run_output, 'content'):
             content = run_output.run_output.content
         elif hasattr(run_output, 'content'):
@@ -203,7 +215,7 @@ def _parse_single_widget(run_output: Any) -> Optional[Dict[str, Any]]:
         
         # If output_schema was used, content is a Pydantic WidgetFamily instance
         if isinstance(content, WidgetFamily):
-            logger.info(f"[SingleWidget] ✅ Received structured WidgetFamily from agent")
+            logger.info(f"[SingleWidget] ✅ Received structured WidgetFamily from agent (fallback)")
             # Convert Pydantic model to dict (use by_alias=True for camelCase)
             widget_family = content.model_dump(by_alias=True)
             widget_type = widget_family.get('widgetType') or widget_family.get('widget_type')
