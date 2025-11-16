@@ -15,6 +15,7 @@ from typing import Dict, Any, List, Optional
 
 from app.agents.agent_factory import run_agent
 from app.models.agent_invocation_models import AgentInvocationResult, ContextProfile
+from app.models.prompt_generator_models import PromptGenerationOutput
 
 logger = logging.getLogger(__name__)
 
@@ -228,11 +229,48 @@ Context variables available (use these in your prompt):
 - {{{{siblings}}}} - Other widget families in project
 - {{{{execution_context}}}} - User's execution prompt
 
+TOOL SELECTION:
+Based on the agent's role, responsibilities, and operation, select ONE specific tool that the agent needs:
+- Research/analysis tasks → "search_web" or "search_wikipedia" (choose most specific)
+- Email sending tasks → "send_email", "send_email_reply", or "create_draft_email" (choose most specific)
+- Email reading tasks → "get_latest_emails", "get_unread_emails", "search_emails", "get_emails_by_thread", etc. (choose most specific)
+- Calculation tasks → "calculate"
+- Widget creation → "create_widget"
+- Widget updates → "update_widget"
+- No clear need → null (don't select a tool "just in case")
+
+CRITICAL: Use granular, specific tool names. "get_latest_emails" is better than "read_email" because it's clear what the agent can do. The goal is to give the agent ONE very specific capability so it cannot mess up.
+
+Available Tools:
+**Email Reading:**
+- "get_latest_emails" - Get the latest X emails from inbox
+- "get_unread_emails" - Get unread emails
+- "search_emails" - Search emails by query string
+- "get_emails_by_thread" - Get all emails from a specific thread
+- "get_emails_by_date" - Get emails within a date range
+- "get_emails_from_user" - Get emails from a specific sender
+- "get_starred_emails" - Get starred emails
+- "get_emails_by_context" - Get emails matching a search term/context
+- "read_email" - Generic read (use specific method above if possible)
+
+**Email Sending:**
+- "send_email" - Send email immediately
+- "send_email_reply" - Reply to an existing email thread
+- "create_draft_email" - Create and save a draft email
+
+**Other Tools:**
+- "search_web" - Search the web using Google
+- "search_wikipedia" - Search Wikipedia
+- "calculate" - Perform calculations
+- "create_widget" - Create new widgets
+- "update_widget" - Update existing widgets
+
 Return ONLY the prompt text, no explanation.{learning_context}"""
             
-            # Generate using LLM with timeout protection
+            # Generate using LLM with timeout protection and structured output
             # CRITICAL: Include full context profile for prompt generation (vector search, project items, A2A notes)
             # This ensures prompt_generator has access to relevant user context for better prompt quality
+            # CRITICAL: Use structured output to get both prompt and tool selection
             try:
                 result = await asyncio.wait_for(
                     run_agent(
@@ -244,6 +282,7 @@ Return ONLY the prompt text, no explanation.{learning_context}"""
                         project_id=project_id,
                         widget_id=widget_id,
                         widget_config=widget_config,
+                        output_schema=PromptGenerationOutput,  # Structured output for prompt + tool
                         context_profile=ContextProfile(
                             include_user_info=True,
                             include_shards=True,  # Vector search enabled
@@ -295,11 +334,44 @@ Return ONLY the prompt text, no explanation.{learning_context}"""
                 )
                 return None
             
-            generated_prompt = result.run_output.content
+            # Extract structured output (prompt + tool)
+            output_content = result.run_output.content
             
+            # Parse structured output
+            if isinstance(output_content, dict):
+                # Already parsed as dict (structured output)
+                generated_prompt = output_content.get("prompt", "")
+                selected_tool = output_content.get("tool")
+            elif isinstance(output_content, PromptGenerationOutput):
+                # Already parsed as Pydantic model
+                generated_prompt = output_content.prompt
+                selected_tool = output_content.tool
+            elif isinstance(output_content, str):
+                # Fallback: Try to parse as JSON string
+                try:
+                    import json
+                    parsed = json.loads(output_content)
+                    generated_prompt = parsed.get("prompt", "")
+                    selected_tool = parsed.get("tool")
+                except (json.JSONDecodeError, AttributeError):
+                    # Legacy: String output (no structured output)
+                    generated_prompt = output_content
+                    selected_tool = None
+                    logger.warning(
+                        f"[PromptGen] Legacy string output detected - no tool selection. "
+                        f"widget_id={widget_id}, operation={operation}"
+                    )
+            else:
+                logger.error(
+                    f"[PromptGen] Invalid content type: {type(output_content)} - "
+                    f"widget_id={widget_id}, operation={operation}, user_id={user_id}"
+                )
+                return None
+            
+            # Validate prompt
             if not isinstance(generated_prompt, str):
                 logger.error(
-                    f"[PromptGen] Invalid content type: {type(generated_prompt)} - "
+                    f"[PromptGen] Invalid prompt type: {type(generated_prompt)} - "
                     f"widget_id={widget_id}, operation={operation}, user_id={user_id}"
                 )
                 return None
@@ -312,7 +384,18 @@ Return ONLY the prompt text, no explanation.{learning_context}"""
                 )
                 return None
             
-            logger.info(f"[PromptGen] Generated prompt: {len(generated_prompt)} chars")
+            # Validate tool (must be string or None)
+            if selected_tool is not None and not isinstance(selected_tool, str):
+                logger.warning(
+                    f"[PromptGen] Invalid tool type: {type(selected_tool)} - expected string or None. "
+                    f"widget_id={widget_id}, operation={operation}, setting tool=None"
+                )
+                selected_tool = None
+            
+            logger.info(
+                f"[PromptGen] Generated prompt: {len(generated_prompt)} chars, "
+                f"tool: {selected_tool or 'none'}"
+            )
             
             # Save to Convex
             from app.convex_toolkit.api.prompts_convex import create_widget_prompt
@@ -337,7 +420,8 @@ Return ONLY the prompt text, no explanation.{learning_context}"""
                 operation=operation,
                 content=generated_prompt,
                 tags=tags,
-                user_id=user_id
+                user_id=user_id,
+                tool=selected_tool  # Pass tool from structured output
             )
             
             if prompt_id_response.success:

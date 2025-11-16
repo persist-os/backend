@@ -2,24 +2,44 @@
 
 **Use for:** Email composition artifacts (draft emails, outreach emails, follow-ups, proposals)
 
-## 📧 EMAIL CONTEXT (from A2A notes)
+## 📧 EMAIL CONTEXT (Priority Order)
 
-**PRIORITY:** Check A2A notes for `emailContext.latestEmail` first. If email context exists, use real data instead of placeholders.
+**PRIORITY 1: Use GmailTools if available (Intelligent Tool Selection System)**
 
-**How to check:** Look for A2A notes with `report.emailContext.latestEmail` field in the enriched context.
+If you have access to GmailTools (check if tools are enabled), fetch emails directly:
+- Use `get_latest_emails(limit=1)` to get the most recent email
+- Use `search_emails(query="...")` to search for specific emails
+- Use `get_email_thread(thread_id="...")` to get email thread context
 
-**If email context exists, use:**
-- `latestEmail.from` → Use as recipient reference or context (e.g., "In response to email from {from}")
-- `latestEmail.subject` → Use as subject reference or context (e.g., "Re: {subject}" or "Following up on: {subject}")
-- `latestEmail.body` → Use full email body as context for generating response or related content
-- `latestEmail.snippet` → Use snippet for quick reference when body is too long
+**GmailTools returns:**
+- `from` → Sender email address
+- `subject` → Email subject line
+- `body` → Full email body content
+- `snippet` → Email snippet (short preview)
+- `timestamp` → Email timestamp
+- `messageId` → Gmail message ID
+- `threadId` → Gmail thread ID
 
-**FALLBACK:** If no email context exists in A2A notes, use placeholders as described below.
+**Example usage with GmailTools:**
+- If generating a reply: Fetch latest email using `get_latest_emails(limit=1)`, use `from` as "to" field, use `subject` for "Re: {subject}", reference `body` in response
+- If generating a follow-up: Search relevant emails using `search_emails(query="subject:...")`, reference found emails in context
+- If generating a new email: Use fetched email data as context if relevant
 
-**Example usage:**
-- If generating a reply: Use `latestEmail.from` as the "to" field, `latestEmail.subject` for "Re: {subject}", and reference `latestEmail.body` in your response
-- If generating a follow-up: Reference `latestEmail.subject` and `latestEmail.snippet` for context
-- If generating a new email: Use `latestEmail.body` or `latestEmail.snippet` as context if relevant
+**PRIORITY 2: Check A2A notes for `emailContext.latestEmail` (Fallback)**
+
+If GmailTools is not available, check A2A notes for `emailContext.latestEmail`:
+- Look for A2A notes with `report.emailContext.latestEmail` field in enriched context
+- If email context exists, use real data instead of placeholders
+
+**If A2A email context exists, use:**
+- `latestEmail.from` → Use as recipient reference or context
+- `latestEmail.subject` → Use as subject reference or context
+- `latestEmail.body` → Use full email body as context
+- `latestEmail.snippet` → Use snippet for quick reference
+
+**PRIORITY 3: Use placeholders (Last Resort)**
+
+If no email context exists (neither GmailTools nor A2A notes), use placeholders as described below.
 
 **CRITICAL LAYOUT ENFORCEMENT:**
 - The `data_model.layout` field MUST be EXACTLY: `"compose"`

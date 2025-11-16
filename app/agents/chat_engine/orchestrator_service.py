@@ -15,7 +15,6 @@ from pydantic import BaseModel
 import logging
 import asyncio
 import threading
-from app.agents.email_fetcher.runner import fetch_and_store_email_context
 
 logger = logging.getLogger(__name__)
 
@@ -255,26 +254,14 @@ class OrchestratorService:
             logger.info(f"[OrchestratorService] 📋 Decision action: {decision.widget_action.action}")
             logger.info(f"[OrchestratorService] 📋 Intelligence updates: cognitive_field={decision.should_update_cognitive_field}")
             
-            # Store email intent in metadata if present
-            email_intent_data = None
+            # Store email intent in metadata if present (for widget agents to use)
+            # Widget agents will fetch emails using tools assigned by Intelligent Tool Selection System
             if decision.email_intent:
                 try:
                     email_intent_data = decision.email_intent.model_dump() if hasattr(decision.email_intent, 'model_dump') else decision.email_intent
-                    logger.info(f"[OrchestratorService] 📧 Email intent detected: query_type={email_intent_data.get('query_type')}")
-                    
-                    # Trigger email fetcher with dynamic intent (non-blocking)
-                    try:
-                        logger.info(f"[OrchestratorService] Triggering email fetcher with intent")
-                        await fetch_and_store_email_context(
-                            user_id=user_id,
-                            email_intent=email_intent_data,
-                            conversation_id=conversation_id,
-                            project_id=project_id
-                        )
-                        logger.info(f"[OrchestratorService] ✅ Email fetcher triggered successfully")
-                    except Exception as e:
-                        logger.warning(f"[OrchestratorService] Email fetcher failed (non-blocking): {e}", exc_info=True)
-                        # Continue orchestration even if email fetch fails
+                    logger.info(f"[OrchestratorService] 📧 Email intent detected: query_type={email_intent_data.get('query_type')} - storing in metadata for widget agents")
+                    # Email intent will be stored in A2A note metadata below
+                    # Widget agents will fetch emails using GmailTools (assigned via Intelligent Tool Selection System)
                 except Exception as e:
                     logger.warning(f"[OrchestratorService] Failed to extract email intent: {e}", exc_info=True)
             
@@ -711,23 +698,8 @@ Analyze this chat exchange and decide what widgets to create or trigger.
                 widget_id = result.widget_id  # Actual widget ID (Convex ID) - from response
                 logger.info(f"[OrchestratorService] ✅ Widget created: layout_id={widgets_id}, widget_id={widget_id}")
                 
-                # Phase 4: Email fetcher trigger - if email-related widget, fetch email context
-                is_email_widget = (
-                    (capabilities and "email" in [c.lower() for c in capabilities]) or
-                    (widget_name and "email" in widget_name.lower())
-                )
-                if is_email_widget:
-                    try:
-                        logger.info(f"[OrchestratorService] Email-related widget detected, fetching email context")
-                        await fetch_and_store_email_context(
-                            user_id=user_id,
-                            conversation_id=conversation_id,
-                            project_id=project_id
-                        )
-                        logger.info(f"[OrchestratorService] ✅ Email context fetched for email widget")
-                    except Exception as e:
-                        logger.warning(f"[OrchestratorService] Email fetch failed (non-blocking): {e}", exc_info=True)
-                        # Continue widget creation even if email fetch fails (graceful degradation)
+                # Widget agents will fetch emails using tools assigned by Intelligent Tool Selection System
+                # Orchestrator only creates widgets, does not fetch data for them
                 
                 # ✅ NEW: Automatically trigger widget execution via background job
                 # Widget executor will handle: preflight questions, dependency graph, execution

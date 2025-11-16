@@ -22,7 +22,8 @@ async def create_widget_prompt(
     operation: str,
     content: str,
     tags: List[str],
-    user_id: str
+    user_id: str,
+    tool: Optional[str] = None
 ) -> ConvexResponse[str]:
     """
     Create widget prompt in Convex.
@@ -33,26 +34,36 @@ async def create_widget_prompt(
         content: The actual prompt text
         tags: List of tags for discovery (e.g., ["widget", "content_planning", "information_check"])
         user_id: User who created the prompt
+        tool: Optional single tool name (granular, e.g., "send_email", "search_web")
     
     Returns:
         ConvexResponse containing the created prompt ID
     """
     try:
-        logger.info(f"[PromptConvex] Creating widget prompt: widget={widget_id}, operation={operation}")
+        logger.info(
+            f"[PromptConvex] Creating widget prompt: widget={widget_id}, operation={operation}, "
+            f"tool={tool or 'none'}"
+        )
+        
+        args = {
+            "content": content,
+            "type": "complete",
+            "tags": tags,
+            "scope": "widget",
+            "scopeId": widget_id,
+            "version": "1.0.0",
+            "createdBy": user_id,
+            "description": f"Widget prompt for {operation}"
+        }
+        
+        # Add tool if provided (optional field)
+        if tool is not None:
+            args["tool"] = tool
         
         response = await call_convex_api(
             path="api/prompts/create",
             method="POST",
-            args={
-                "content": content,
-                "type": "complete",
-                "tags": tags,
-                "scope": "widget",
-                "scopeId": widget_id,
-                "version": "1.0.0",
-                "createdBy": user_id,
-                "description": f"Widget prompt for {operation}"
-            }
+            args=args
         )
         
         unwrapped = unwrap_convex_response(response, context="create_widget_prompt")

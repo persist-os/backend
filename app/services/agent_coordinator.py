@@ -29,6 +29,8 @@ from app.services.prompt_formatters import PromptFormatters
 from app.agents.widget_agents.artifact_generator import generate_single_artifact
 from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
 from app.services.widget_prompt_generator import get_widget_prompt_generator
+from app.services.prompt_query_service import PromptQueryService
+from app.services.tool_mapper import get_tool_instance
 
 logger = logging.getLogger(__name__)
 
@@ -707,12 +709,86 @@ class AgentCoordinator:
                 artifact_type=artifact_type
             )
             
+            # Step 1.75: Extract tool from prompt blocks (Intelligent Tool Selection System)
+            # Query prompt blocks for this widget + operation to get tool selection
+            tools_list = None
+            widget_id_for_query = widget_config.get("_id") or widget_config.get("widget_id")
+            
+            if widget_id_for_query and operation:
+                try:
+                    prompt_query_service = PromptQueryService()
+                    widget_blocks_response = await prompt_query_service.query_widget_prompts(
+                        widget_id=widget_id_for_query,
+                        operation=operation
+                    )
+                    
+                    if widget_blocks_response.success and widget_blocks_response.data:
+                        # Extract tool from first widget prompt block (widget prompts are operation-specific)
+                        widget_blocks = widget_blocks_response.data
+                        if widget_blocks:
+                            # PromptBlock model now includes tool field (Phase 2)
+                            selected_tool_name = getattr(widget_blocks[0], 'tool', None)
+                            
+                            if selected_tool_name:
+                                logger.info(
+                                    f"[AGENT_COORD] 🔧 Tool '{selected_tool_name}' extracted from prompt blocks "
+                                    f"for agent {step.agent_id} (operation: {operation})"
+                                )
+                                
+                                # Map tool name to tool instance
+                                tool_instance = await get_tool_instance(selected_tool_name, user_id)
+                                
+                                if tool_instance:
+                                    tools_list = [tool_instance]
+                                    # Get available tool methods for logging
+                                    tool_methods = []
+                                    if hasattr(tool_instance, 'functions'):
+                                        tool_methods = list(tool_instance.functions.keys())
+                                    elif hasattr(tool_instance, 'tools'):
+                                        tool_methods = [getattr(t, '__name__', str(t)) for t in tool_instance.tools]
+                                    
+                                    logger.info(
+                                        f"[AGENT_COORD] ✅✅✅ TOOL ENABLED: '{selected_tool_name}' for agent {step.agent_id} "
+                                        f"(operation: {operation})"
+                                    )
+                                    if tool_methods:
+                                        logger.info(
+                                            f"[AGENT_COORD] 🔧 Available tool methods: {', '.join(tool_methods[:10])}"
+                                            f"{'...' if len(tool_methods) > 10 else ''}"
+                                        )
+                                else:
+                                    logger.warning(
+                                        f"[AGENT_COORD] ⚠️ Failed to initialize tool '{selected_tool_name}' "
+                                        f"for agent {step.agent_id} - agent will execute without tool"
+                                    )
+                            else:
+                                logger.debug(
+                                    f"[AGENT_COORD] No tool selected for agent {step.agent_id} "
+                                    f"(operation: {operation}) - agent will execute without tool"
+                                )
+                except Exception as e:
+                    logger.warning(
+                        f"[AGENT_COORD] Tool extraction failed for agent {step.agent_id}: {e}. "
+                        f"Agent will execute without tool.",
+                        exc_info=True
+                    )
+            
             # Step 2: Execute agent via unified run_agent with session tracking
             # CRITICAL: Use widget_artifact_executor agent_type so Universal Prompt System loads artifact-specific prompts
             # Pass artifact_type so artifact-specific instructions are loaded (e.g., artifacts/report.txt)
             # Pass operation to trigger Universal Prompt System prompt composition
             # Pass context_profile for vector search enrichment (handled internally by agent_factory)
             # CRITICAL: Use Google Gemini for artifact generation - much better at structured JSON output
+            
+            # Log tool usage prominently before execution
+            if tools_list:
+                tool_names = [getattr(t, 'name', str(type(t).__name__)) for t in tools_list]
+                logger.info(
+                    f"[AGENT_COORD] 🚀 EXECUTING AGENT {step.agent_id} WITH TOOLS: {', '.join(tool_names)}"
+                )
+            else:
+                logger.info(f"[AGENT_COORD] ⚙️ Executing agent {step.agent_id} WITHOUT tools")
+            
             result = await run_agent(
                 user_id=user_id,
                 input=prompt,
@@ -720,10 +796,11 @@ class AgentCoordinator:
                 provider="google",  # Changed from azure - Gemini is better at structured output
                 model_id="gemini-2.0-flash-exp",  # Changed from llama - better JSON generation
                 project_id=project_id,
-                widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
+                widget_id=widget_id_for_query,
                 session_id=session_id,
                 operation=operation,  # Pass operation for Universal Prompt System
                 artifact_type=artifact_type,  # CRITICAL: Pass artifact_type to load artifact-specific prompts
+                tools=tools_list,  # Pass tool from prompt blocks if available
                 # output_schema removed - use manual parsing instead (see PARSING_FIX_COMPLETE.md)
                 context_profile=ContextProfile(
                     include_user_info=True,
@@ -740,6 +817,19 @@ class AgentCoordinator:
             )
             
             execution_time = (datetime.now() - start_time).total_seconds()
+            
+            # Log tool usage summary after execution
+            if tools_list:
+                tool_names = [getattr(t, 'name', str(type(t).__name__)) for t in tools_list]
+                logger.info(
+                    f"[AGENT_COORD] ✅ Agent {step.agent_id} execution complete "
+                    f"(tools enabled: {', '.join(tool_names)}, time: {execution_time:.2f}s)"
+                )
+            else:
+                logger.info(
+                    f"[AGENT_COORD] ✅ Agent {step.agent_id} execution complete "
+                    f"(no tools, time: {execution_time:.2f}s)"
+                )
             
             # Parse output manually (Agno auto-parsing is broken per PARSING_FIX_COMPLETE.md)
             from agno.utils.string import parse_response_model_str

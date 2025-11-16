@@ -57,6 +57,7 @@ class PromptBlock(BaseModel):
     """
     id: str = Field(alias="_id")
     content: str
+    tool: Optional[str] = None  # Optional single tool name (granular, e.g., "send_email", "search_web")
     type: str  # "block" | "fragment" | "complete" | "learned"
     tags: List[str]
     scope: str  # "platform" | "project" | "widget" | "operation" | "user"
@@ -622,6 +623,31 @@ class PromptQueryService:
         except Exception as e:
             logger.error(f"[PromptQuery] Widget prompt query exception: {e}", exc_info=True)
             return ConvexResponse(success=False, error=f"Query failed: {str(e)}")
+    
+    async def query_widget_prompts(
+        self,
+        widget_id: str,
+        operation: str,
+        widget_config: Optional[Dict[str, Any]] = None
+    ) -> ConvexResponse[List[PromptBlock]]:
+        """
+        Public method to query widget-specific prompts.
+        
+        Wrapper around _query_widget_prompts_from_convex for external use.
+        
+        Args:
+            widget_id: Widget ID (scopeId)
+            operation: Operation type (e.g., "artifact_generation")
+            widget_config: Optional widget config (for fallback context)
+        
+        Returns:
+            ConvexResponse containing list of PromptBlock objects
+        """
+        return await self._query_widget_prompts_from_convex(
+            widget_id=widget_id,
+            operation=operation,
+            widget_config=widget_config
+        )
     
     async def _lazy_generate_widget_prompts(
         self,
