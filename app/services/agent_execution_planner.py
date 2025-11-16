@@ -682,18 +682,34 @@ class AgentExecutionPlanner:
                     )
             
             # PRIORITY 2: Type-based matching (fallback if name not found)
+            # CRITICAL: Multiple agents CAN be assigned to the same artifact (e.g., fact-checker updates report)
+            # This enables collaborative editing - goal is BETTER artifacts, not more artifacts
             if not artifact_id and artifact_type:
                 matching_artifacts = artifacts_by_type.get(artifact_type, [])
                 if matching_artifacts:
                     # Assign most recent artifact of this type
+                    # NOTE: Multiple agents with same artifact_type will get the SAME artifact_id
+                    # This is intentional - allows multiple agents to improve the same artifact
                     assigned_artifact = matching_artifacts[0]
                     artifact_id = assigned_artifact.get("_id") or assigned_artifact.get("artifact_id")
                     
                     if artifact_id:
-                        logger.info(
-                            f"[EXEC_PLANNER] ✅ Assigned existing artifact {artifact_id} "
-                            f"({artifact_type}) to agent {agent_id} via type-based matching"
-                        )
+                        # Check if other agents are already assigned to this artifact
+                        other_agents = [
+                            aid for aid, assignment in assignments.items()
+                            if assignment.get("artifact_id") == artifact_id
+                        ]
+                        if other_agents:
+                            logger.info(
+                                f"[EXEC_PLANNER] ✅ Assigned existing artifact {artifact_id} "
+                                f"({artifact_type}) to agent {agent_id} via type-based matching. "
+                                f"NOTE: {len(other_agents)} other agent(s) will also edit this artifact: {other_agents}"
+                            )
+                        else:
+                            logger.info(
+                                f"[EXEC_PLANNER] ✅ Assigned existing artifact {artifact_id} "
+                                f"({artifact_type}) to agent {agent_id} via type-based matching"
+                            )
             
             # Record assignment (even if None - agent will CREATE)
             assignments[agent_id] = {

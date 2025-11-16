@@ -116,15 +116,15 @@ def run_agent_with_events(
         if final_content:
             # 🔮 ORACLE PHASE 4: Add createdAt for CONVEX_SAVE_ABSOLUTE_LAW compliance
             import time
-            final_event_payload = {
+            raw_final_event = {
                 "eventType": "FinalContent",
                 "event": {"content": final_content},
                 "runId": getattr(final_output, "run_id", None),
                 "createdAt": int(time.time() * 1000),  # ✅ REQUIRED by Convex validator
-                **base_context,
-                "userId": base_context.get("userId"),
-                "sessionId": base_context.get("sessionId"),
             }
+            # Normalize through _normalise_event_payload to ensure base_context fields are properly placed
+            # (core fields to top level, contextual fields like conversation_type to metadata)
+            final_event_payload = _normalise_event_payload(raw_final_event, "FinalContent", base_context)
             _append_event_if_valid(events, final_event_payload)
 
     # 🔮 ORACLE PHASE 2: Usage tracking moved to agent_factory.run_agent() entry point
@@ -197,9 +197,19 @@ def _normalise_event_payload(
     if extra_fields:
         payload["event"] = extra_fields
 
+    # Initialize metadata if needed
+    if "metadata" not in payload:
+        payload["metadata"] = {}
+
+    # Add base_context items - core fields to top level, others to metadata
     for ctx_key, ctx_value in base_context.items():
         if ctx_value is not None:
-            payload.setdefault(ctx_key, ctx_value)
+            if ctx_key in base_keys:
+                # Core event fields go to top level
+                payload.setdefault(ctx_key, ctx_value)
+            else:
+                # Contextual fields (like conversation_type) go to metadata
+                payload["metadata"][ctx_key] = ctx_value
 
     if base_context:
         payload.setdefault("telemetryContext", base_context)

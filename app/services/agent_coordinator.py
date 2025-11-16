@@ -29,6 +29,7 @@ from app.services.prompt_formatters import PromptFormatters
 from app.agents.widget_agents.artifact_generator import generate_single_artifact
 from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
 from app.services.widget_prompt_generator import get_widget_prompt_generator
+from app.services.widget_context_coordinator import get_widget_context_coordinator
 
 logger = logging.getLogger(__name__)
 
@@ -106,9 +107,24 @@ class AgentCoordinator:
             widget_id = widget_config.get("_id") or widget_config.get("widget_id", "unknown")
             session_id = f"multiagent_{widget_id}_{int(start_time.timestamp())}"
         
+        # Generate execution_id (use session_id or create one)
+        widget_id = widget_config.get("_id") or widget_config.get("widget_id", "unknown")
+        execution_id = session_id or f"exec_{widget_id}_{int(start_time.timestamp())}"
+        
+        # Get coordinator instance
+        coordinator = get_widget_context_coordinator()
+        
+        # Initialize context with existing artifacts
+        await coordinator.initialize_context(
+            project_id=project_id,
+            user_id=user_id,
+            execution_id=execution_id,
+            initial_artifacts=existing_artifacts
+        )
+        
         logger.info(
             f"[AGENT_COORD] Executing plan for {plan.family_name}: "
-            f"{plan.total_agents} agents, {plan.max_depth} depth, session={session_id}"
+            f"{plan.total_agents} agents, {plan.max_depth} depth, session={session_id}, execution={execution_id}"
         )
         
         # Storage for agent outputs (keyed by output_key)
@@ -146,24 +162,19 @@ class AgentCoordinator:
                 # This ensures agents UPDATE existing artifacts instead of creating duplicates
                 assigned_artifact_id = step.assigned_artifact_id if hasattr(step, 'assigned_artifact_id') else None
                 
-                # 🔴 CRITICAL FIX (TASK 0.1): Log type BEFORE passing to execute_agent_with_artifact_persistence
-                logger.debug(
-                    f"[AGENT_COORD] Passing existing_artifacts to execute_agent_with_artifact_persistence: "
-                    f"type={type(existing_artifacts).__name__}, length={len(existing_artifacts) if isinstance(existing_artifacts, (list, dict)) else 'N/A'}"
-                )
-                
-                # Execute agent with artifact persistence (Phase 3: Use new function)
+                # Execute agent with artifact persistence (Phase 3: Use coordinator)
                 execution_result = await self.execute_agent_with_artifact_persistence(
                     step=step,
                     agent_input=agent_input,
                     widget_config=widget_config,
-                    existing_artifacts=existing_artifacts,
+                    coordinator=coordinator,
                     sibling_families=sibling_families,
                     project_id=project_id,
                     user_id=user_id,
                     conversation_id=conversation_id,  # REQUIRED: Chat always provides conversation_id
                     execution_prompt=execution_prompt,
                     session_id=session_id,
+                    execution_id=execution_id,
                     session_summary=current_session_summary,
                     dependency_artifact_ids=dependency_artifact_ids,
                     assigned_artifact_id=assigned_artifact_id  # NEW: Pass assigned artifact ID from plan
@@ -199,6 +210,21 @@ class AgentCoordinator:
                         f"[AGENT_COORD] Agent {step.agent_id} completed with artifact {artifact_id} "
                         f"(type: {artifact_type})"
                     )
+                    # Register artifact in coordinator
+                    await coordinator.register_artifact(
+                        artifact_id=artifact_id,
+                        artifact_type=artifact_type,
+                        agent_id=step.agent_id,
+                        project_id=project_id,
+                        execution_id=execution_id
+                    )
+                
+                # Refresh artifacts after each agent
+                await coordinator.refresh_artifacts(
+                    project_id=project_id,
+                    user_id=user_id,
+                    execution_id=execution_id
+                )
             
             # Aggregate final output (last agent's output)
             final_step = plan.steps[-1]
@@ -210,6 +236,9 @@ class AgentCoordinator:
                 f"[AGENT_COORD] Plan execution complete: "
                 f"{len(agent_outputs)} agents executed, {execution_time:.2f}s"
             )
+            
+            # Cleanup coordinator context
+            await coordinator.cleanup(project_id=project_id, execution_id=execution_id)
             
             # Collect artifact IDs from all agents
             artifact_ids = []
@@ -369,16 +398,20 @@ class AgentCoordinator:
                 session_summary=None
             )
     
-    def _build_agent_prompt(
+    async def _build_agent_prompt(
         self,
         step: AgentExecutionStep,
         agent_input: Optional[Dict[str, Any]],
         widget_config: Dict[str, Any],
-        existing_artifacts: List[Dict[str, Any]],
+        coordinator: Any,  # WidgetContextCoordinator
         sibling_families: List[Dict[str, Any]],
         execution_prompt: Optional[str],
         session_summary: Optional[Any] = None,
-        artifact_type: str = "report"
+        artifact_type: str = "report",
+        project_id: str = None,
+        user_id: str = None,
+        execution_id: str = None,
+        dependency_artifact_ids: List[str] = []
     ) -> str:
         """
         Build role-specific prompt for agent.
@@ -414,7 +447,16 @@ class AgentCoordinator:
             prompt_parts.append(f"\n**Direct Input from Previous Agent:**")
             prompt_parts.append(f"```json\n{agent_input}\n```")
         
-        # Context
+        # Context - Get artifacts from coordinator
+        context = await coordinator.get_context_for_agent(
+            agent_id=step.agent_id,
+            step=step.role_name,
+            dependencies=dependency_artifact_ids,
+            project_id=project_id,
+            user_id=user_id,
+            execution_id=execution_id
+        )
+        existing_artifacts = context.get("existing_artifacts", [])
         prompt_parts.append(f"\n**Existing Artifacts:**")
         prompt_parts.append(PromptFormatters.format_artifacts_summary(existing_artifacts))
         
@@ -532,13 +574,14 @@ class AgentCoordinator:
         step: AgentExecutionStep,
         agent_input: Optional[Dict[str, Any]],
         widget_config: Dict[str, Any],
-        existing_artifacts: List[Dict[str, Any]],
+        coordinator: Any,  # WidgetContextCoordinator
         sibling_families: List[Dict[str, Any]],
         project_id: str,
         user_id: str,
         conversation_id: str,  # REQUIRED: Chat always provides conversation_id
         execution_prompt: Optional[str] = None,
         session_id: Optional[str] = None,
+        execution_id: str = None,  # Execution ID for coordinator
         session_summary: Optional[Any] = None,
         dependency_artifact_ids: List[str] = [],
         assigned_artifact_id: Optional[str] = None  # NEW: Artifact ID assigned during planning
@@ -556,37 +599,18 @@ class AgentCoordinator:
         4. Check if artifact of this type already exists (for update vs create)
         5. Generate artifact using generate_single_artifact() pattern
         """
-        # 🔴 CRITICAL FIX (TASK 0.1): Validate existing_artifacts type at entry point
-        if not isinstance(existing_artifacts, list):
-            logger.error(
-                f"[AGENT_COORD] CRITICAL: existing_artifacts is not a list at entry point, "
-                f"got {type(existing_artifacts).__name__}. "
-                f"Type details: {type(existing_artifacts)}, "
-                f"Value preview: {str(existing_artifacts)[:200]}"
-            )
-            # Convert dict to list if it's a dict (common case)
-            if isinstance(existing_artifacts, dict):
-                # If it's a dict with "data" key, extract the list
-                if "data" in existing_artifacts and isinstance(existing_artifacts["data"], list):
-                    logger.warning(
-                        f"[AGENT_COORD] Found dict with 'data' key containing list. Extracting list."
-                    )
-                    existing_artifacts = existing_artifacts["data"]
-                else:
-                    # Otherwise, wrap in list or convert to empty list
-                    logger.error(
-                        f"[AGENT_COORD] Cannot convert dict to list. Dict keys: {list(existing_artifacts.keys())}. "
-                        f"Using empty list."
-                    )
-                    existing_artifacts = []
-            else:
-                # Unknown type - use empty list
-                logger.error(
-                    f"[AGENT_COORD] Unknown type for existing_artifacts: {type(existing_artifacts)}. Using empty list."
-                )
-                existing_artifacts = []
-        
         start_time = datetime.now()
+        
+        # Get artifacts from coordinator
+        context = await coordinator.get_context_for_agent(
+            agent_id=step.agent_id,
+            step=step.role_name,
+            dependencies=dependency_artifact_ids,
+            project_id=project_id,
+            user_id=user_id,
+            execution_id=execution_id
+        )
+        existing_artifacts = context.get("existing_artifacts", [])
         
         try:
             logger.info(
@@ -700,11 +724,15 @@ class AgentCoordinator:
                 step=step,
                 agent_input=agent_input,
                 widget_config=widget_config,
-                existing_artifacts=existing_artifacts,
+                coordinator=coordinator,
                 sibling_families=sibling_families,
                 execution_prompt=execution_prompt,
                 session_summary=session_summary,
-                artifact_type=artifact_type
+                artifact_type=artifact_type,
+                project_id=project_id,
+                user_id=user_id,
+                execution_id=execution_id,
+                dependency_artifact_ids=dependency_artifact_ids
             )
             
             # Step 2: Execute agent via unified run_agent with session tracking
@@ -1097,10 +1125,23 @@ class AgentCoordinator:
                             break
             
             if existing_artifact_id:
-                logger.info(
-                    f"[AGENT_COORD] ✅ Agent {step.agent_id} will UPDATE existing artifact {existing_artifact_id} "
-                    f"(type: {artifact_type})"
-                )
+                # Check if other agents in this execution are also editing this artifact
+                other_agents_editing = [
+                    s.agent_id for s in plan.steps
+                    if s.agent_id != step.agent_id
+                    and hasattr(s, 'assigned_artifact_id')
+                    and s.assigned_artifact_id == existing_artifact_id
+                ]
+                if other_agents_editing:
+                    logger.info(
+                        f"[AGENT_COORD] ✅ Agent {step.agent_id} will UPDATE existing artifact {existing_artifact_id} "
+                        f"(type: {artifact_type}). NOTE: {len(other_agents_editing)} other agent(s) will also edit this artifact: {other_agents_editing}"
+                    )
+                else:
+                    logger.info(
+                        f"[AGENT_COORD] ✅ Agent {step.agent_id} will UPDATE existing artifact {existing_artifact_id} "
+                        f"(type: {artifact_type})"
+                    )
             else:
                 logger.info(
                     f"[AGENT_COORD] Agent {step.agent_id} will CREATE new {artifact_type} artifact "

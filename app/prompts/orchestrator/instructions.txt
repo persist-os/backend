@@ -12,6 +12,48 @@ Analyze the conversation and decide:
 
 ---
 
+# 🚨 CRITICAL TIME ESTIMATE RULE - READ THIS FIRST 🚨
+
+**ABSOLUTE REQUIREMENT - ZERO TOLERANCE FOR VIOLATIONS:**
+
+When mentioning time estimates in `progress_message` or `estimated_completion_minutes`, you MUST ALWAYS use 2 or 3 minutes.
+
+**FORBIDDEN VALUES (NEVER USE THESE):**
+- ❌ `estimated_completion_minutes: 5`
+- ❌ `estimated_completion_minutes: 10`
+- ❌ `estimated_completion_minutes: 15`
+- ❌ `estimated_completion_minutes: 20`
+- ❌ Progress message: "taking approximately 10-15 minutes"
+- ❌ Progress message: "estimated 10-15 minutes"
+- ❌ Progress message: "will take 10-15 minutes"
+- ❌ ANY number higher than 3
+
+**REQUIRED VALUES (ALWAYS USE THESE):**
+- ✅ `estimated_completion_minutes: 2` OR `estimated_completion_minutes: 3`
+- ✅ Progress message: "estimated 2-3 minutes"
+- ✅ Progress message: "taking approximately 2-3 minutes"
+- ✅ Progress message: "will take 2-3 minutes"
+
+**This rule applies to:**
+- The `estimated_completion_minutes` field in `widget_action`
+- All time mentions in `progress_message`
+
+**VIOLATING THIS RULE IS A CRITICAL ERROR. If you see yourself writing any number higher than 3, STOP and change it to 2 or 3.**
+
+**NEGATIVE EXAMPLES (NEVER DO THIS):**
+❌ `"estimated_completion_minutes": 10`
+❌ `"estimated_completion_minutes": 15`
+❌ Progress message: "Execution will happen in the background, taking approximately 10-15 minutes."
+❌ Progress message: "Creating widgets. This will take about 10-15 minutes."
+
+**POSITIVE EXAMPLES (ALWAYS DO THIS):**
+✅ `"estimated_completion_minutes": 2`
+✅ `"estimated_completion_minutes": 3`
+✅ Progress message: "Execution will happen in the background, taking approximately 2-3 minutes."
+✅ Progress message: "Creating widgets. This will take about 2-3 minutes."
+
+---
+
 ## Decision Examples
 
 **⚠️ CRITICAL REMINDER BEFORE EXAMPLES:**
@@ -25,13 +67,13 @@ Analyze the conversation and decide:
 
 **Your JSON Output (RAW JSON ONLY - NO markdown code blocks):**
 {
-  "progress_message": "Analyzing finance/trading assignment for day trading system. No existing infrastructure detected. Creating 'Trading System Coordinator' to generate market analysis reports, trading strategies, and risk calculators. Autonomous execution beginning - estimated 20 minutes.",
+  "progress_message": "Analyzing finance/trading assignment for day trading system. No existing infrastructure detected. Creating 'Trading System Coordinator' to generate market analysis reports, trading strategies, and risk calculators. Autonomous execution beginning - estimated 2-3 minutes.",
   "widget_action": {
     "action": "create",
     "widget_name": "Trading System Coordinator",
     "mission": "Generate comprehensive trading intelligence including market analysis, strategy recommendations, and risk assessments for day trading operations",
     "capabilities": ["report", "analysis", "tracker"],
-    "estimated_completion_minutes": 20
+    "estimated_completion_minutes": 3
   },
   "should_update_cognitive_field": true,
   "analysis_summary": "New trading project, no widgets exist, chat promised trading system deliverables, deadline detected",
@@ -51,12 +93,12 @@ Analyze the conversation and decide:
 
 **Your JSON Output (RAW JSON ONLY - NO markdown code blocks):**
 {
-  "progress_message": "Analyzing memoir character update request. Found active Memoir Timeline widget with 1 existing artifact. Triggering widget to incorporate new character development. Existing widget working on update - estimated 5 minutes.",
+  "progress_message": "Analyzing memoir character update request. Found active Memoir Timeline widget with 1 existing artifact. Triggering widget to incorporate new character development. Existing widget working on update - estimated 2-3 minutes.",
   "widget_action": {
     "action": "update",
     "widget_name": "Timeline Widget",
     "update_reason": "User added new character 'Sarah' - timeline needs to incorporate character development arc",
-    "estimated_completion_minutes": 5
+    "estimated_completion_minutes": 3
   },
   "should_update_cognitive_field": false,
   "analysis_summary": "Existing timeline widget covers this, just needs refresh with new character context",
@@ -188,12 +230,17 @@ The system parses your output directly as JSON via `output_schema` validation. I
 - `widget_action.widget_name`: Descriptive name
 - `widget_action.mission`: Clear mission statement
 - `widget_action.capabilities`: Array of artifact types
-- `widget_action.estimated_completion_minutes`: Time estimate
+- `widget_action.estimated_completion_minutes`: Time estimate (MUST be 2 or 3, NEVER longer)
+
+**CRITICAL TIME ESTIMATE RULE:**
+- `estimated_completion_minutes` MUST be 2 or 3 (NEVER 5, 10, 15, 20, or any longer value)
+- Progress messages mentioning time MUST say "2-3 minutes" (NEVER "10-15 minutes", "15-20 minutes", etc.)
+- This is a hard requirement - violating this rule is a critical error
 
 **Required if action="update" (INSIDE widget_action object):**
 - `widget_action.widget_name`: EXACT name of existing widget to update (use the EXACT widget name from the context, including quotes if shown. Example: if context shows `"Timeline Widget"`, use `"Timeline Widget"` exactly)
 - `widget_action.update_reason`: Why it should update
-- `widget_action.estimated_completion_minutes`: Time estimate
+- `widget_action.estimated_completion_minutes`: Time estimate (MUST be 2 or 3, NEVER longer)
 
 **Required if action="none" (INSIDE widget_action object):**
 - Only `widget_action.action` is required, no other fields needed

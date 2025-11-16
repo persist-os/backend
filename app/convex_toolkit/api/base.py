@@ -2,7 +2,8 @@ import os
 import time
 import asyncio
 import random
-from typing import Dict, Any
+import json
+from typing import Dict, Any, Union, List
 import httpx
 from agno.utils.log import logger
 from app.config import CONVEX_HTTP_URL
@@ -33,6 +34,63 @@ def format_api_response(success: bool, data: Any = None, error: str = None) -> D
             "message": f"Error: {error}"
         }
 
+
+def serialize_for_json(obj: Any) -> Any:
+    """
+    Recursively serialize objects for JSON encoding.
+    
+    Auto-serializes Pydantic models using .model_dump() or .dict().
+    Handles nested dicts, lists, and other JSON-serializable types.
+    
+    Args:
+        obj: Object to serialize (can be Pydantic model, dict, list, or primitive)
+        
+    Returns:
+        JSON-serializable object (dict, list, or primitive)
+    """
+    # Handle Pydantic models (v2 and v1)
+    if hasattr(obj, 'model_dump'):
+        # Pydantic v2
+        try:
+            return obj.model_dump()
+        except Exception:
+            try:
+                return obj.dict()  # Fallback to v1
+            except Exception:
+                return str(obj)
+    elif hasattr(obj, 'dict') and not isinstance(obj, dict):
+        # Pydantic v1 (has dict() method but not a dict)
+        try:
+            return obj.dict()
+        except Exception:
+            return str(obj)
+    
+    # Handle dicts - recursively serialize values
+    elif isinstance(obj, dict):
+        return {key: serialize_for_json(value) for key, value in obj.items()}
+    
+    # Handle lists - recursively serialize items
+    elif isinstance(obj, list):
+        return [serialize_for_json(item) for item in obj]
+    
+    # Handle tuples - convert to list and serialize
+    elif isinstance(obj, tuple):
+        return [serialize_for_json(item) for item in obj]
+    
+    # Handle primitives (str, int, float, bool, None) - already JSON-serializable
+    elif isinstance(obj, (str, int, float, bool, type(None))):
+        return obj
+    
+    # Fallback: convert to string for unknown types
+    else:
+        try:
+            # Try JSON serialization first (might work for some types)
+            json.dumps(obj)
+            return obj
+        except (TypeError, ValueError):
+            # If JSON serialization fails, convert to string
+            return str(obj)
+
 async def call_convex_api(
     path: str,
     method: str = "GET",
@@ -61,6 +119,15 @@ async def call_convex_api(
     
     if args is None:
         args = {}
+    
+    # CRITICAL: Auto-serialize Pydantic models and other non-serializable objects
+    # This prevents "Object of type X is not JSON serializable" errors
+    try:
+        serialized_args = serialize_for_json(args)
+    except Exception as e:
+        logger.error(f"Failed to serialize args for Convex API call: {e}")
+        # Fallback: try to convert to string representation
+        serialized_args = {k: str(v) if not isinstance(v, (str, int, float, bool, type(None))) else v for k, v in args.items()}
         
     headers = {"accept": "application/json"}
     
@@ -86,14 +153,14 @@ async def call_convex_api(
                         return await client.get(
                             full_url,
                             headers=headers,
-                            params=args
+                            params=serialized_args
                         )
                     else:
                         return await client.request(
                             method=method.upper(),
                             url=full_url,
                             headers=headers,
-                            json=args
+                            json=serialized_args
                         )
                 
                 response = await TimeoutManager.with_timeout(

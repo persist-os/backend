@@ -51,17 +51,29 @@ def extract_content_from_runoutput(result: Any, fallback_content: Optional[str] 
     """
     Extract content from Agno RunOutput objects with robust fallback handling.
     
+    Handles ChatResponse Pydantic models, JSON strings, plain strings, and other types.
+    Always returns a string - never returns Pydantic models.
+    
     Args:
         result: The RunOutput object or content from an Agno agent
         fallback_content: Optional fallback content if extraction fails
         
     Returns:
-        String content extracted from the result
+        String content extracted from the result (always a string)
     """
     try:
         # Handle Agno v2.0 RunOutput object
         if hasattr(result, 'content'):
             logger.debug(f"Processing Agno RunOutput: content type={type(result.content)}")
+            
+            # CRITICAL: Check for ChatResponse Pydantic model first
+            try:
+                from app.models.chat_models import ChatResponse
+                if isinstance(result.content, ChatResponse):
+                    # Extract .content field from ChatResponse model
+                    return str(result.content.content)
+            except (ImportError, AttributeError):
+                pass  # ChatResponse not available or not a ChatResponse
             
             # If content is already a string, return it
             if isinstance(result.content, str):
@@ -80,7 +92,29 @@ def extract_content_from_runoutput(result: Any, fallback_content: Optional[str] 
                 except (TypeError, ValueError):
                     return str(result.content)
             
-            # If content is a Pydantic model, try to get its string representation
+            # If content is a Pydantic model (generic check), extract content field
+            elif hasattr(result.content, 'model_dump'):
+                try:
+                    # Use model_dump() for Pydantic v2
+                    content_dict = result.content.model_dump()
+                    # Look for response/content fields first
+                    for field in ['response', 'content', 'text', 'message']:
+                        if field in content_dict and content_dict[field]:
+                            return str(content_dict[field])
+                    # Fall back to JSON representation
+                    return json.dumps(content_dict, indent=2)
+                except Exception:
+                    # Fallback to dict() for Pydantic v1
+                    try:
+                        content_dict = result.content.dict()
+                        for field in ['response', 'content', 'text', 'message']:
+                            if field in content_dict and content_dict[field]:
+                                return str(content_dict[field])
+                        return json.dumps(content_dict, indent=2)
+                    except Exception:
+                        return str(result.content)
+            
+            # Legacy: If content has dict() method (Pydantic v1)
             elif hasattr(result.content, 'dict'):
                 try:
                     content_dict = result.content.dict()
@@ -97,12 +131,20 @@ def extract_content_from_runoutput(result: Any, fallback_content: Optional[str] 
             else:
                 return str(result.content)
         
+        # If result is directly a ChatResponse Pydantic model
+        try:
+            from app.models.chat_models import ChatResponse
+            if isinstance(result, ChatResponse):
+                return str(result.content)
+        except (ImportError, AttributeError):
+            pass  # ChatResponse not available or not a ChatResponse
+        
         # If result is directly a string
-        elif isinstance(result, str):
+        if isinstance(result, str):
             return result
         
         # If result is a dict
-        elif isinstance(result, dict):
+        if isinstance(result, dict):
             # Look for common content fields
             for field in ['response', 'content', 'text', 'message']:
                 if field in result and result[field]:
@@ -114,9 +156,26 @@ def extract_content_from_runoutput(result: Any, fallback_content: Optional[str] 
             except (TypeError, ValueError):
                 return str(result)
         
+        # If result is a Pydantic model (generic check)
+        if hasattr(result, 'model_dump'):
+            try:
+                content_dict = result.model_dump()
+                for field in ['response', 'content', 'text', 'message']:
+                    if field in content_dict and content_dict[field]:
+                        return str(content_dict[field])
+                return json.dumps(content_dict, indent=2)
+            except Exception:
+                try:
+                    content_dict = result.dict()
+                    for field in ['response', 'content', 'text', 'message']:
+                        if field in content_dict and content_dict[field]:
+                            return str(content_dict[field])
+                    return json.dumps(content_dict, indent=2)
+                except Exception:
+                    return str(result)
+        
         # For any other type, convert to string
-        else:
-            return str(result)
+        return str(result)
     
     except Exception as e:
         logger.warning(f"Failed to extract content from RunOutput: {str(e)}")

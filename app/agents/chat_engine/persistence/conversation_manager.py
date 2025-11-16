@@ -32,7 +32,8 @@ async def persist_conversation(
     project_id: Optional[str] = None,
     widget_id: Optional[str] = None,
     widget_output_id: Optional[str] = None,
-    conversation_type: Optional[str] = None
+    conversation_type: Optional[str] = None,
+    structured_output: Optional[Dict[str, Any]] = None
 ) -> str:
     """Persist messages to existing conversation. Conversation must exist."""
     
@@ -43,7 +44,8 @@ async def persist_conversation(
     user_msg = create_user_message(user_message, file_attachments)
     # Note: create_assistant_message extracts decisionId and contextDecisionId from enrichment_metadata
     # These are stored directly on the message for frontend access in the feedback loop
-    assistant_msg = create_assistant_message(ai_response, enrichment_metadata, user_info)
+    # Pass structured output fields (hasQuestions, questions, responseOptions) if available
+    assistant_msg = create_assistant_message(ai_response, enrichment_metadata, user_info, structured_output)
     
     # Store high-level context metadata (NOT the full 39k+ char enriched context)
     # This provides visibility into what context was available without document size issues
