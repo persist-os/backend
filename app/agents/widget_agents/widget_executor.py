@@ -9,20 +9,19 @@ Uses:
 
 FLOW:
 1. Discover artifacts + siblings at runtime
-2. Generate preflight questions proactively (post to chat, no exceptions)
-3. Plan actions (create/update/skip)
-4. Execute actions with proper locking
-5. Post artifacts to chat
-6. Track effectiveness
+2. Plan actions (create/update/skip)
+3. Execute actions with proper locking
+4. Post artifacts to chat
+5. Track effectiveness
 """
 
 import logging
 import asyncio
+import time
 from typing import Dict, Any, Optional, List
 from datetime import datetime
 
 from app.agents.widget_agents.widget_operation_helpers import (
-    discover_project_artifacts,
     discover_sibling_families,
     plan_artifact_actions,
     track_prompt_effectiveness,
@@ -33,6 +32,7 @@ from app.agents.widget_agents.conversational_entity_factory import get_conversat
 from app.agents.widget_agents.artifact_generator import generate_artifacts_from_plan
 from app.services.agent_execution_planner import get_agent_execution_planner
 from app.services.agent_coordinator import get_agent_coordinator
+from app.services.widget_context_coordinator import get_widget_context_coordinator
 from app.convex_toolkit.api.actions_convex import create_action
 
 logger = logging.getLogger(__name__)
@@ -119,104 +119,37 @@ async def execute_widget(
         # STEP 1: RUNTIME DISCOVERY (dynamic, no pre-defined relationships)
         # ====================================================================
         
-        logger.info(f"[WIDGET_EXEC] Discovering artifacts and siblings")
+        logger.info(f"[WIDGET_EXEC] Discovering siblings (artifacts handled by coordinator)")
         
         # Inject conversation_id into widget_config for agent announcements
         widget_config_with_conversation = {**widget_config, "conversation_id": conversation_id}
         
-        # Fetch in parallel for speed
-        existing_artifacts, sibling_families = await asyncio.gather(
-            discover_project_artifacts(project_id, user_id),
-            discover_sibling_families(project_id, user_id, widget_id)
+        # Fetch siblings only (artifacts will be fetched by coordinator)
+        sibling_families = await discover_sibling_families(project_id, user_id, widget_id)
+        
+        # Get coordinator instance and initialize context (empty list, coordinator will fetch)
+        coordinator = get_widget_context_coordinator()
+        await coordinator.initialize_context(
+            project_id=project_id,
+            user_id=user_id,
+            execution_id=execution_id,
+            initial_artifacts=[]  # Empty list, coordinator will fetch via refresh_artifacts()
+        )
+        
+        # Refresh artifacts to populate coordinator state
+        await coordinator.refresh_artifacts(
+            project_id=project_id,
+            user_id=user_id,
+            execution_id=execution_id
         )
         
         logger.info(
-            f"[WIDGET_EXEC] Discovered {len(existing_artifacts)} artifacts, "
-            f"{len(sibling_families)} siblings"
+            f"[WIDGET_EXEC] Discovered {len(sibling_families)} siblings "
+            f"(artifacts managed by coordinator)"
         )
         
         # ====================================================================
-        # STEP 2: PREFLIGHT QUESTION GENERATION (proactive, no exceptions)
-        # ====================================================================
-        
-        logger.info(f"[WIDGET_EXEC] Running preflight question generation")
-        
-        # Log execution_prompt content and analysis
-        if execution_prompt:
-            execution_prompt_preview = execution_prompt[:200] + "..." if len(execution_prompt) > 200 else execution_prompt
-            execution_prompt_lower = execution_prompt.lower()
-            system_patterns = ["automatic activation", "orchestrator trigger", "check for updates"]
-            is_system_message = any(pattern in execution_prompt_lower for pattern in system_patterns)
-            
-            logger.info(
-                f"[WIDGET_EXEC] 📝 execution_prompt analysis - "
-                f"length: {len(execution_prompt)} chars, "
-                f"is_system_message: {is_system_message}, "
-                f"preview: '{execution_prompt_preview}'"
-            )
-        else:
-            logger.debug(f"[WIDGET_EXEC] ⚠️ No execution_prompt provided")
-        
-        from app.agents.widget_agents.preflight_question_generator import (
-            generate_preflight_questions,
-            post_preflight_questions,
-            PreflightQuestions  # Import for type checking
-        )
-        
-        # Generate preflight questions proactively
-        # CRITICAL: Preflight questions should ALWAYS be generated (user requirement: "make it happen always")
-        preflight_questions = await generate_preflight_questions(
-            widget_config=widget_config_with_conversation,
-            existing_artifacts=existing_artifacts,
-            sibling_families=sibling_families,
-            project_id=project_id,
-            user_id=user_id,
-            execution_prompt=execution_prompt
-        )
-        
-        # CRITICAL VALIDATION: Questions must exist
-        if not preflight_questions:
-            logger.error("[WIDGET_EXEC] Preflight question generation returned None - this should never happen")
-            raise ValueError(
-                "Preflight question generation failed completely. "
-                "Widget cannot execute without user input. Please try again."
-            )
-        
-        # Validate questions object structure
-        if not isinstance(preflight_questions, PreflightQuestions):
-            logger.error(f"[WIDGET_EXEC] Invalid preflight questions type: {type(preflight_questions)}")
-            raise ValueError(f"Invalid preflight questions object: {type(preflight_questions)}")
-        
-        # Check if questions list exists (should always exist - fallback ensures this)
-        if not hasattr(preflight_questions, 'questions'):
-            logger.error("[WIDGET_EXEC] Preflight questions missing 'questions' attribute")
-            raise ValueError("Preflight questions object missing required 'questions' attribute")
-        
-        # Post questions to conversation (ALWAYS post - questions are always generated)
-        if preflight_questions.questions:
-            logger.info(
-                f"[WIDGET_EXEC] ✅ Generated {len(preflight_questions.questions)} preflight questions. "
-                f"Posting to conversation."
-            )
-        else:
-            # This should NEVER happen - fallback questions always return at least one question
-            logger.error(
-                "[WIDGET_EXEC] ⚠️ Preflight questions list is empty - this should never happen! "
-                "Fallback questions should have been generated."
-            )
-        
-        # Always post (ensures input enable logic works correctly)
-        await post_preflight_questions(
-            project_id=project_id,
-            user_id=user_id,
-            widget_id=widget_id,
-            family_name=family_name,
-            questions=preflight_questions,
-            conversation_id=conversation_id  # REQUIRED: Chat always provides conversation_id
-        )
-        
-        # ====================================================================
-        # STEP 3: ARTIFACT GENERATION (widget has enough info)
+        # STEP 2: ARTIFACT GENERATION (widget has enough info)
         # ====================================================================
         
         logger.info(f"[WIDGET_EXEC] Family has sufficient information, proceeding")
@@ -233,6 +166,17 @@ async def execute_widget(
             )
             
             # Step 1: Plan multi-agent execution
+            # Get artifacts from coordinator for planning
+            context = await coordinator.get_context_for_agent(
+                agent_id="planner",
+                step="planning",
+                dependencies=[],
+                project_id=project_id,
+                user_id=user_id,
+                execution_id=execution_id
+            )
+            existing_artifacts = context.get("existing_artifacts", [])
+            
             planner = get_agent_execution_planner()
             execution_plan = await planner.plan_execution(
                 widget_config=widget_config,
@@ -247,16 +191,18 @@ async def execute_widget(
             )
             
             # Step 2: Execute multi-agent plan (agents coordinate with dependencies)
-            coordinator = get_agent_coordinator()
-            coordination_result = await coordinator.execute_plan(
+            # Coordinator is already initialized above, execute_plan will use it internally
+            agent_coordinator = get_agent_coordinator()
+            coordination_result = await agent_coordinator.execute_plan(
                 plan=execution_plan,
                 widget_config=widget_config,
-                existing_artifacts=existing_artifacts,
+                existing_artifacts=[],  # Empty list, coordinator will fetch internally
                 sibling_families=sibling_families,
                 project_id=project_id,
                 user_id=user_id,
                 conversation_id=conversation_id,  # REQUIRED: Chat always provides conversation_id
-                execution_prompt=execution_prompt
+                execution_prompt=execution_prompt,
+                session_id=execution_id  # Pass execution_id as session_id
             )
             
             if not coordination_result.get("success"):
@@ -277,6 +223,28 @@ async def execute_widget(
                 f"{coordination_result.get('execution_time_seconds'):.2f}s"
             )
             
+            # Store A2A note for multi-agent path (Pattern B: A2A Posting)
+            try:
+                from app.convex_toolkit.api.a2a_notes_convex import store_a2a_note
+                
+                await store_a2a_note(
+                    agent_id=widget_id,
+                    conversation_id=conversation_id,
+                    project_id=project_id,
+                    report={
+                        "announcement": f"{family_name} completed artifact generation",
+                        "artifacts_created": [
+                            {"type": "unknown", "id": aid} for aid in artifact_ids
+                        ],
+                        "status": "completed",
+                        "execution_type": "multi_agent"
+                    }
+                )
+                logger.info(f"[A2A] ✅ Posted completion announcement for {family_name} (multi-agent)")
+            except Exception as e:
+                logger.warning(f"[A2A] Failed to post completion announcement: {e}")
+                # Don't fail execution on A2A error
+            
             # Build generated_artifacts list from artifact IDs for return structure
             # (Artifacts already saved and posted to chat by coordinator)
             generated_artifacts = [
@@ -292,6 +260,17 @@ async def execute_widget(
                 f"(no roster or single agent)"
             )
             
+            # Get artifacts from coordinator for single-agent path
+            context = await coordinator.get_context_for_agent(
+                agent_id="single_agent",
+                step="execution",
+                dependencies=[],
+                project_id=project_id,
+                user_id=user_id,
+                execution_id=execution_id
+            )
+            existing_artifacts = context.get("existing_artifacts", [])
+            
             # Plan actions first
             action_plan = await plan_artifact_actions(
                 widget_config=widget_config_with_conversation,
@@ -305,6 +284,7 @@ async def execute_widget(
                 logger.info(f"[WIDGET_EXEC] Collaboration: {action_plan.collaboration_notes}")
             
             # Execute plan (create/update artifacts with proper locking)
+            # Note: Chat handles user questions via orchestrator structured output - widgets don't collect user input
             generated_artifacts = await generate_artifacts_from_plan(
                 action_plan=action_plan,
                 widget_config=widget_config_with_conversation,
@@ -318,6 +298,43 @@ async def execute_widget(
         logger.info(
             f"[WIDGET_EXEC] Successfully generated {len(generated_artifacts)} artifacts"
         )
+        
+        # Cleanup coordinator context after execution
+        try:
+            await coordinator.cleanup(project_id=project_id, execution_id=execution_id)
+        except Exception as e:
+            logger.warning(f"[WIDGET_EXEC] Failed to cleanup coordinator context: {e}")
+        
+        # ====================================================================
+        # STEP 3: STORE A2A NOTE (Pattern B: A2A Posting)
+        # ====================================================================
+        # Post A2A completion announcement for single-agent path only
+        # (Multi-agent path already stored A2A note after coordination)
+        if not (agent_roster and len(agent_roster) > 1):
+            try:
+                from app.convex_toolkit.api.a2a_notes_convex import store_a2a_note
+                
+                await store_a2a_note(
+                    agent_id=widget_id,
+                    conversation_id=conversation_id,
+                    project_id=project_id,
+                    report={
+                        "announcement": f"{family_name} completed artifact generation",
+                        "artifacts_created": [
+                            {
+                                "type": a.get("artifact_type", "unknown"),
+                                "id": a.get("artifact_id") or a.get("_id")
+                            }
+                            for a in generated_artifacts
+                        ],
+                        "status": "completed",
+                        "execution_type": "single_agent"
+                    }
+                )
+                logger.info(f"[A2A] ✅ Posted completion announcement for {family_name} (single-agent)")
+            except Exception as e:
+                logger.warning(f"[A2A] Failed to post completion announcement: {e}")
+                # Don't fail execution on A2A error
         
         # Create artifact_update actions for each artifact (links widget-artifact relationship)
         artifact_ids = []

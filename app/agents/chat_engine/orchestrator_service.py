@@ -202,10 +202,11 @@ class OrchestratorService:
             # Extract structured decision (with comprehensive exception handling)
             decision = None
             try:
-                if hasattr(result, 'output_data') and result.output_data:
-                    # ✅ output_schema was used - output_data is already validated Pydantic model
-                    decision = result.output_data
-                    logger.info(f"[OrchestratorService] ✅ Using output_data (Pydantic model)")
+                from app.utils.structured_output import get_structured_output
+                decision = get_structured_output(result, OrchestratorDecision)
+                
+                if decision:
+                    logger.info(f"[OrchestratorService] ✅ Using structured output (Pydantic model)")
                 elif hasattr(result, 'run_output') and result.run_output:
                     # Fallback: parse from run_output.content (should be JSON string)
                     import json

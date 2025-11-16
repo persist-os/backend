@@ -67,7 +67,8 @@ def create_user_message(
 def create_assistant_message(
     content: str,
     enrichment_metadata: Optional[Dict[str, Any]] = None,
-    user_info: Optional[str] = None
+    user_info: Optional[str] = None,
+    structured_output: Optional[Dict[str, Any]] = None
 ) -> Dict[str, Any]:
     """
     Create standardized assistant message with metadata.
@@ -76,6 +77,7 @@ def create_assistant_message(
         content: Assistant response content
         enrichment_metadata: Optional enrichment metadata
         user_info: Optional user context information
+        structured_output: Optional structured output fields (hasQuestions, questions, responseOptions)
         
     Returns:
         Formatted assistant message dictionary
@@ -85,6 +87,17 @@ def create_assistant_message(
         "content": content, 
         "timestamp": int(time.time() * 1000)
     }
+    
+    # Add structured output fields if available
+    if structured_output:
+        if structured_output.get("hasQuestions") is not None:
+            assistant_msg["hasQuestions"] = structured_output["hasQuestions"]
+        if structured_output.get("questions"):
+            assistant_msg["questions"] = structured_output["questions"]
+        if structured_output.get("awaitingUserResponse") is not None:
+            assistant_msg["awaitingUserResponse"] = structured_output["awaitingUserResponse"]
+        if structured_output.get("responseOptions"):
+            assistant_msg["responseOptions"] = structured_output["responseOptions"]
     
     # Extract decision IDs from enrichment_metadata for feedback loop
     if enrichment_metadata:

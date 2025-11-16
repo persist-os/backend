@@ -4,17 +4,64 @@ from dataclasses import dataclass
 
 T = TypeVar('T')
 
+class ResponseOptionData(BaseModel):
+    """Response option data for UI rendering."""
+    text: str = Field(..., description="Button text")
+    type: str = Field(default="action", description="Button type: 'action', 'detail', 'suggestion', or 'explore'")
+    action: Optional[str] = Field(default=None, description="Action identifier for button click handler")
+
+
 class ChatResponse(BaseModel):
     """
-    Output data from processing a chat message.
+    Structured output from chat agent - matches OrchestratorDecision pattern.
     
-    This ensures we always return the same structure.
+    Replaces plain text responses with structured data for reliable question detection
+    and A2A note generation.
     """
-    response: str = Field(..., description="AI's response")
-    status: str = Field(..., description="Status of the response")
-    session_id: str = Field(..., description="Session identifier (conversation ID for continuing chats)")
-    user_message: str = Field(..., description="Cleaned user message for UI display")
-    suggestions: Optional[List[str]] = Field(None, description="Follow-up suggestions")
+    # Main response content
+    content: str = Field(..., description="AI's main response content")
+    
+    # Question detection fields
+    hasQuestions: bool = Field(
+        default=False,
+        description="Whether the response contains questions that need user answers"
+    )
+    questions: List[str] = Field(
+        default_factory=list,
+        description="List of questions asked to the user (if hasQuestions=true)"
+    )
+    awaitingUserResponse: bool = Field(
+        default=False,
+        description="Whether orchestrator should wait for user response before proceeding"
+    )
+    
+    # UI rendering data
+    responseOptions: Optional[ResponseOptionData] = Field(
+        default=None,
+        description="Response options for UI rendering (buttons, actions)"
+    )
+    
+    # A2A Note Fields - Rich announcement for agent network (matches A2ANote structure)
+    announcement: str = Field(
+        default="",
+        description="Detailed conversational announcement for other agents. Describes what chat promised and context."
+    )
+    promised_actions: List[str] = Field(
+        default_factory=list,
+        description="What chat agent committed to do (e.g., ['generate report', 'create timeline'])"
+    )
+    conversation_stage: Optional[str] = Field(
+        default=None,
+        description="Current conversation stage: 'brainstorming', 'initialization', 'expansion', 'refinement', 'maintenance', or 'active'"
+    )
+    user_intent: Optional[str] = Field(
+        default=None,
+        description="What the user is trying to accomplish (e.g., 'Explore ideas', 'Build trading system')"
+    )
+    chat_promised: List[str] = Field(
+        default_factory=list,
+        description="What chat promised to deliver (e.g., ['sketch', 'example', 'prompt', 'timeline', 'report', 'tracker'])"
+    )
 
 
 @dataclass

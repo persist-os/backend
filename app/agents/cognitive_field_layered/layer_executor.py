@@ -192,25 +192,27 @@ class LayerExecutor:
             response_model = LAYER_RESPONSE_MODELS[num]
             extractor = LAYER_EXTRACTORS[num]
             
-            # Extract content from RunOutput
-            # If output_schema was set, content is already a Pydantic object!
-            content = result.run_output.content if hasattr(result.run_output, 'content') else result.run_output
+            # Extract structured output using centralized function
+            from app.utils.structured_output import get_structured_output
+            parsed = get_structured_output(result, response_model)
             
-            # Check if already parsed (Pydantic model) or needs parsing (string)
-            if isinstance(content, response_model):
+            if parsed:
                 # Already parsed by Agno via output_schema
-                parsed = content
                 logger.info(f"[LAYER{num}] ✅ Got structured output directly from LLM")
-            elif isinstance(content, str):
-                # Need to parse JSON string
-                logger.info(f"[LAYER{num}] Raw output length: {len(content)} chars")
-                logger.debug(f"[LAYER{num}] Raw output preview: {content[:500]}")
-                parsed = parse_response_model_str(content, response_model)
-                if not parsed:
-                    logger.error(f"[LAYER{num}] Failed to parse output. Full content: {content}")
-                    raise ValueError(f"Failed to parse response for layer {num}")
             else:
-                raise ValueError(f"Unexpected content type: {type(content)}")
+                # Fallback: Extract content manually and parse
+                content = result.run_output.content if hasattr(result.run_output, 'content') else result.run_output
+                
+                if isinstance(content, str):
+                    # Need to parse JSON string
+                    logger.info(f"[LAYER{num}] Raw output length: {len(content)} chars")
+                    logger.debug(f"[LAYER{num}] Raw output preview: {content[:500]}")
+                    parsed = parse_response_model_str(content, response_model)
+                    if not parsed:
+                        logger.error(f"[LAYER{num}] Failed to parse output. Full content: {content}")
+                        raise ValueError(f"Failed to parse response for layer {num}")
+                else:
+                    raise ValueError(f"Unexpected content type: {type(content)}")
             
             output = extractor(parsed)
             if output is None:

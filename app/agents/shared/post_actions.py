@@ -339,7 +339,47 @@ class PersistConversationAction(PostAction):
             user_id = context.get("user_id")
             session_id = context.get("session_id")
             user_message = context.get("user_message", "")
-            ai_response = run_output.content if hasattr(run_output, 'content') else str(run_output)
+            
+            # ✅ STRUCTURED OUTPUT: Extract content from ChatResponse if available
+            # Prevents displaying raw JSON to users
+            from app.models.chat_models import ChatResponse
+            from app.utils.structured_output import get_structured_output
+            
+            # Extract structured output using centralized function
+            chat_response_obj = get_structured_output(run_output, ChatResponse)
+            
+            # Extract ai_response and structured output fields
+            ai_response = None
+            structured_output = None
+            if chat_response_obj:
+                ai_response = chat_response_obj.content
+                structured_output = {
+                    "hasQuestions": chat_response_obj.hasQuestions,
+                    "questions": chat_response_obj.questions,
+                    "awaitingUserResponse": chat_response_obj.awaitingUserResponse,
+                    "responseOptions": chat_response_obj.responseOptions.model_dump() if chat_response_obj.responseOptions else None
+                }
+            
+            # Fallback: Extract content as string if no structured output
+            if not ai_response:
+                raw_content = run_output.content if hasattr(run_output, 'content') else str(run_output)
+                
+                # Safety check: If content looks like JSON with "content" field, try to extract it
+                # This handles cases where LLM outputs JSON string instead of structured data
+                if isinstance(raw_content, str) and raw_content.strip().startswith('{'):
+                    try:
+                        import json
+                        parsed = json.loads(raw_content)
+                        if isinstance(parsed, dict) and 'content' in parsed:
+                            ai_response = parsed['content']
+                            logger.debug("[PersistConversationAction] ✅ Extracted content from JSON string")
+                        else:
+                            ai_response = raw_content
+                    except (json.JSONDecodeError, ValueError, TypeError):
+                        # Not valid JSON, use as-is
+                        ai_response = raw_content
+                else:
+                    ai_response = raw_content
             
             if not all([user_id, session_id]):
                 logger.debug("[PersistConversationAction] Missing required IDs")
@@ -358,7 +398,8 @@ class PersistConversationAction(PostAction):
                 project_id=context.get("project_id"),
                 widget_id=context.get("widget_id"),
                 widget_output_id=context.get("widget_output_id"),
-                conversation_type=context.get("conversation_type", "general")
+                conversation_type=context.get("conversation_type", "general"),
+                structured_output=structured_output
             )
             
             context["final_session_id"] = final_session_id
@@ -480,8 +521,12 @@ class GenerateConversationTitleAction(PostAction):
             message_count = conversation.get("messageCount", 0)
             existing_title = conversation.get("title", "").strip()
             
-            # Treat "New Conversation" as placeholder - not a real title
-            is_placeholder_title = existing_title.lower() == "new conversation"
+            # Treat "New Conversation" and "Conversation Title Generation..." as placeholders - not real titles
+            title_lower = existing_title.lower()
+            is_placeholder_title = (
+                title_lower == "new conversation" or 
+                "conversation title generation" in title_lower
+            )
             has_real_title = existing_title and not is_placeholder_title
             
             # 🔍 DIAGNOSTIC LOG: Title check
@@ -493,10 +538,22 @@ class GenerateConversationTitleAction(PostAction):
             )
             
             # Generate title if:
-            # 1. Conversation doesn't have a real title yet (empty or "New Conversation" placeholder)
+            # 1. Conversation doesn't have a real title yet (empty, "New Conversation", or "Conversation Title Generation..." placeholder)
             # 2. We have at least 2 messages (first exchange completed)
             if not has_real_title and message_count >= 2:
                 logger.info("[GenerateConversationTitleAction] ✅ Condition met - Triggering title generation...")
+                
+                # Extract ai_response using centralized function
+                from app.models.chat_models import ChatResponse
+                from app.utils.structured_output import get_structured_output
+                
+                chat_response_obj = get_structured_output(run_output, ChatResponse)
+                if chat_response_obj:
+                    ai_response = chat_response_obj.content
+                else:
+                    ai_response = run_output.content if hasattr(run_output, 'content') else ""
+                    if not isinstance(ai_response, str):
+                        ai_response = str(ai_response)
                 
                 job_id = await trigger_background_job(
                     job_type=JobType.CONVERSATION_TITLE_GENERATION,
@@ -505,7 +562,7 @@ class GenerateConversationTitleAction(PostAction):
                         "user_id": user_id,
                         "session_id": session_id,
                         "user_message": context.get("user_message", ""),
-                        "ai_response": run_output.content if hasattr(run_output, 'content') else "",
+                        "ai_response": ai_response,
                         "user_info": context.get("user_info")
                     },
                     priority=JobPriority.LOW
@@ -812,187 +869,55 @@ class OrchestratorAnalysisAction(PostAction):
                 )
                 return
             
-            # EARLY MESSAGE GATE CHECK - intercept initial messages and ask questions
-            if conversation_id:
-                try:
-                    from app.convex_toolkit.api.chat_convex import get_conversation_by_id, update_conversation_metadata
-                    
-                    # Get conversation to check messageCount and awaitingInitialContext
-                    conversation_result = await get_conversation_by_id(user_id, conversation_id)
-                    
-                    if conversation_result.success and conversation_result.data:
-                        conversation = conversation_result.data
-                        message_count = conversation.get("messageCount", 0)
-                        awaiting_initial_context = conversation.get("awaitingInitialContext", False)
-                        
-                        # Check if resuming from pause (awaitingInitialContext = true)
-                        if awaiting_initial_context:
-                            logger.info(
-                                f"[OrchestratorAction] 🔄 RESUMING from context pause - "
-                                f"extracting insights from user answer"
-                            )
-                            
-                            # Extract insights from user's answer via fingerprint updater
-                            from app.agents.project_fingerprint.fingerprint_updater_agent import FingerprintUpdaterAgent
-                            fingerprint_updater = FingerprintUpdaterAgent()
-                            
-                            user_input = context.get("user_message", "")
-                            if user_input:
-                                update_success = await fingerprint_updater.update_or_create_fingerprint(
-                                    project_id=project_id,
-                                    user_id=user_id,
-                                    user_message=user_input,
-                                    session_id=conversation_id
-                                )
-                                if update_success:
-                                    logger.info(f"[OrchestratorAction] ✅ Fingerprint updated with insights")
-                                else:
-                                    logger.warning(f"[OrchestratorAction] ⚠️ Fingerprint update failed")
-                            
-                            # Clear awaitingInitialContext flag
-                            await update_conversation_metadata(
-                                user_id=user_id,
-                                conversation_id=conversation_id,
-                                metadata={"awaitingInitialContext": False}
-                            )
-                            logger.info(f"[OrchestratorAction] ✅ Cleared awaitingInitialContext flag")
-                            
-                            # Continue to orchestrator (existing flow below)
-                        
-                        # Check if early message (messageCount < 3)
-                        elif message_count < 3:
-                            logger.info(
-                                f"[OrchestratorAction] 🚪 EARLY MESSAGE GATE - "
-                                f"messageCount={message_count} < 3, generating context question"
-                            )
-                            
-                            # Extract first user message from conversation.messages
-                            messages = conversation.get("messages", [])
-                            logger.debug(
-                                f"[OrchestratorAction] 📨 Conversation has {len(messages)} messages, "
-                                f"extracting first user message"
-                            )
-                            
-                            first_user_message = None
-                            for idx, msg in enumerate(messages):
-                                msg_role = msg.get("role")
-                                logger.debug(
-                                    f"[OrchestratorAction] Message {idx}: role={msg_role}, "
-                                    f"content_preview={msg.get('content', '')[:50] if msg.get('content') else 'None'}"
-                                )
-                                if msg_role == "user":
-                                    first_user_message = msg.get("content", "")
-                                    logger.info(
-                                        f"[OrchestratorAction] ✅ Found first user message: "
-                                        f"'{first_user_message[:100]}'"
-                                    )
-                                    break
-                            
-                            if not first_user_message:
-                                # Fallback: use current user input if available
-                                first_user_message = context.get("user_message", "")
-                                logger.info(
-                                    f"[OrchestratorAction] ⚠️ No user message in conversation.messages, "
-                                    f"using context user_message: '{first_user_message[:100] if first_user_message else 'None'}'"
-                                )
-                            
-                            if first_user_message:
-                                logger.info(
-                                    f"[OrchestratorAction] 📝 Proceeding with first_user_message: "
-                                    f"'{first_user_message[:150]}'"
-                                )
-                                # Get chat output
-                                chat_output = run_output.content if hasattr(run_output, 'content') else str(run_output)
-                                
-                                # Generate question from first user message
-                                from app.agents.widget_agents.preflight_question_generator import (
-                                    generate_preflight_questions,
-                                    post_preflight_questions
-                                )
-                                
-                                # Create minimal widget_config for early context question generation
-                                # Include first_user_message in mission to give agent context
-                                mission_text = f"Gathering initial context based on user's request: {first_user_message[:200]}"
-                                minimal_widget_config = {
-                                    "_id": "early_context_gate",
-                                    "familyIdentity": {
-                                        "familyName": "Context Acquisition",
-                                        "mission": mission_text
-                                    },
-                                    "conversation_id": conversation_id
-                                }
-                                
-                                try:
-                                    logger.info(
-                                        f"[OrchestratorAction] 🎯 Calling generate_preflight_questions with: "
-                                        f"widget_id={minimal_widget_config.get('_id')}, "
-                                        f"mission={minimal_widget_config.get('familyIdentity', {}).get('mission', '')[:100]}, "
-                                        f"first_user_message_length={len(first_user_message) if first_user_message else 0}, "
-                                        f"chat_output_length={len(chat_output) if chat_output else 0}"
-                                    )
-                                    
-                                    questions = await generate_preflight_questions(
-                                        widget_config=minimal_widget_config,
-                                        existing_artifacts=[],
-                                        sibling_families=[],
-                                        project_id=project_id,
-                                        user_id=user_id,
-                                        execution_prompt=chat_output,
-                                        first_user_message=first_user_message
-                                    )
-                                    
-                                    logger.info(
-                                        f"[OrchestratorAction] ✅ generate_preflight_questions returned: "
-                                        f"questions_count={len(questions.questions) if questions.questions else 0}"
-                                    )
-                                    
-                                    # Post questions to conversation
-                                    await post_preflight_questions(
-                                        project_id=project_id,
-                                        user_id=user_id,
-                                        widget_id="early_context_gate",
-                                        family_name="Context Acquisition",
-                                        questions=questions,
-                                        conversation_id=conversation_id
-                                    )
-                                    
-                                    # Set awaitingInitialContext = true
-                                    await update_conversation_metadata(
-                                        user_id=user_id,
-                                        conversation_id=conversation_id,
-                                        metadata={"awaitingInitialContext": True}
-                                    )
-                                    
-                                    logger.info(
-                                        f"[OrchestratorAction] ✅ Early message gate: "
-                                        f"question posted, orchestrator paused"
-                                    )
-                                    
-                                    # Skip orchestrator - return early
-                                    return
-                                    
-                                except Exception as e:
-                                    logger.error(
-                                        f"[OrchestratorAction] ❌ Failed to generate/post questions: {e}",
-                                        exc_info=True
-                                    )
-                                    # Continue to orchestrator on error (fail gracefully)
-                            else:
-                                logger.warning(
-                                    f"[OrchestratorAction] ⚠️ No first user message found, "
-                                    f"skipping early gate check"
-                                )
-                    else:
-                        logger.warning(
-                            f"[OrchestratorAction] ⚠️ Failed to get conversation for gate check: "
-                            f"{conversation_result.error if hasattr(conversation_result, 'error') else 'Unknown error'}"
-                        )
-                except Exception as e:
-                    logger.error(
-                        f"[OrchestratorAction] ❌ Exception in early message gate check: {e}",
-                        exc_info=True
+            # ✅ STRUCTURED OUTPUT DETECTION - Read hasQuestions from ChatResponse model
+            # Replaces pattern matching with reliable structured data
+            has_questions = False
+            awaiting_user_response = False
+            chat_response_data = None
+            
+            try:
+                from app.models.chat_models import ChatResponse
+                from app.utils.structured_output import get_structured_output
+                
+                # Extract structured output from run_output using centralized function
+                chat_response_data = get_structured_output(run_output, ChatResponse)
+                
+                if chat_response_data:
+                    has_questions = chat_response_data.hasQuestions
+                    awaiting_user_response = chat_response_data.awaitingUserResponse
+                    logger.info(
+                        f"[OrchestratorAction] ✅ Using structured output: "
+                        f"hasQuestions={has_questions}, awaitingUserResponse={awaiting_user_response}"
                     )
-                    # Continue to orchestrator on error (fail gracefully)
+                # Fallback: Check context for structured output (passed from chat_agent)
+                elif context.get("chat_response"):
+                    chat_response_data = context.get("chat_response")
+                    has_questions = chat_response_data.get("hasQuestions", False) if isinstance(chat_response_data, dict) else getattr(chat_response_data, "hasQuestions", False)
+                    awaiting_user_response = chat_response_data.get("awaitingUserResponse", False) if isinstance(chat_response_data, dict) else getattr(chat_response_data, "awaitingUserResponse", False)
+                    logger.info(
+                        f"[OrchestratorAction] ✅ Using structured output from context: "
+                        f"hasQuestions={has_questions}, awaitingUserResponse={awaiting_user_response}"
+                    )
+                else:
+                    # Backward compatibility: No structured output available, proceed normally
+                    logger.info(
+                        f"[OrchestratorAction] ⚠️ No structured output available, proceeding normally "
+                        f"(backward compatibility with plain text responses)"
+                    )
+            except Exception as e:
+                logger.error(
+                    f"[OrchestratorAction] ❌ Error reading structured output: {e}",
+                    exc_info=True
+                )
+                # Continue to orchestrator on error (fail gracefully)
+            
+            # If chat has questions and is awaiting user response, skip orchestrator
+            if has_questions and awaiting_user_response:
+                logger.info(
+                    f"[OrchestratorAction] ⏸️ PAUSED - Chat has questions, waiting for user response. "
+                    f"hasQuestions={has_questions}, awaitingUserResponse={awaiting_user_response}"
+                )
+                return
             
             # INTELLIGENT TRIGGER CHECK - prevent orchestrator spam
             logger.info(f"[OrchestratorAction] 🔍 Checking intelligent trigger...")
@@ -1030,8 +955,26 @@ class OrchestratorAnalysisAction(PostAction):
                 f"[OrchestratorAction] 🚀 RUNNING ORCHESTRATION (project: {project_id})"
             )
             
-            # Get chat output
-            chat_output = run_output.content if hasattr(run_output, 'content') else str(run_output)
+            # Get chat output using centralized function
+            from app.models.chat_models import ChatResponse
+            from app.utils.structured_output import get_structured_output
+            
+            chat_response_obj = get_structured_output(run_output, ChatResponse)
+            if chat_response_obj:
+                chat_output = chat_response_obj.content
+            # Check if chat_response_data is available (from context)
+            elif chat_response_data and isinstance(chat_response_data, ChatResponse):
+                chat_output = chat_response_data.content
+            # Fallback: use content as string
+            else:
+                chat_output = run_output.content if hasattr(run_output, 'content') else str(run_output)
+                if not isinstance(chat_output, str):
+                    chat_output = str(chat_output)
+            
+            if not chat_output:
+                chat_output = ""
+            
+            # Now safe to use string operations
             chat_output_preview = chat_output[:100] + "..." if len(chat_output) > 100 else chat_output
             logger.info(
                 f"[OrchestratorAction] 💬 Chat output extracted - "
