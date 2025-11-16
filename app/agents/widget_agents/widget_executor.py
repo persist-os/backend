@@ -197,6 +197,28 @@ async def execute_widget(
                 f"{coordination_result.get('execution_time_seconds'):.2f}s"
             )
             
+            # Store A2A note for multi-agent path (Pattern B: A2A Posting)
+            try:
+                from app.convex_toolkit.api.a2a_notes_convex import store_a2a_note
+                
+                await store_a2a_note(
+                    agent_id=widget_id,
+                    conversation_id=conversation_id,
+                    project_id=project_id,
+                    report={
+                        "announcement": f"{family_name} completed artifact generation",
+                        "artifacts_created": [
+                            {"type": "unknown", "id": aid} for aid in artifact_ids
+                        ],
+                        "status": "completed",
+                        "execution_type": "multi_agent"
+                    }
+                )
+                logger.info(f"[A2A] ✅ Posted completion announcement for {family_name} (multi-agent)")
+            except Exception as e:
+                logger.warning(f"[A2A] Failed to post completion announcement: {e}")
+                # Don't fail execution on A2A error
+            
             # Build generated_artifacts list from artifact IDs for return structure
             # (Artifacts already saved and posted to chat by coordinator)
             generated_artifacts = [
@@ -244,6 +266,37 @@ async def execute_widget(
         logger.info(
             f"[WIDGET_EXEC] Successfully generated {len(generated_artifacts)} artifacts"
         )
+        
+        # ====================================================================
+        # STEP 3: STORE A2A NOTE (Pattern B: A2A Posting)
+        # ====================================================================
+        # Post A2A completion announcement for single-agent path only
+        # (Multi-agent path already stored A2A note after coordination)
+        if not (agent_roster and len(agent_roster) > 1):
+            try:
+                from app.convex_toolkit.api.a2a_notes_convex import store_a2a_note
+                
+                await store_a2a_note(
+                    agent_id=widget_id,
+                    conversation_id=conversation_id,
+                    project_id=project_id,
+                    report={
+                        "announcement": f"{family_name} completed artifact generation",
+                        "artifacts_created": [
+                            {
+                                "type": a.get("artifact_type", "unknown"),
+                                "id": a.get("artifact_id") or a.get("_id")
+                            }
+                            for a in generated_artifacts
+                        ],
+                        "status": "completed",
+                        "execution_type": "single_agent"
+                    }
+                )
+                logger.info(f"[A2A] ✅ Posted completion announcement for {family_name} (single-agent)")
+            except Exception as e:
+                logger.warning(f"[A2A] Failed to post completion announcement: {e}")
+                # Don't fail execution on A2A error
         
         # Create artifact_update actions for each artifact (links widget-artifact relationship)
         artifact_ids = []

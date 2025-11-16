@@ -521,8 +521,12 @@ class GenerateConversationTitleAction(PostAction):
             message_count = conversation.get("messageCount", 0)
             existing_title = conversation.get("title", "").strip()
             
-            # Treat "New Conversation" as placeholder - not a real title
-            is_placeholder_title = existing_title.lower() == "new conversation"
+            # Treat "New Conversation" and "Conversation Title Generation..." as placeholders - not real titles
+            title_lower = existing_title.lower()
+            is_placeholder_title = (
+                title_lower == "new conversation" or 
+                "conversation title generation" in title_lower
+            )
             has_real_title = existing_title and not is_placeholder_title
             
             # 🔍 DIAGNOSTIC LOG: Title check
@@ -534,7 +538,7 @@ class GenerateConversationTitleAction(PostAction):
             )
             
             # Generate title if:
-            # 1. Conversation doesn't have a real title yet (empty or "New Conversation" placeholder)
+            # 1. Conversation doesn't have a real title yet (empty, "New Conversation", or "Conversation Title Generation..." placeholder)
             # 2. We have at least 2 messages (first exchange completed)
             if not has_real_title and message_count >= 2:
                 logger.info("[GenerateConversationTitleAction] ✅ Condition met - Triggering title generation...")
