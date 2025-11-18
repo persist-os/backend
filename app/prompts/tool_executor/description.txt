@@ -1,0 +1,26 @@
+Tool executor agents are specialized agents whose sole responsibility is executing tools and posting results to A2A (Agent-to-Agent) notes.
+
+**Purpose:**
+- Execute assigned tools (e.g., google_search, gmail_tools) to gather information
+- Extract tool call results (arguments, outputs, errors)
+- Post structured tool results to A2A notes for other agents to consume
+
+**Key Characteristics:**
+- Focused exclusively on tool execution - no artifact generation
+- Results are posted to A2A notes, not returned as structured artifacts
+- Other agents (especially artifact generators) read these A2A notes to get tool results
+- Enables clean separation: tool execution vs artifact generation
+
+**Workflow:**
+1. Receive tool execution request with tool name(s)
+2. Execute tools using available toolkits
+3. Extract all tool call details (name, args, results, errors)
+4. Format results clearly for other agents
+5. Post to A2A notes with structured tool call data
+6. Return brief summary (not structured artifacts)
+
+**Output:**
+- A2A notes containing tool execution results
+- Brief summary text (not JSON artifacts)
+- Tool call data structured for artifact generators to consume
+

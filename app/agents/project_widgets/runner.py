@@ -159,6 +159,20 @@ The orchestrator analyzed the conversation and determined this widget is needed.
 Your job: Design the widget family structure to fulfill this vision.
 """ if orchestrator_vision else ""
     
+    # Add tool registry context for tool executor decision
+    tool_registry_info = """
+AVAILABLE TOOLS:
+- google_search: Search the web for current information, facts, data, research
+- gmail: Access and manage email (requires OAuth - not yet available)
+- calendar: Access calendar events (requires OAuth - not yet available)
+
+TOOL USAGE GUIDELINES:
+- Research widgets (research, analysis, summary) → Need google_search
+- Information gathering widgets → Need google_search
+- Simple widgets (tracker, timeline) → No tools needed
+- Communication widgets → May need gmail (when available)
+"""
+    
     return f"""Generate ONE widget family to address this specific need:
 
 WIDGET NEED:
@@ -167,6 +181,7 @@ WIDGET NEED:
 - Mission: {widget_need.get('rationale')}
 - Capabilities: {', '.join(widget_need.get('capabilities', []))}
 {orchestrator_section}
+{tool_registry_info}
 ASSIGNMENT CONTEXT:
 {context}
 
@@ -273,6 +288,24 @@ async def _save_single_widget(
         if not agent.get('artifactType') and not agent.get('artifact_type'):
             agent['artifactType'] = default_artifact_type
             logger.info(f"[SingleWidget] Assigned default artifact type '{default_artifact_type}' to agent {agent.get('agentId')}")
+    
+    # Validate tool executor in agentRoster if tools needed
+    # Widget types that typically need tools: research, analysis, summary, information gathering
+    tool_needing_types = ["research", "analysis", "summary", "information", "data_gathering"]
+    widget_type_lower = (widget_type or "").lower()
+    needs_tools = any(need_type in widget_type_lower for need_type in tool_needing_types)
+    
+    if needs_tools:
+        has_tool_executor = any(
+            agent.get('agentId') == 'tool_executor' or agent.get('agent_id') == 'tool_executor'
+            for agent in agent_roster
+        )
+        if not has_tool_executor:
+            logger.warning(
+                f"[SingleWidget] Widget type '{widget_type}' typically needs tools, "
+                f"but tool_executor not found in agentRoster. "
+                f"Planning agent should have added tool_executor member."
+            )
     
     # Build widgets_data dict in the format create_project_widgets expects
     widgets_data = {

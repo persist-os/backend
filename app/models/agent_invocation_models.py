@@ -45,6 +45,7 @@ class AgentInvocationConfig(BaseModel):
     operation: Optional[str] = None  # Operation type (e.g., "information_check", "artifact_generation")
     template_context: Optional[Dict[str, Any]] = None  # Variables for prompt substitution
     artifact_type: Optional[str] = None  # Artifact type for loading artifact-specific prompts (e.g., "report", "structured_list")
+    selected_tools: Optional[List[Any]] = None  # Selected tools for early instruction injection in Universal Prompt System
 
 
 class AgentInvocationResult(BaseModel):

@@ -155,15 +155,15 @@ class OrchestratorService:
             from app.models.orchestrator_models import OrchestratorDecision
             from app.models.agent_invocation_models import ContextProfile
             
-            # Run orchestrator with structured output (NO TOOLS) - with exception handling
+            # Run orchestrator with structured output - with exception handling
             # CRITICAL: Include full context profile for orchestrator (vector search, project items, A2A notes)
             # This ensures orchestrator has access to relevant user context for better widget decisions
+            # Tools are automatically selected by agent_factory.py via tool_selector
             try:
                 result = await run_agent(
                     user_id=user_id,
                     input=orchestrator_input,
                     agent_type="orchestrator",
-                    tools=[],  # NO TOOLS
                     output_schema=OrchestratorDecision,  # Structured JSON output
                     project_id=project_id,
                     session_id=conversation_id,

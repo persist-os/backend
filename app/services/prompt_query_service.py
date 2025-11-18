@@ -166,46 +166,54 @@ class PromptQueryService:
         blocks = []
         
         # ============================================================================
-        # TIER 0: Platform blocks (ALWAYS loaded for EVERY agent)
+        # TIER 0: Platform blocks (ALWAYS loaded for EVERY agent EXCEPT tool_executor)
         # ============================================================================
-        platform_files = [
-            "identity",           # HeyContext identity and role
-            "mission",            # Core mission and async-first principles
-            "async_philosophy",   # Async execution model
-            "architecture",       # System architecture knowledge
-            "behavior"            # Core behavioral principles
-        ]
+        # EXCEPTION: tool_executor gets minimal context - only tool execution instructions
+        # Tool executor doesn't need platform identity/mission/architecture - just execute tools
+        skip_platform_blocks = (agent_type == "tool_executor")
         
-        platform_blocks_loaded = 0
-        for platform_file in platform_files:
-            try:
-                content = load_prompt(f"platform/{platform_file}")
-                if content and content.strip():
-                    block = PromptBlock(
-                        id=f"platform_{platform_file}",
-                        content=content,
-                        type="platform",  # Special type for platform blocks
-                        tags=["platform", "core", platform_file],
-                        scope="platform",
-                        scope_id=None,
-                        effectiveness=1.0,  # Platform blocks always 1.0 (foundational)
-                        usage_count=0,
-                        success_rate=1.0,
-                        created_by="system",
-                        description=f"Platform: {platform_file}"
-                    )
-                    blocks.append(block)
-                    platform_blocks_loaded += 1
-                    logger.debug(f"[PromptQuery] ✅ Loaded platform/{platform_file}.txt")
-            except FileNotFoundError:
-                logger.warning(f"[PromptQuery] ⚠️ Missing platform block: {platform_file}.txt (should exist!)")
-            except Exception as e:
-                logger.error(f"[PromptQuery] ❌ Failed to load platform/{platform_file}.txt: {e}")
-        
-        if platform_blocks_loaded > 0:
-            logger.info(f"[PromptQuery] ✅ Loaded {platform_blocks_loaded}/5 platform blocks (TIER 0)")
+        if not skip_platform_blocks:
+            platform_files = [
+                "identity",           # HeyContext identity and role
+                "mission",            # Core mission and async-first principles
+                "async_philosophy",   # Async execution model
+                "architecture",       # System architecture knowledge
+                "behavior"            # Core behavioral principles
+            ]
+            
+            platform_blocks_loaded = 0
+            for platform_file in platform_files:
+                try:
+                    content = load_prompt(f"platform/{platform_file}")
+                    if content and content.strip():
+                        block = PromptBlock(
+                            id=f"platform_{platform_file}",
+                            content=content,
+                            type="platform",  # Special type for platform blocks
+                            tags=["platform", "core", platform_file],
+                            scope="platform",
+                            scope_id=None,
+                            effectiveness=1.0,  # Platform blocks always 1.0 (foundational)
+                            usage_count=0,
+                            success_rate=1.0,
+                            created_by="system",
+                            description=f"Platform: {platform_file}"
+                        )
+                        blocks.append(block)
+                        platform_blocks_loaded += 1
+                        logger.debug(f"[PromptQuery] ✅ Loaded platform/{platform_file}.txt")
+                except FileNotFoundError:
+                    logger.warning(f"[PromptQuery] ⚠️ Missing platform block: {platform_file}.txt (should exist!)")
+                except Exception as e:
+                    logger.error(f"[PromptQuery] ❌ Failed to load platform/{platform_file}.txt: {e}")
+            
+            if platform_blocks_loaded > 0:
+                logger.info(f"[PromptQuery] ✅ Loaded {platform_blocks_loaded}/5 platform blocks (TIER 0)")
+            else:
+                logger.error("[PromptQuery] ❌ NO PLATFORM BLOCKS LOADED - agents missing HeyContext identity!")
         else:
-            logger.error("[PromptQuery] ❌ NO PLATFORM BLOCKS LOADED - agents missing HeyContext identity!")
+            logger.info(f"[PromptQuery] ⏭️ Skipping platform blocks for tool_executor (minimal context)")
+            platform_blocks_loaded = 0
         
         # ============================================================================
         # TIER 1: Agent-specific blocks (existing logic)
@@ -896,7 +904,8 @@ class PromptQueryService:
         self,
         blocks: List[PromptBlock],
         context_vars: Dict[str, Any],
-        provider: Optional[str] = None
+        provider: Optional[str] = None,
+        tool_instructions: Optional[str] = None
     ) -> str:
         """
         Compose a complete prompt from blocks with context substitution.
@@ -933,10 +942,18 @@ class PromptQueryService:
         operation_blocks = [b for b in blocks if b.scope == "operation"]
         
         # Compose in hierarchy order: platform → project → widget → operation
+        # CRITICAL: Inject tool instructions EARLY (after platform blocks, before agent-specific blocks)
+        # This ensures maximum LLM visibility (0-10% of prompt) for tool usage instructions
         sections = []
         
         if platform_blocks:
             sections.append("\n\n".join(b.content for b in platform_blocks))
+        
+        # ✅ EARLY INJECTION: Tool instructions at 0-10% of prompt (after platform, before agent-specific)
+        # This ensures LLM sees tool instructions before agent-specific prompts that might distract
+        if tool_instructions:
+            sections.append(tool_instructions)
+            logger.info("[PromptQuery] ✅ Injected tool instructions early (0-10% of prompt) for maximum LLM visibility")
         
         if project_blocks:
             sections.append("\n\n".join(b.content for b in project_blocks))

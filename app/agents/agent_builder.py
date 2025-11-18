@@ -39,14 +39,29 @@ def build_agent_kwargs(
     Returns:
         Complete kwargs dict ready for Agent(**kwargs)
     """
+    # Tool configuration - Match Agno pattern: tools=[GoogleSearchTools()]
+    # agent_config.tools is already a List[Toolkit] from tool_selector
+    tools_list = agent_config.tools if agent_config.tools else []
+    tool_choice_value = agent_config.tool_choice if agent_config.tool_choice else "none"
+    
+    # Log tool configuration prominently
+    if tools_list and len(tools_list) > 0:
+        tool_names = [getattr(tool, 'name', type(tool).__name__) for tool in tools_list]
+        logger.info(
+            f"[AgentBuilder] 🔧 TOOLS CONFIGURED: {len(tools_list)} tool(s) - "
+            f"{tool_names} | tool_choice={tool_choice_value}"
+        )
+    else:
+        logger.debug(f"[AgentBuilder] No tools configured for agent {agent_config.agent_type}")
+    
     agent_kwargs = {
         'model': model,
         'user_id': user_id,
         'session_id': session_id,
         'dependencies': dependencies,
-        # Tool configuration
-        'tools': agent_config.tools,
-        'tool_choice': agent_config.tool_choice,
+        # Tool configuration - Match Agno pattern: tools=[GoogleSearchTools()]
+        'tools': tools_list,  # List[Toolkit] - e.g., [GoogleSearchTools()]
+        'tool_choice': tool_choice_value,
         'tool_call_limit': agent_config.tool_call_limit,
         'read_tool_call_history': agent_config.read_tool_call_history,
         'store_tool_messages': agent_config.store_tool_messages,
@@ -56,6 +71,8 @@ def build_agent_kwargs(
         'enable_agentic_knowledge_filters': agent_config.enable_agentic_knowledge_filters,
         # MANDATORY: Always add datetime to context
         'add_datetime_to_context': agent_config.add_datetime_to_context,
+        # Debug mode - shows input and output
+        'debug_mode': agent_config.debug_mode,
     }
     
     # Output schema (for structured responses)

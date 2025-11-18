@@ -33,12 +33,13 @@ async def compose_prompt_from_blocks(
     - Operation-level prompts (specific operations)
     - Automatic prompt learning and improvement
     - Provider-specific sanitization (Azure jailbreak filter protection)
+    - Early tool instruction injection (0-10% of prompt for maximum LLM visibility)
     
     Args:
         invocation_config: AgentInvocationConfig with project_id, widget_config, etc.
         agent_type: Agent type for fallback tag
         user_input: User's input to append to prompt
-        provider: Optional provider for sanitization (azure, google, grok, aws)
+        provider: Optional provider for sanitization (azure, google, groq, aws)
         
     Returns:
         Composed prompt string or None if composition fails
@@ -68,11 +69,18 @@ async def compose_prompt_from_blocks(
             logger.warning(f"[PromptComposer] Query failed or no blocks found: {blocks_response.error}")
             return None
         
+        # Generate tool instructions if tools are selected (for early injection)
+        tool_instructions = None
+        if invocation_config.selected_tools and len(invocation_config.selected_tools) > 0:
+            tool_instructions = generate_tool_instructions(invocation_config.selected_tools)
+        
         # Compose complete prompt from blocks with provider-specific sanitization
+        # Pass tool_instructions for early injection (after platform blocks, before agent-specific blocks)
         composed_prompt = query_service.compose_prompt(
             blocks=blocks_response.data,
             context_vars=context.template_vars,
-            provider=provider  # Pass provider for Azure jailbreak filter protection
+            provider=provider,  # Pass provider for Azure jailbreak filter protection
+            tool_instructions=tool_instructions  # ✅ Pass tool instructions for early injection
         )
         
         # Add user input at the end (if it's a string)
@@ -115,6 +123,61 @@ def build_prompt_tags(invocation_config: Any, agent_type: str) -> List[str]:
             tags.append(widget_type)
     
     return tags
+
+
+def generate_tool_instructions(toolkits: List[Any]) -> str:
+    """
+    Generate actionable tool usage instructions for LLM based on selected toolkits.
+    
+    Maps toolkit types to explicit, actionable instructions that instruct
+    LLM to use tools BEFORE generating output.
+    
+    Args:
+        toolkits: List of Toolkit instances selected for the agent
+        
+    Returns:
+        Formatted instruction block string to inject into prompt
+    """
+    if not toolkits or len(toolkits) == 0:
+        return ""
+    
+    instruction_parts = []
+    instruction_parts.append("**AVAILABLE TOOLS:**")
+    instruction_parts.append("")
+    
+    # Map toolkit types to actionable instructions
+    for toolkit in toolkits:
+        toolkit_type = type(toolkit).__name__
+        
+        if toolkit_type == "GoogleSearchTools":
+            instruction_parts.append(
+                "- **Google Search tools**: USE these tools to verify facts, gather current information, "
+                "and research topics before generating your output."
+            )
+        elif toolkit_type == "GmailTools":
+            # Future: Gmail tools (Phase 4 - requires credential management)
+            instruction_parts.append(
+                "- **Gmail tools**: USE these tools to fetch real email data from the user's inbox."
+            )
+        elif toolkit_type == "CalendarTools":
+            # Future: Calendar tools (Phase 4 - requires credential management)
+            instruction_parts.append(
+                "- **Calendar tools**: USE these tools to check availability and schedule events."
+            )
+        else:
+            # Generic fallback for unknown toolkit types
+            toolkit_name = getattr(toolkit, 'name', toolkit_type)
+            instruction_parts.append(
+                f"- **{toolkit_name}**: USE these tools to assist with your task before generating output."
+            )
+    
+    instruction_parts.append("")
+    instruction_parts.append(
+        "**CRITICAL:** You MUST use these tools BEFORE generating your output. "
+        "Call tools first to gather information, then produce structured JSON."
+    )
+    
+    return "\n".join(instruction_parts)
 
 
 def build_template_variables(invocation_config: Any) -> Dict[str, Any]:

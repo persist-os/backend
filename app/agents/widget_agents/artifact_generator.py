@@ -266,7 +266,8 @@ async def generate_artifacts_from_plan(
     project_id: str,
     user_id: str,
     conversation_id: str,  # REQUIRED: Chat always provides conversation_id
-    execution_prompt: Optional[str] = None
+    execution_prompt: Optional[str] = None,
+    tool_execution_results: Optional[Dict[str, Any]] = None  # Phase 4: Tool execution results from A2A notes
 ) -> List[Dict[str, Any]]:
     """
     Execute artifact action plan (create/update/skip).
@@ -320,7 +321,8 @@ async def generate_artifacts_from_plan(
                         execution_prompt=execution_prompt,
                         existing_artifact_id=action.artifact_id,
                         existing_artifacts=existing_artifacts,
-                        conversation_id=conversation_id
+                        conversation_id=conversation_id,
+                        tool_execution_results=tool_execution_results  # Phase 4: Pass tool results
                     )
                     
                     if updated_artifact:
@@ -349,7 +351,8 @@ async def generate_artifacts_from_plan(
                     execution_prompt=execution_prompt,
                     existing_artifact_id=None,
                     existing_artifacts=existing_artifacts,
-                    conversation_id=conversation_id
+                    conversation_id=conversation_id,
+                    tool_execution_results=tool_execution_results  # Phase 4: Pass tool results
                 )
                 
                 if new_artifact:
@@ -374,7 +377,8 @@ async def generate_single_artifact(
     execution_prompt: Optional[str],
     existing_artifact_id: Optional[str],
     existing_artifacts: List[Dict[str, Any]],
-    conversation_id: Optional[str] = None
+    conversation_id: Optional[str] = None,
+    tool_execution_results: Optional[Dict[str, Any]] = None  # Phase 4: Tool execution results from A2A notes
 ) -> Optional[Dict[str, Any]]:
     """
     Generate or update a single artifact using Universal Prompt System.
@@ -423,7 +427,8 @@ async def generate_single_artifact(
                 "artifact_type": artifact_type,
                 "execution_context": PromptFormatters.format_execution_context(execution_prompt),
                 "action": "update" if existing_artifact_id else "create",
-                "existing_artifacts": PromptFormatters.format_artifacts_summary(existing_artifacts)
+                "existing_artifacts": PromptFormatters.format_artifacts_summary(existing_artifacts),
+                "tool_execution_results": tool_execution_results  # Phase 4: Include tool results in template context
             },
             context_profile=ContextProfile(
                 include_user_info=True,

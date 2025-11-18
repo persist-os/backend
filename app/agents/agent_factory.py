@@ -364,14 +364,42 @@ async def run_agent(
         AgentInvocationResult (non-streaming) or AsyncGenerator[str, None] (streaming)
     """
     from app.agents.agent_config import AgentConfig, AIModelConfig
+    
+    # Intelligent tool selection: If tools not explicitly provided, select automatically
+    selected_tools = tools
+    if selected_tools is None or (isinstance(selected_tools, list) and len(selected_tools) == 0):
+        from app.agents.tool_selector import get_tool_selector
+        
+        tool_selector = get_tool_selector()
+        
+        # Build context for tool selection
+        # Extract artifact_type from kwargs or template_context
+        artifact_type = kwargs.get("artifact_type")
+        if not artifact_type and template_context:
+            artifact_type = template_context.get("artifact_type")
+        
+        tool_context = {
+            "artifact_type": artifact_type,
+            "project_id": project_id,
+            "widget_config": widget_config,
+        }
+        
+        selected_tools = await tool_selector.select_tools(
+            agent_type=agent_type,
+            operation=operation,
+            context=tool_context,
+            user_id=user_id
+        )
+    
     # Build agent config 
     agent_config = AgentConfig(
         agent_type=agent_type,
         provider=provider or "google",
         model_id=model_id,
         output_schema=output_schema,
-        tools=tools,  # Pass tools for orchestrator agents
-        tool_choice="auto" if tools else "none",  # Enable tool calling if tools provided
+        tools=selected_tools,  # Use selected tools (explicit or auto-selected)
+        tool_choice="auto" if selected_tools and len(selected_tools) > 0 else "none",  # Enable tool calling if tools provided
+        debug_mode=True,  # Enable debug mode to see input and output
         model_settings=AIModelConfig(
             temperature=temperature,
             max_tokens=max_tokens
@@ -385,6 +413,12 @@ async def run_agent(
     # Extract telemetry_context from kwargs if provided
     telemetry_context = kwargs.pop('telemetry_context', None)
     
+    # Add ToolUsageA2A to post_actions if tools are selected
+    final_post_actions = post_actions if post_actions is not None else []
+    if selected_tools and len(selected_tools) > 0 and "ToolUsageA2A" not in final_post_actions:
+        final_post_actions = final_post_actions.copy()
+        final_post_actions.append("ToolUsageA2A")
+    
     invocation_config = AgentInvocationConfig(
         user_id=user_id,
         session_id=session_id,
@@ -394,9 +428,10 @@ async def run_agent(
         operation=operation,
         template_context=template_context,
         context_profile=context_profile,
-        post_actions=post_actions if post_actions is not None else [],
+        post_actions=final_post_actions,
         telemetry_context=telemetry_context,  # ✅ Pass telemetry_context for post-actions
-        artifact_type=kwargs.pop('artifact_type', None)  # ✅ Pass artifact_type for artifact-specific prompts
+        artifact_type=kwargs.pop('artifact_type', None),  # ✅ Pass artifact_type for artifact-specific prompts
+        selected_tools=selected_tools  # ✅ Pass selected tools for early instruction injection in Universal Prompt System
     )
     
     # Create agent

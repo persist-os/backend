@@ -1196,6 +1196,78 @@ class OrchestratorAnalysisAction(PostAction):
             # Silent failure - orchestrator errors don't impact chat
 
 
+class ToolUsageA2AAction(PostAction):
+    """
+    Stores tool usage in A2A notes for agent coordination.
+    
+    Pattern: Mirrors OrchestratorAnalysisAction - stores agent announcements.
+    """
+    
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """Store tool calls as A2A notes."""
+        try:
+            # Extract tool calls from run_output
+            if not hasattr(run_output, 'tool_calls') or not run_output.tool_calls:
+                logger.debug("[ToolUsageA2A] No tool calls detected")
+                return
+            
+            user_id = context.get("user_id")
+            project_id = context.get("project_id")
+            conversation_id = context.get("final_session_id") or context.get("conversation_id") or context.get("session_id")
+            agent_type = context.get("agent_type", "unknown")
+            
+            if not user_id:
+                logger.debug("[ToolUsageA2A] Missing user_id, skipping")
+                return
+            
+            # Format tool calls for A2A note
+            tool_summaries = []
+            tool_names = []
+            for tool_call in run_output.tool_calls:
+                tool_name = getattr(tool_call, 'name', 'unknown')
+                tool_names.append(tool_name)
+                tool_args = getattr(tool_call, 'arguments', {})
+                tool_result = getattr(tool_call, 'result', None)
+                
+                # Format summary (limit result preview to 100 chars)
+                result_preview = str(tool_result)[:100] if tool_result else "None"
+                summary = f"🔧 {tool_name}({tool_args}) → {result_preview}"
+                tool_summaries.append(summary)
+            
+            # Store A2A note
+            from app.convex_toolkit.api.a2a_notes_convex import store_a2a_note
+            
+            report = {
+                "announcement": f"Used {len(run_output.tool_calls)} tools: {', '.join(tool_names)}",
+                "tool_calls": tool_summaries,
+                "tool_count": len(run_output.tool_calls),
+            }
+            
+            # Only include optional fields if they have values
+            store_result = await store_a2a_note(
+                agent_id=agent_type,
+                report=report,
+                conversation_id=conversation_id if conversation_id else None,
+                project_id=project_id if project_id else None
+            )
+            
+            if store_result.success:
+                logger.info(
+                    f"[ToolUsageA2A] ✅ Stored A2A note: {agent_type} used {len(run_output.tool_calls)} tools: {', '.join(tool_names)}"
+                )
+            else:
+                logger.warning(f"[ToolUsageA2A] ⚠️ Failed to store A2A note: {store_result.error}")
+                
+        except Exception as e:
+            # Silent failure - log but don't block pipeline
+            logger.error(f"[ToolUsageA2A] ❌ Failed to store tool usage: {e}", exc_info=True)
+
+
 class EnqueueContextEnrichmentFeedbackAction(PostAction):
     """
     Enqueue context enrichment feedback job (delayed for engagement computation).
@@ -1291,6 +1363,7 @@ ACTION_REGISTRY = {
     "EmbedMessages": EmbedMessagesAction,
     "OrchestratorAnalysis": OrchestratorAnalysisAction,  # Lyra Track 1: Dual-agent chat orchestration
     "EnqueueContextEnrichmentFeedback": EnqueueContextEnrichmentFeedbackAction,
+    "ToolUsageA2A": ToolUsageA2AAction,  # Store tool usage in A2A notes for agent coordination
 }
 
 

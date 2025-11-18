@@ -141,6 +141,73 @@ Generate JSON with this structure (SINGLE widget family):
 
 **CRITICAL:** For multi-agent families, ensure **DIVERSITY** - different agents should generate different artifact types to avoid all agents creating `structured_list`. **EXCEPTION:** For email/communication widgets, multiple agents can use `email` type (they create multiple email artifacts).
 
+## Tool Executor Family Member Decision
+
+**CRITICAL:** If your widget needs tools to gather information or perform actions, you MUST add a tool executor to the agentRoster.
+
+**When to add tool executor:**
+- Research widgets (research, analysis, summary) → Need `google_search` tool
+- Information gathering widgets → Need `google_search` tool
+- Widgets that need current data/facts → Need `google_search` tool
+- Simple widgets (tracker, timeline, checklist) → NO tools needed
+- Communication widgets → May need `gmail` tool (when OAuth available)
+
+**Tool executor format:**
+```json
+{
+  "agent_id": "tool_executor",
+  "role_name": "Tool Executor",
+  "personality": "Focused on executing tools to gather information",
+  "responsibilities": [
+    "Execute google_search tools to gather current information",
+    "Post tool results to A2A notes for other agents",
+    "Provide context for artifact generators"
+  ],
+  "spawn_condition": "always",
+  "artifact_type": null,
+  "tool_names": ["google_search"],
+  "execution_order": 0
+}
+```
+
+**CRITICAL RULES:**
+- Tool executor MUST have `agent_id: "tool_executor"` (exact match)
+- Tool executor MUST have `spawn_condition: "always"` (always spawns)
+- Tool executor MUST have `execution_order: 0` (runs FIRST, before artifact generators)
+- Tool executor MUST have `artifact_type: null` (doesn't create artifacts)
+- Tool executor MUST have `tool_names: ["google_search"]` (list of tool names)
+- Tool executor MUST be added to agentRoster BEFORE artifact generators (insert at beginning)
+
+**Example with tool executor:**
+```json
+{
+  "agent_roster": [
+    {
+      "agent_id": "tool_executor",
+      "role_name": "Tool Executor",
+      "personality": "Focused on executing tools to gather information",
+      "responsibilities": [
+        "Execute google_search tools",
+        "Post tool results to A2A notes",
+        "Provide context for artifact generators"
+      ],
+      "spawn_condition": "always",
+      "artifact_type": null,
+      "tool_names": ["google_search"],
+      "execution_order": 0
+    },
+    {
+      "agent_id": "data_gatherer",
+      "role_name": "Data Gatherer",
+      "personality": "Meticulous researcher",
+      "responsibilities": ["Gather vendor information"],
+      "spawn_condition": "Always spawns",
+      "artifact_type": "structured_list"
+    }
+  ]
+}
+```
+
 ## Family Structure Guidelines
 
 ### Core Family Members (2-3 agents)

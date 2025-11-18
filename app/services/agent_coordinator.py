@@ -29,9 +29,306 @@ from app.services.prompt_formatters import PromptFormatters
 from app.agents.widget_agents.artifact_generator import generate_single_artifact
 from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
 from app.services.widget_prompt_generator import get_widget_prompt_generator
+from app.services.prompt_query_service import PromptQueryService
 from app.services.widget_context_coordinator import get_widget_context_coordinator
+from app.agents.tool_selector import get_tool_selector
+from app.services.tool_execution_service import get_tool_execution_service
+from agno.tools import Toolkit
+
+# Optional import - tool_mapper may not exist (legacy code path)
+try:
+    from app.services.tool_mapper import get_tool_instance
+except ImportError:
+    # tool_mapper doesn't exist - tools are now selected automatically via tool_selector
+    get_tool_instance = None
+from app.convex_toolkit.api.a2a_notes_convex import store_a2a_note, get_latest_a2a_notes
 
 logger = logging.getLogger(__name__)
+
+
+def _format_tool_result(tool_result: Any) -> str:
+    """
+    Format tool result for logging, with special handling for email results.
+    Matches the detailed formatting from test_gmail_tools_isolated.py.
+    
+    Args:
+        tool_result: Tool result (can be dict, list, str, etc.)
+    
+    Returns:
+        Formatted string representation of the result
+    """
+    if tool_result is None:
+        return "None"
+    
+    # Handle string results (might be JSON)
+    if isinstance(tool_result, str):
+        try:
+            import json
+            tool_result_parsed = json.loads(tool_result)
+            # Recursively format the parsed result
+            return _format_tool_result(tool_result_parsed)
+        except:
+            # Not JSON, return string preview
+            return f"{tool_result[:500]}..." if len(tool_result) > 500 else tool_result
+    
+    # Handle list results (like email lists)
+    elif isinstance(tool_result, list):
+        result_str = f"List with {len(tool_result)} item(s)"
+        if len(tool_result) > 0:
+            # Special handling for email lists
+            first_item = tool_result[0]
+            if isinstance(first_item, dict):
+                # Try to identify email structure
+                if 'subject' in first_item or 'from' in first_item or 'snippet' in first_item:
+                    result_str += f" (Emails)"
+                    result_str += f"\n      First email: {str(first_item)[:200]}..."
+                else:
+                    result_str += f"\n      First item keys: {list(first_item.keys())[:10]}"
+                    result_str += f"\n      First item: {str(first_item)[:200]}..."
+            else:
+                result_str += f"\n      First item: {str(first_item)[:200]}..."
+        return result_str
+    
+    # Handle dict results
+    elif isinstance(tool_result, dict):
+        result_str = f"Dict with keys: {list(tool_result.keys())[:10]}"
+        # Try to identify email structure
+        if 'emails' in tool_result:
+            emails = tool_result.get('emails', [])
+            if isinstance(emails, list):
+                result_str += f"\n      Emails: {len(emails)} email(s)"
+                if emails:
+                    result_str += f"\n      First email: {str(emails[0])[:200]}..."
+        elif 'subject' in tool_result or 'from' in tool_result:
+            result_str += f"\n      Email preview: {str(tool_result)[:300]}..."
+        else:
+            result_str += f"\n      Preview: {str(tool_result)[:300]}..."
+        return result_str
+    
+    # Fallback for other types
+    else:
+        result_str = str(tool_result)
+        return f"{result_str[:500]}..." if len(result_str) > 500 else result_str
+
+
+async def _extract_and_log_tool_calls(
+    run_output: Any,
+    agent_id: str,
+    conversation_id: Optional[str],
+    project_id: str,
+    skip_a2a_posting: bool = False  # Phase 3: Allow skipping A2A posting (coordinator posts with richer metadata)
+) -> List[Dict[str, Any]]:
+    """
+    Extract tool calls from run_output and log prominently with detailed results.
+    Matches the detailed logging pattern from test_gmail_tools_isolated.py.
+    
+    Args:
+        run_output: Agent run output with tool_calls attribute and/or messages
+        agent_id: Agent identifier
+        conversation_id: Conversation context
+        project_id: Project context
+        skip_a2a_posting: If True, skip A2A note posting (coordinator will post with richer metadata)
+    
+    Returns:
+        List of tool call data dictionaries for A2A note storage
+    """
+    tool_calls_data = []
+    tool_calls_found = 0
+    tool_call_names = []
+    
+    try:
+        # Check 1: Direct tool_calls attribute (agno v2.1+)
+        if hasattr(run_output, 'tool_calls') and run_output.tool_calls:
+            tool_calls_list = list(run_output.tool_calls) if not isinstance(run_output.tool_calls, list) else run_output.tool_calls
+            tool_calls_found = len(tool_calls_list)
+            
+            logger.info(f"[AGENT_COORD] 🔧 Found {tool_calls_found} tool call(s) on run_output.tool_calls for agent {agent_id}")
+            
+            # Extract each tool call
+            for idx, tool_call in enumerate(tool_calls_list, 1):
+                try:
+                    # Extract tool call attributes (handle different agno versions)
+                    tool_name = getattr(tool_call, 'name', None) or getattr(tool_call, 'function', {}).get('name', 'unknown') if hasattr(tool_call, 'function') else 'unknown'
+                    tool_args = getattr(tool_call, 'args', None) or getattr(tool_call, 'arguments', None) or getattr(tool_call, 'function', {}).get('arguments', {}) if hasattr(tool_call, 'function') else {}
+                    tool_result = getattr(tool_call, 'result', None)
+                    tool_error = getattr(tool_call, 'error', None)
+                    
+                    # Handle string arguments (JSON parse if needed)
+                    if isinstance(tool_args, str):
+                        try:
+                            import json
+                            tool_args = json.loads(tool_args)
+                        except:
+                            pass
+                    
+                    tool_call_names.append(tool_name)
+                    
+                    # Log tool call details
+                    logger.info(f"[AGENT_COORD] 🔧 Tool call {idx}/{tool_calls_found}: {tool_name}")
+                    logger.info(f"[AGENT_COORD]    Args: {tool_args}")
+                    
+                    # Determine success
+                    success = tool_error is None
+                    
+                    # Store result in structured format (preserve original structure)
+                    tool_result_data = tool_result
+                    if tool_result is not None:
+                        # Try to preserve structure if it's JSON-serializable
+                        try:
+                            import json
+                            # Test if it's JSON-serializable
+                            json.dumps(tool_result)
+                            tool_result_data = tool_result  # Keep original structure
+                        except (TypeError, ValueError):
+                            # Fallback to string if not serializable
+                            tool_result_data = str(tool_result)
+                    else:
+                        tool_result_data = None
+                    
+                    # Prepare tool call data for A2A note
+                    tool_call_data = {
+                        "name": tool_name,
+                        "args": tool_args,
+                        "result": tool_result_data,  # Structured data (dict/list) or string
+                        "resultType": type(tool_result).__name__ if tool_result is not None else None,  # Type hint for context formatting
+                        "success": success,
+                        "error": str(tool_error) if tool_error else None,
+                        "timestamp": int(datetime.now().timestamp() * 1000)  # Milliseconds
+                    }
+                    tool_calls_data.append(tool_call_data)
+                    
+                    # Log result preview
+                    if success:
+                        logger.info(f"[AGENT_COORD]    ✅ Result: {_format_tool_result(tool_result)}")
+                    else:
+                        logger.warning(f"[AGENT_COORD]    ❌ Error: {tool_error}")
+                        
+                except Exception as e:
+                    logger.error(
+                        f"[AGENT_COORD] Error extracting tool call {idx}: {e}",
+                        exc_info=True
+                    )
+        
+        # Check 2: Tool calls in messages (agno v2.0 pattern) - also check for tool results
+        if hasattr(run_output, 'messages') and run_output.messages:
+            logger.info(f"[AGENT_COORD] 🔍 Checking {len(run_output.messages)} messages for tool calls and results...")
+            
+            for i, msg in enumerate(run_output.messages):
+                msg_role = getattr(msg, 'role', 'unknown')
+                
+                # Check for tool calls (assistant messages)
+                if hasattr(msg, 'tool_calls') and msg.tool_calls:
+                    msg_tool_calls = list(msg.tool_calls) if isinstance(msg.tool_calls, list) else [msg.tool_calls]
+                    tool_calls_found += len(msg_tool_calls)
+                    
+                    logger.info(f"[AGENT_COORD] ✅ Found {len(msg_tool_calls)} tool call(s) in message {i} (role: {msg_role})")
+                    
+                    for j, tool_call in enumerate(msg_tool_calls):
+                        try:
+                            # Handle different tool_call structures (agno v2.0 vs v2.1+)
+                            tool_name = 'unknown'
+                            tool_args = {}
+                            
+                            # Pattern 1: tool_call.name (agno v2.1+)
+                            if hasattr(tool_call, 'name'):
+                                tool_name = tool_call.name
+                                tool_args = getattr(tool_call, 'args', {}) or getattr(tool_call, 'arguments', {})
+                            # Pattern 2: tool_call.function.name (agno v2.0)
+                            elif hasattr(tool_call, 'function'):
+                                if hasattr(tool_call.function, 'name'):
+                                    tool_name = tool_call.function.name
+                                if hasattr(tool_call.function, 'arguments'):
+                                    import json
+                                    try:
+                                        tool_args = json.loads(tool_call.function.arguments) if isinstance(tool_call.function.arguments, str) else tool_call.function.arguments
+                                    except:
+                                        tool_args = {}
+                            # Pattern 3: Check if tool_call is a dict (some structures)
+                            elif isinstance(tool_call, dict):
+                                tool_name = tool_call.get('name') or tool_call.get('function', {}).get('name', 'unknown')
+                                tool_args = tool_call.get('args') or tool_call.get('arguments') or tool_call.get('function', {}).get('arguments', {})
+                            
+                            tool_call_names.append(tool_name)
+                            logger.info(f"[AGENT_COORD]    Tool call {j+1}: {tool_name}({tool_args})")
+                        except Exception as e:
+                            logger.error(f"[AGENT_COORD] Error parsing tool call {j+1} in message {i}: {e}", exc_info=True)
+                
+                # Check for tool results (tool messages) - THIS IS WHERE EMAIL DATA APPEARS
+                if msg_role == 'tool' and hasattr(msg, 'content'):
+                    tool_result_content = msg.content
+                    tool_name_from_msg = getattr(msg, 'name', None) or getattr(msg, 'tool_call_id', None) or 'unknown_tool'
+                    
+                    logger.info(f"[AGENT_COORD] 📧 TOOL RESULT in message {i} (tool: {tool_name_from_msg}):")
+                    logger.info(f"[AGENT_COORD]    {_format_tool_result(tool_result_content)}")
+                    
+                    # Try to find matching tool call data and update it
+                    found_match = False
+                    for tool_call_data in tool_calls_data:
+                        if tool_call_data.get('name') == tool_name_from_msg:
+                            tool_call_data['result'] = tool_result_content
+                            tool_call_data['resultType'] = type(tool_result_content).__name__
+                            tool_call_data['success'] = True  # Assume success if we got a result
+                            found_match = True
+                            break
+                    
+                    # If no match found, create new entry for this tool result
+                    if not found_match:
+                        tool_call_data = {
+                            "name": tool_name_from_msg,
+                            "args": {},  # We don't have args from tool message
+                            "result": tool_result_content,
+                            "resultType": type(tool_result_content).__name__,
+                            "success": True,
+                            "error": None,
+                            "timestamp": int(datetime.now().timestamp() * 1000)
+                        }
+                        tool_calls_data.append(tool_call_data)
+                        tool_calls_found += 1
+                        logger.info(f"[AGENT_COORD]    Created tool call entry for {tool_name_from_msg} from tool result")
+                    
+        # Summary logging
+        if tool_calls_found > 0:
+            logger.info(f"[AGENT_COORD] ✅✅✅ TOOL EXECUTION SUMMARY:")
+            logger.info(f"[AGENT_COORD]    Total tool calls: {tool_calls_found}")
+            logger.info(f"[AGENT_COORD]    Tools used: {', '.join(set(tool_call_names))}")
+        else:
+            logger.info(f"[AGENT_COORD] ⚠️ No tool calls detected in the response")
+        
+        # Store in A2A note if we have tool calls (unless skip_a2a_posting is True)
+        if tool_calls_data and not skip_a2a_posting:
+            try:
+                a2a_report = {
+                    "toolCalls": tool_calls_data
+                }
+                
+                store_result = await store_a2a_note(
+                    agent_id=agent_id,
+                    report=a2a_report,
+                    conversation_id=conversation_id,
+                    project_id=project_id
+                )
+                
+                if store_result.success:
+                    logger.info(
+                        f"[AGENT_COORD] 📝 Stored {len(tool_calls_data)} tool call(s) in A2A note for agent {agent_id}"
+                    )
+                else:
+                    logger.warning(
+                        f"[AGENT_COORD] Failed to store tool calls in A2A note: {store_result.error}"
+                    )
+            except Exception as e:
+                logger.error(
+                    f"[AGENT_COORD] Error storing tool calls in A2A note: {e}",
+                    exc_info=True
+                )
+        
+    except Exception as e:
+        logger.error(
+            f"[AGENT_COORD] Error extracting tool calls: {e}",
+            exc_info=True
+        )
+    
+    return tool_calls_data
 
 
 # ============================================================================
@@ -181,14 +478,20 @@ class AgentCoordinator:
                 )
                 
                 # Extract agent output and artifact info
-                agent_result = execution_result.get("agent_output")
-                artifact_id = execution_result.get("artifact_id")
-                artifact_type = execution_result.get("artifact_type")
+                # execution_result can be AgentOutput (tool executor) or dict (artifact agent)
+                if isinstance(execution_result, dict):
+                    # Artifact agent path returns dict with 'agent_output' key
+                    agent_result = execution_result.get("agent_output")
+                    artifact_id = execution_result.get("artifact_id")
+                    artifact_type = execution_result.get("artifact_type")
+                else:
+                    # Tool executor path returns AgentOutput directly
+                    agent_result = execution_result
+                    artifact_id = getattr(execution_result, 'artifact_id', None)
+                    artifact_type = getattr(execution_result, 'artifact_type', None)
                 
                 # Store artifact ID in agent output for dependency tracking (Phase 5)
-                if artifact_id:
-                    agent_result.artifact_id = artifact_id
-                    agent_result.artifact_type = artifact_type
+                # Note: artifact_id and artifact_type are already set on execution_result, no need to reassign
                 
                 # Store output
                 agent_outputs[step.output_key] = agent_result
@@ -287,27 +590,45 @@ class AgentCoordinator:
         
         try:
             # Build agent-specific prompt with session context
-            prompt = self._build_agent_prompt(
+            # Note: Tool selection happens in execute_agent_with_artifact_persistence()
+            # This method uses run_agent() which selects tools internally
+            prompt = await self._build_agent_prompt(
                 step=step,
                 agent_input=agent_input,
                 widget_config=widget_config,
-                existing_artifacts=existing_artifacts,
+                coordinator=None,  # Not used in this path
                 sibling_families=sibling_families,
                 execution_prompt=execution_prompt,
-                session_summary=session_summary
+                session_summary=session_summary,
+                selected_tools=None  # Tools selected by run_agent() in this path
             )
+            
+            # Infer operation from step responsibilities/role_name (before run_agent for tool selection)
+            operation = "widget_execution"  # Default
+            role_lower = step.role_name.lower()
+            responsibilities_lower = " ".join(step.responsibilities).lower()
+            
+            if "plan" in role_lower or "plan" in responsibilities_lower:
+                operation = "planning"
+            elif "generate" in role_lower or "generate" in responsibilities_lower or "create" in responsibilities_lower:
+                operation = "artifact_generation"
+            elif "validate" in role_lower or "review" in role_lower or "check" in responsibilities_lower:
+                operation = "validation"
+            elif "information" in role_lower or "check" in role_lower:
+                operation = "information_check"
             
             # Execute agent via unified run_agent with session tracking
             # Extract feedback signals automatically (NO NEW LLM CALLS - uses pattern matching)
             # CRITICAL: Include full context profile for widget execution (vector search, project items, A2A notes)
             logger.info(
                 f"[AGENT_COORD] 🎯 Executing widget agent {step.agent_id} ({step.role_name}) "
-                f"with full context profile - project={project_id}, conversation={widget_config.get('conversation_id')}"
+                f"with operation={operation} and full context profile - project={project_id}, conversation={widget_config.get('conversation_id')}"
             )
             result = await run_agent(
                 user_id=user_id,
                 input=prompt,
                 agent_type=f"widget_agent_{step.agent_id}",
+                operation=operation,  # Pass operation for tool selection
                 provider="azure",
                 model_id="llama-4-scout-17b-16e",
                 project_id=project_id,
@@ -334,19 +655,7 @@ class AgentCoordinator:
             if hasattr(result, 'feedback_signals') and result.feedback_signals:
                 widget_id = widget_config.get("_id") or widget_config.get("widget_id")
                 
-                # Infer operation from step responsibilities/role_name
-                operation = "widget_execution"  # Default
-                role_lower = step.role_name.lower()
-                responsibilities_lower = " ".join(step.responsibilities).lower()
-                
-                if "plan" in role_lower or "plan" in responsibilities_lower:
-                    operation = "planning"
-                elif "generate" in role_lower or "generate" in responsibilities_lower or "create" in responsibilities_lower:
-                    operation = "artifact_generation"
-                elif "validate" in role_lower or "review" in role_lower or "check" in responsibilities_lower:
-                    operation = "validation"
-                elif "information" in role_lower or "check" in role_lower:
-                    operation = "information_check"
+                # Operation already inferred above (before run_agent call)
                 
                 from app.services.unified_feedback_service import get_unified_feedback_service
                 unified_feedback_service = get_unified_feedback_service()
@@ -398,20 +707,76 @@ class AgentCoordinator:
                 session_summary=None
             )
     
+    @staticmethod
+    def _generate_tool_instructions(toolkits: List[Toolkit]) -> str:
+        """
+        Generate actionable tool usage instructions for LLM based on selected toolkits.
+        
+        Phase 2: Maps toolkit types to explicit, actionable instructions that instruct
+        LLM to use tools BEFORE generating output.
+        
+        Args:
+            toolkits: List of Toolkit instances selected for the agent
+            
+        Returns:
+            Formatted instruction block string to inject into prompt
+        """
+        if not toolkits or len(toolkits) == 0:
+            return ""
+        
+        instruction_parts = []
+        instruction_parts.append("**AVAILABLE TOOLS:**")
+        instruction_parts.append("")
+        
+        # Map toolkit types to actionable instructions
+        for toolkit in toolkits:
+            toolkit_type = type(toolkit).__name__
+            
+            if toolkit_type == "GoogleSearchTools":
+                instruction_parts.append(
+                    "- **Google Search tools**: USE these tools to verify facts, gather current information, "
+                    "and research topics before generating your output."
+                )
+            elif toolkit_type == "GmailTools":
+                # Future: Gmail tools (Phase 4 - requires credential management)
+                instruction_parts.append(
+                    "- **Gmail tools**: USE these tools to fetch real email data from the user's inbox."
+                )
+            elif toolkit_type == "CalendarTools":
+                # Future: Calendar tools (Phase 4 - requires credential management)
+                instruction_parts.append(
+                    "- **Calendar tools**: USE these tools to check availability and schedule events."
+                )
+            else:
+                # Generic fallback for unknown toolkit types
+                toolkit_name = getattr(toolkit, 'name', toolkit_type)
+                instruction_parts.append(
+                    f"- **{toolkit_name}**: USE these tools to assist with your task before generating output."
+                )
+        
+        instruction_parts.append("")
+        instruction_parts.append(
+            "**CRITICAL:** You MUST use these tools BEFORE generating your output. "
+            "Call tools first to gather information, then produce structured JSON."
+        )
+        
+        return "\n".join(instruction_parts)
+    
     async def _build_agent_prompt(
         self,
         step: AgentExecutionStep,
         agent_input: Optional[Dict[str, Any]],
         widget_config: Dict[str, Any],
-        coordinator: Any,  # WidgetContextCoordinator
-        sibling_families: List[Dict[str, Any]],
-        execution_prompt: Optional[str],
+        coordinator: Optional[Any] = None,  # WidgetContextCoordinator (optional for legacy paths)
+        sibling_families: List[Dict[str, Any]] = None,
+        execution_prompt: Optional[str] = None,
         session_summary: Optional[Any] = None,
         artifact_type: str = "report",
         project_id: str = None,
         user_id: str = None,
         execution_id: str = None,
-        dependency_artifact_ids: List[str] = []
+        dependency_artifact_ids: List[str] = [],
+        selected_tools: Optional[List[Toolkit]] = None  # Phase 1: Tools selected for instruction injection
     ) -> str:
         """
         Build role-specific prompt for agent.
@@ -433,6 +798,10 @@ class AgentCoordinator:
         for resp in step.responsibilities:
             prompt_parts.append(f"- {resp}")
         
+        # NOTE: Tool instructions are now injected early (0-10%) in Universal Prompt System composition
+        # They are passed via AgentInvocationConfig.selected_tools and injected in prompt_query_service.compose_prompt()
+        # after platform blocks, before agent-specific blocks for maximum LLM visibility
+        
         # Session context from previous agents
         if session_summary:
             prompt_parts.append(f"\n**Multi-Agent Session Context:**")
@@ -448,20 +817,26 @@ class AgentCoordinator:
             prompt_parts.append(f"```json\n{agent_input}\n```")
         
         # Context - Get artifacts from coordinator
-        context = await coordinator.get_context_for_agent(
-            agent_id=step.agent_id,
-            step=step.role_name,
-            dependencies=dependency_artifact_ids,
-            project_id=project_id,
-            user_id=user_id,
-            execution_id=execution_id
-        )
-        existing_artifacts = context.get("existing_artifacts", [])
-        prompt_parts.append(f"\n**Existing Artifacts:**")
-        prompt_parts.append(PromptFormatters.format_artifacts_summary(existing_artifacts))
+        if coordinator:
+            context = await coordinator.get_context_for_agent(
+                agent_id=step.agent_id,
+                step=step.role_name,
+                dependencies=dependency_artifact_ids,
+                project_id=project_id,
+                user_id=user_id,
+                execution_id=execution_id
+            )
+            existing_artifacts = context.get("existing_artifacts", [])
+            prompt_parts.append(f"\n**Existing Artifacts:**")
+            prompt_parts.append(PromptFormatters.format_artifacts_summary(existing_artifacts))
+        else:
+            # Fallback: No coordinator available (legacy path)
+            prompt_parts.append(f"\n**Existing Artifacts:**")
+            prompt_parts.append("No artifacts available (coordinator not provided)")
         
-        prompt_parts.append(f"\n**Sibling Families:**")
-        prompt_parts.append(PromptFormatters.format_siblings(sibling_families))
+        if sibling_families:
+            prompt_parts.append(f"\n**Sibling Families:**")
+            prompt_parts.append(PromptFormatters.format_siblings(sibling_families))
         
         # Execution context
         if execution_prompt:
@@ -624,11 +999,20 @@ class AgentCoordinator:
             prompt_generator = get_widget_prompt_generator()
             
             # Infer operation from agent role/responsibilities
-            operation = "artifact_generation"
-            if any("plan" in r.lower() for r in step.responsibilities):
+            # Phase 3: Tool executors use tool_execution operation
+            # Check agent_type field first, then fallback to agent_id pattern
+            is_tool_executor = (
+                (hasattr(step, 'agent_type') and step.agent_type == "tool_executor") or
+                (hasattr(step, 'agent_id') and step.agent_id.endswith("_tool_executor"))
+            )
+            if is_tool_executor:
+                operation = "tool_execution"
+            elif any("plan" in r.lower() for r in step.responsibilities):
                 operation = "planning"
             elif any("validate" in r.lower() or "review" in r.lower() for r in step.responsibilities):
                 operation = "validation"
+            else:
+                operation = "artifact_generation"
             
             try:
                 # Try to generate prompt using widget prompt generator
@@ -719,57 +1103,205 @@ class AgentCoordinator:
                 f"[AGENT_COORD] Using artifact type '{artifact_type}' for agent {step.agent_id}"
             )
             
-            # Build agent-specific prompt with session context (fallback/primary)
-            prompt = self._build_agent_prompt(
-                step=step,
-                agent_input=agent_input,
-                widget_config=widget_config,
-                coordinator=coordinator,
-                sibling_families=sibling_families,
-                execution_prompt=execution_prompt,
-                session_summary=session_summary,
-                artifact_type=artifact_type,
-                project_id=project_id,
-                user_id=user_id,
-                execution_id=execution_id,
-                dependency_artifact_ids=dependency_artifact_ids
+            # Phase 3: Route based on step.tool_name OR agent_type (planning-time tool assignment)
+            # If step.tool_name is not None OR agent_type is "tool_executor" → tool agent path (execute tools, post to A2A)
+            # If step.tool_name is None AND agent_type is not "tool_executor" → artifact agent path (read A2A, generate artifacts)
+            tool_name = step.tool_name if hasattr(step, 'tool_name') else None
+            is_tool_executor_type = (
+                (hasattr(step, 'agent_type') and step.agent_type == "tool_executor") or
+                step.agent_id == "tool_executor"
             )
             
-            # Step 2: Execute agent via unified run_agent with session tracking
-            # CRITICAL: Use widget_artifact_executor agent_type so Universal Prompt System loads artifact-specific prompts
-            # Pass artifact_type so artifact-specific instructions are loaded (e.g., artifacts/report.txt)
-            # Pass operation to trigger Universal Prompt System prompt composition
-            # Pass context_profile for vector search enrichment (handled internally by agent_factory)
-            # CRITICAL: Use Google Gemini for artifact generation - much better at structured JSON output
-            result = await run_agent(
-                user_id=user_id,
-                input=prompt,
-                agent_type="widget_artifact_executor",  # CRITICAL: Use correct agent_type to load prompts
-                provider="google",  # Changed from azure - Gemini is better at structured output
-                model_id="gemini-2.0-flash-exp",  # Changed from llama - better JSON generation
-                project_id=project_id,
-                widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
-                session_id=session_id,
-                operation=operation,  # Pass operation for Universal Prompt System
-                artifact_type=artifact_type,  # CRITICAL: Pass artifact_type to load artifact-specific prompts
-                # output_schema removed - use manual parsing instead (see PARSING_FIX_COMPLETE.md)
-                context_profile=ContextProfile(
-                    include_user_info=True,
-                    include_shards=True,
-                    include_project_items=True,
-                    include_a2a_notes=True,
-                    manual_overrides={
-                        "project_id": project_id,
-                        "conversation_id": conversation_id,
-                        "content_types": ["message", "note", "shard"],
-                        "vector_search_limit": 10
-                    }
+            # If agent_type is tool_executor but tool_name is None, use default
+            if is_tool_executor_type and not tool_name:
+                tool_name = "google_search"  # Default tool for tool executor
+                logger.info(
+                    f"[AGENT_COORD] Tool executor {step.agent_id} has no tool_name, "
+                    f"using default: {tool_name}"
                 )
-            )
             
-            execution_time = (datetime.now() - start_time).total_seconds()
+            if tool_name or is_tool_executor_type:
+                logger.info(
+                    f"[AGENT_COORD] Step {step.agent_id} identified as TOOL AGENT "
+                    f"(tool_name={tool_name}, agent_type={getattr(step, 'agent_type', None)})"
+                )
+            else:
+                logger.info(
+                    f"[AGENT_COORD] Step {step.agent_id} identified as ARTIFACT AGENT "
+                    f"(tool_name=None)"
+                )
+            
+            # Phase 3: Route to tool execution service or artifact generation
+            widget_id_for_query = widget_config.get("_id") or widget_config.get("widget_id")
+            
+            if tool_name or is_tool_executor_type:
+                # Phase 3: Tool executor path - use ToolExecutionService
+                logger.info(
+                    f"[AGENT_COORD] Executing tools via ToolExecutionService for {step.agent_id}"
+                )
+                
+                tool_execution_service = get_tool_execution_service()
+                
+                # Build tool execution prompt (use stored dynamic prompt, execution_prompt, or fallback)
+                tool_input = (
+                    widget_config.get("tool_executor_prompt") or 
+                    execution_prompt or 
+                    f"Execute {tool_name} tools to gather information for {step.role_name}"
+                )
+                
+                if widget_config.get("tool_executor_prompt"):
+                    logger.info(
+                        f"[AGENT_COORD] Using stored dynamic prompt for tool executor "
+                        f"(length: {len(tool_input)} chars)"
+                    )
+                
+                execution_context = {
+                    "user_id": user_id,
+                    "project_id": project_id,
+                    "conversation_id": conversation_id,
+                    "agent_id": step.agent_id,
+                    "role_name": step.role_name,
+                    "widget_id": widget_id_for_query,
+                    "artifact_type": artifact_type,
+                    "widget_config": widget_config,
+                    "session_id": session_id,
+                    "execution_time": None  # Will be set after execution
+                }
+                
+                tool_result = await tool_execution_service.execute_tools(
+                    tool_list=[tool_name] if tool_name else [],
+                    execution_context=execution_context,
+                    tool_input=tool_input
+                )
+                
+                execution_time = (datetime.now() - start_time).total_seconds()
+                
+                if tool_result.success:
+                    logger.info(
+                        f"[AGENT_COORD] ✅ Tool execution complete for {step.agent_id} "
+                        f"({len(tool_result.tool_calls)} tool call(s), time: {execution_time:.2f}s)"
+                    )
+                    return AgentOutput(
+                        agent_id=step.agent_id,
+                        role_name=step.role_name,
+                        output_data={
+                            "tool_execution": "success",
+                            "tool_calls": len(tool_result.tool_calls),
+                            "a2a_note_posted": tool_result.a2a_note_id is not None
+                        },
+                        execution_time_seconds=execution_time,
+                        success=True,
+                        error=None,
+                        session_summary=None,
+                        artifact_id=None,
+                        artifact_type=None
+                    )
+                else:
+                    logger.error(
+                        f"[AGENT_COORD] ❌ Tool execution failed for {step.agent_id}: {tool_result.error}"
+                    )
+                    return AgentOutput(
+                        agent_id=step.agent_id,
+                        role_name=step.role_name,
+                        output_data={
+                            "tool_execution": "failed",
+                            "error": tool_result.error
+                        },
+                        execution_time_seconds=execution_time,
+                        success=False,
+                        error=tool_result.error,
+                        session_summary=None,
+                        artifact_id=None,
+                        artifact_type=None
+                    )
+            
+            else:
+                # Phase 3: Artifact agent path - read A2A notes, generate artifacts (no tool execution)
+                a2a_notes_context = ""
+                
+                # Read A2A notes and inject into prompt
+                a2a_response = await get_latest_a2a_notes(
+                    project_id=project_id,
+                    conversation_id=conversation_id,
+                    limit=10
+                )
+                if a2a_response.success and a2a_response.data:
+                    # Format A2A notes for prompt injection
+                    a2a_notes_list = a2a_response.data if isinstance(a2a_response.data, list) else [a2a_response.data]
+                    a2a_formatted = []
+                    for note in a2a_notes_list:
+                        if isinstance(note, dict):
+                            tool_calls = note.get("toolCalls", [])
+                            if tool_calls:
+                                note_agent_id = note.get("agent_id", "unknown")
+                                note_role_name = note.get("role_name", "unknown")
+                                note_tool_name = note.get("tool_name", "unknown")
+                                a2a_formatted.append(
+                                    f"**Agent: {note_agent_id} ({note_role_name})**\n"
+                                    f"**Tool: {note_tool_name}**\n"
+                                    f"**Results:**\n" + 
+                                    "\n".join([f"- {tool_call.get('name', 'unknown')}: {tool_call.get('result', 'N/A')[:200]}" 
+                                             for tool_call in tool_calls])
+                                )
+                    a2a_notes_context = "\n\n".join(a2a_formatted) if a2a_formatted else ""
+                    logger.info(
+                        f"[AGENT_COORD] Artifact agent {step.agent_id}: "
+                        f"Injected {len(a2a_notes_list)} A2A note(s) into prompt"
+                    )
+                
+                # Build agent-specific prompt with session context (no tools for artifact agents)
+                prompt = await self._build_agent_prompt(
+                    step=step,
+                    agent_input=agent_input,
+                    widget_config=widget_config,
+                    coordinator=coordinator,
+                    sibling_families=sibling_families,
+                    execution_prompt=execution_prompt,
+                    session_summary=session_summary,
+                    artifact_type=artifact_type,
+                    project_id=project_id,
+                    user_id=user_id,
+                    execution_id=execution_id,
+                    dependency_artifact_ids=dependency_artifact_ids,
+                    selected_tools=None  # Phase 3: Artifact agents don't execute tools
+                )
+                
+                # Inject A2A notes context into prompt if available
+                if a2a_notes_context:
+                    prompt = f"{prompt}\n\n**Tool Results from Previous Agents:**\n{a2a_notes_context}"
+                
+                # Execute artifact generation agent (no tools)
+                result = await run_agent(
+                    user_id=user_id,
+                    input=prompt,
+                    agent_type="widget_artifact_executor",
+                    provider="google",
+                    model_id="gemini-2.0-flash-exp",
+                    project_id=project_id,
+                    widget_id=widget_id_for_query,
+                    session_id=session_id,
+                    operation=operation,
+                    artifact_type=artifact_type,
+                    tools=None,  # Phase 3: Artifact agents don't execute tools
+                    tool_choice="none",
+                    context_profile=ContextProfile(
+                        include_user_info=True,
+                        include_shards=True,
+                        include_project_items=True,
+                        include_a2a_notes=True,
+                        manual_overrides={
+                            "project_id": project_id,
+                            "conversation_id": conversation_id,
+                            "content_types": ["message", "note", "shard"],
+                            "vector_search_limit": 10
+                        }
+                    )
+                )
+                
+                execution_time = (datetime.now() - start_time).total_seconds()
             
             # Parse output manually (Agno auto-parsing is broken per PARSING_FIX_COMPLETE.md)
+            # Only reach here for artifact agents (tool_name is None)
             from agno.utils.string import parse_response_model_str
             
             if artifact_model:
@@ -1125,23 +1657,12 @@ class AgentCoordinator:
                             break
             
             if existing_artifact_id:
-                # Check if other agents in this execution are also editing this artifact
-                other_agents_editing = [
-                    s.agent_id for s in plan.steps
-                    if s.agent_id != step.agent_id
-                    and hasattr(s, 'assigned_artifact_id')
-                    and s.assigned_artifact_id == existing_artifact_id
-                ]
-                if other_agents_editing:
-                    logger.info(
-                        f"[AGENT_COORD] ✅ Agent {step.agent_id} will UPDATE existing artifact {existing_artifact_id} "
-                        f"(type: {artifact_type}). NOTE: {len(other_agents_editing)} other agent(s) will also edit this artifact: {other_agents_editing}"
-                    )
-                else:
-                    logger.info(
-                        f"[AGENT_COORD] ✅ Agent {step.agent_id} will UPDATE existing artifact {existing_artifact_id} "
-                        f"(type: {artifact_type})"
-                    )
+                # Note: We don't have access to plan.steps in this function to check for other agents
+                # This is just informational logging - the artifact update will proceed regardless
+                logger.info(
+                    f"[AGENT_COORD] ✅ Agent {step.agent_id} will UPDATE existing artifact {existing_artifact_id} "
+                    f"(type: {artifact_type})"
+                )
             else:
                 logger.info(
                     f"[AGENT_COORD] Agent {step.agent_id} will CREATE new {artifact_type} artifact "

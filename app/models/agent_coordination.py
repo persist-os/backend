@@ -40,6 +40,18 @@ class AgentExecutionStep(BaseModel):
         description="Artifact type this agent will generate/update"
     )
     
+    # Tool Assignment (NEW - Planning-time tool assignment)
+    tool_name: Optional[str] = Field(
+        None,
+        description="Tool name if this agent should execute tools (e.g., 'google_search'). None if agent has no tools."
+    )
+    
+    # Agent Type (NEW - Phase 3: Distinguish tool_executor from artifact agents)
+    agent_type: Optional[str] = Field(
+        None,
+        description="Agent type: 'tool_executor' for tool execution agents, None for artifact generation agents"
+    )
+    
     # Task
     responsibilities: List[str] = Field(..., description="What this agent does")
     

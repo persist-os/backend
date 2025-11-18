@@ -149,13 +149,124 @@ async def execute_widget(
         )
         
         # ====================================================================
-        # STEP 2: ARTIFACT GENERATION (widget has enough info)
+        # STEP 2: FETCH TOOL EXECUTION RESULTS FROM A2A NOTES (Phase 4)
+        # ====================================================================
+        
+        # Read tool execution A2A notes for artifact generation
+        tool_execution_results = {}
+        try:
+            from app.convex_toolkit.api.a2a_notes_convex import get_latest_a2a_notes
+            
+            a2a_notes_result = await get_latest_a2a_notes(
+                conversation_id=conversation_id,
+                project_id=project_id,
+                limit=10
+            )
+            
+            if a2a_notes_result.success and a2a_notes_result.data:
+                notes = a2a_notes_result.data.get("notes", []) if isinstance(a2a_notes_result.data, dict) else []
+                
+                # Filter for tool_executor A2A notes
+                tool_execution_notes = [
+                    note for note in notes
+                    if isinstance(note, dict) and note.get("agentId") == "tool_executor"
+                ]
+                
+                if tool_execution_notes:
+                    logger.info(
+                        f"[WIDGET_EXEC] Found {len(tool_execution_notes)} tool execution A2A note(s)"
+                    )
+                    
+                    # Extract tool results from A2A notes
+                    for note in tool_execution_notes:
+                        report = note.get("report", {})
+                        if isinstance(report, dict):
+                            tool_calls = report.get("toolCalls", [])
+                            tool_name = report.get("tool_name", "unknown")
+                            
+                            if tool_calls:
+                                tool_execution_results[tool_name] = {
+                                    "tool_calls": tool_calls,
+                                    "results": {
+                                        tc.get("name", "unknown"): tc.get("result")
+                                        for tc in tool_calls
+                                        if isinstance(tc, dict) and tc.get("result") is not None
+                                    },
+                                    "summary": f"Executed {len(tool_calls)} tool call(s)"
+                                }
+                                logger.info(
+                                    f"[WIDGET_EXEC] Extracted tool results for {tool_name}: "
+                                    f"{len(tool_calls)} tool call(s)"
+                                )
+                else:
+                    logger.debug(f"[WIDGET_EXEC] No tool_executor A2A notes found")
+            else:
+                logger.debug(f"[WIDGET_EXEC] Failed to fetch A2A notes: {a2a_notes_result.error}")
+        except Exception as e:
+            logger.warning(
+                f"[WIDGET_EXEC] Failed to fetch tool execution results from A2A notes: {e}. "
+                f"Continuing without tool data."
+            )
+        
+        # ====================================================================
+        # STEP 3: ARTIFACT GENERATION (widget has enough info)
         # ====================================================================
         
         logger.info(f"[WIDGET_EXEC] Family has sufficient information, proceeding")
         
         # Check if widget has multi-agent roster
         agent_roster = widget_config.get("agentRoster", [])
+        
+        # Build dynamic prompt for tool executor if it exists in agentRoster
+        has_tool_executor = any(
+            a.get("agentId") == "tool_executor" or a.get("agent_id") == "tool_executor"
+            for a in agent_roster
+        )
+        
+        if has_tool_executor:
+            try:
+                # Use Pattern 6 (toolkit) to get conversation
+                from app.convex_toolkit.api.chat_convex import get_conversation_by_id
+                
+                conversation_response = await get_conversation_by_id(user_id, conversation_id)
+                conversation = conversation_response.data if conversation_response.success else None
+                
+                if conversation:
+                    # Extract conversation context
+                    messages = conversation.get("messages", []) if isinstance(conversation, dict) else []
+                    user_messages = [
+                        m.get("content", "") 
+                        for m in messages 
+                        if isinstance(m, dict) and m.get("role") == "user" and m.get("content")
+                    ]
+                    
+                    if user_messages:
+                        latest_user_message = user_messages[-1]
+                        recent_messages = user_messages[-3:] if len(user_messages) >= 3 else user_messages
+                        
+                        # Build dynamic prompt
+                        dynamic_prompt = f"""Execute tools to gather information for: {latest_user_message}
+
+Context from conversation:
+{chr(10).join(f"- {msg}" for msg in recent_messages)}
+
+Your task: Execute tools and post results to A2A notes."""
+                        
+                        # Store in widget_config
+                        widget_config["tool_executor_prompt"] = dynamic_prompt
+                        logger.info(
+                            f"[WIDGET_EXEC] Built dynamic prompt for tool executor "
+                            f"(length: {len(dynamic_prompt)} chars)"
+                        )
+                    else:
+                        logger.debug(f"[WIDGET_EXEC] No user messages found in conversation for tool executor prompt")
+                else:
+                    logger.debug(f"[WIDGET_EXEC] Could not fetch conversation for tool executor prompt")
+            except Exception as e:
+                logger.warning(
+                    f"[WIDGET_EXEC] Failed to build dynamic prompt for tool executor: {e}. "
+                    f"Will use execution_prompt fallback."
+                )
         
         if agent_roster and len(agent_roster) > 1:
             # ================================================================
@@ -285,6 +396,7 @@ async def execute_widget(
             
             # Execute plan (create/update artifacts with proper locking)
             # Note: Chat handles user questions via orchestrator structured output - widgets don't collect user input
+            # Phase 4: Pass tool execution results to artifact generators
             generated_artifacts = await generate_artifacts_from_plan(
                 action_plan=action_plan,
                 widget_config=widget_config_with_conversation,
@@ -292,7 +404,8 @@ async def execute_widget(
                 project_id=project_id,
                 user_id=user_id,
                 conversation_id=conversation_id,
-                execution_prompt=execution_prompt
+                execution_prompt=execution_prompt,
+                tool_execution_results=tool_execution_results  # Phase 4: Pass tool results
             )
         
         logger.info(

@@ -127,32 +127,105 @@ class AgentExecutionPlanner:
             )
             
             # Step 5: Generate execution steps
+            # Check if tool executor is in agentRoster (family member pattern)
+            tool_executor_agent = None
+            for a in agent_roster:
+                if a.get("agentId") == "tool_executor" or a.get("agent_id") == "tool_executor":
+                    tool_executor_agent = a
+                    break
+            
+            has_tool_executor = tool_executor_agent is not None
+            
             steps = []
+            
+            # Handle tool executor separately (runs first, before artifact generators)
+            if has_tool_executor and spawn_decisions.get("tool_executor", True):
+                tool_names = tool_executor_agent.get("tool_names") or tool_executor_agent.get("toolNames") or []
+                # Default to google_search if no tool_names specified
+                tool_name = tool_names[0] if tool_names else "google_search"
+                
+                tool_executor_step = AgentExecutionStep(
+                    agent_id="tool_executor",
+                    role_name=tool_executor_agent.get("roleName") or "Tool Executor",
+                    spawn_condition="always",
+                    should_spawn=True,
+                    dependencies=[],  # No dependencies - runs first
+                    input_from=None,
+                    output_key="tool_executor_output",
+                    assigned_artifact_id=None,
+                    artifact_type=None,
+                    tool_name=tool_name,
+                    agent_type="tool_executor",
+                    responsibilities=tool_executor_agent.get("responsibilities", []),
+                    execution_order=0  # Always first
+                )
+                steps.append(tool_executor_step)
+                logger.info(
+                    f"[EXEC_PLANNER] Created tool executor step from agentRoster family member "
+                    f"(tool_name={tool_name})"
+                )
+            
             for order_idx, agent_id in enumerate(execution_order):
                 agent = next(a for a in agent_roster if a.get("agentId") == agent_id)
+                
+                # Skip tool executor (already handled above)
+                if agent_id == "tool_executor" or agent.get("agentId") == "tool_executor":
+                    continue
                 
                 # Get artifact assignment for this agent
                 artifact_assignment = artifact_assignments.get(agent_id, {})
                 assigned_artifact_id = artifact_assignment.get("artifact_id")
                 artifact_type = artifact_assignment.get("artifact_type") or agent.get("artifactType")
                 
+                # Create artifact generation step
+                # Artifact generators depend on tool executor if it exists
+                artifact_dependencies = dependency_graph.get(agent_id, []).copy()
+                if has_tool_executor:
+                    # Artifact step depends on tool executor (runs after tool execution)
+                    artifact_dependencies.append("tool_executor")
+                    logger.debug(
+                        f"[EXEC_PLANNER] Artifact agent {agent_id} depends on tool_executor"
+                    )
+                
                 step = AgentExecutionStep(
                     agent_id=agent_id,
                     role_name=agent.get("roleName"),
                     spawn_condition=agent.get("spawnCondition"),
                     should_spawn=spawn_decisions[agent_id],
-                    dependencies=dependency_graph.get(agent_id, []),
-                    input_from=dependency_graph.get(agent_id, [None])[0] if dependency_graph.get(agent_id) else None,
+                    dependencies=artifact_dependencies,  # Updated: includes tool_executor if exists
+                    input_from=artifact_dependencies[0] if artifact_dependencies else None,
                     output_key=f"{agent_id}_output",
-                    assigned_artifact_id=assigned_artifact_id,  # NEW: Assigned existing artifact ID
-                    artifact_type=artifact_type,  # NEW: Artifact type this agent will generate/update
+                    assigned_artifact_id=assigned_artifact_id,
+                    artifact_type=artifact_type,
+                    tool_name=None,  # Artifact agents don't execute tools (tool executors do)
                     responsibilities=agent.get("responsibilities", []),
-                    execution_order=order_idx
+                    execution_order=order_idx  # Will be re-sorted after tool executor is added
                 )
                 steps.append(step)
             
             # Only keep agents that should spawn
             spawned_steps = [s for s in steps if s.should_spawn]
+            
+            # Phase 2: Re-sort steps based on dependencies (tool steps must come before artifact steps)
+            # Build dependency graph including tool execution steps
+            final_dependency_graph = {}
+            for step in spawned_steps:
+                final_dependency_graph[step.agent_id] = step.dependencies
+            
+            # Re-sort with tool execution steps included
+            final_execution_order = self._topological_sort(final_dependency_graph)
+            
+            # Update execution_order for all steps based on final sort
+            order_map = {agent_id: idx for idx, agent_id in enumerate(final_execution_order)}
+            for step in spawned_steps:
+                step.execution_order = order_map.get(step.agent_id, step.execution_order)
+            
+            # Sort steps by execution order
+            spawned_steps.sort(key=lambda s: s.execution_order)
+            
+            logger.info(
+                f"[EXEC_PLANNER] Final execution order: {[s.agent_id for s in spawned_steps]}"
+            )
             
             plan = AgentExecutionPlan(
                 widget_id=widget_id,
