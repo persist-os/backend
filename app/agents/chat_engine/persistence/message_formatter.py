@@ -15,26 +15,55 @@ def format_file_attachments(file_attachments: List[Dict[str, Any]]) -> List[Dict
     """
     Format file attachments for Convex storage (metadata only).
     
+    Handles both:
+    - New flat camelCase structure (from upload response matching Convex files schema)
+    - Legacy nested structure (for backward compatibility)
+    
+    Transforms to snake_case for message schema (until message schema is updated to camelCase).
+    
     Args:
         file_attachments: List of file attachment dictionaries
         
     Returns:
-        List of formatted file attachment metadata
+        List of formatted file attachment metadata (snake_case for message schema)
     """
     if not file_attachments:
         return []
     
     formatted = []
     for attachment in file_attachments:
-        metadata = attachment.get('file_metadata', {})
-        formatted.append({
-            'file_url': attachment.get('file_url', ''),
-            'original_filename': metadata.get('original_filename', ''),
-            'content_type': metadata.get('content_type', ''),
-            'file_size': metadata.get('file_size', 0),
-            'gcs_url': metadata.get('gcs_url', ''),
-            'uploaded_at': metadata.get('uploaded_at', ''),
-        })
+        # Handle new flat camelCase structure (from upload response)
+        if 'originalFilename' in attachment or 'contentType' in attachment:
+            # New flat structure - transform camelCase → snake_case for message schema
+            formatted.append({
+                'file_url': attachment.get('fileUrl') or attachment.get('file_url', ''),
+                'original_filename': attachment.get('originalFilename', ''),
+                'content_type': attachment.get('contentType', ''),
+                'file_size': attachment.get('fileSize', 0),
+                'gcs_url': attachment.get('gcsUrl', ''),
+                'uploaded_at': attachment.get('uploadedAt', ''),
+            })
+        # Handle legacy nested structure (backward compatibility)
+        elif 'file_metadata' in attachment:
+            metadata = attachment.get('file_metadata', {})
+            formatted.append({
+                'file_url': attachment.get('file_url', ''),
+                'original_filename': metadata.get('original_filename', ''),
+                'content_type': metadata.get('content_type', ''),
+                'file_size': metadata.get('file_size', 0),
+                'gcs_url': metadata.get('gcs_url', ''),
+                'uploaded_at': metadata.get('uploaded_at', ''),
+            })
+        # Handle already-formatted structure (snake_case)
+        else:
+            formatted.append({
+                'file_url': attachment.get('file_url', ''),
+                'original_filename': attachment.get('original_filename', ''),
+                'content_type': attachment.get('content_type', ''),
+                'file_size': attachment.get('file_size', 0),
+                'gcs_url': attachment.get('gcs_url', ''),
+                'uploaded_at': attachment.get('uploaded_at', ''),
+            })
     return formatted
 
 
