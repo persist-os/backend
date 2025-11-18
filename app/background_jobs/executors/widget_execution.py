@@ -14,17 +14,10 @@ from app.agents.widget_agents.widget_question import (
     NeedsUserInputException
 )
 from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
-from app.convex_toolkit.api.widget_outputs_convex import get_widget_output_by_id, mutate_widget_output_data
+# Legacy widget_outputs imports removed - system migrated to artifacts
 from app.convex_toolkit.api.project_widgets_convex import get_widget_by_id
-from app.utility.quality_checker import QualityChecker
 
 logger = logging.getLogger(__name__)
-
-# Initialize services
-quality_checker = QualityChecker()
-
-# Quality threshold for auto-accepting widget outputs
-QUALITY_THRESHOLD = 0.6  # 0-1 scale
 
 
 async def _notify_widget_completion(
@@ -231,87 +224,31 @@ async def execute_widget_background(
                 error=None  # No error - proactive question is expected behavior
             ).__dict__
         
-        # Check if execution returned artifacts (artifact-first execution)
+        # ✅ Artifact-first execution - artifacts generated directly, no widget_output record
+        # Legacy path removed: widget_outputs routes don't exist (replaced by artifacts system)
         artifacts = execution_result.get("artifacts", [])
         
         if artifacts:
-            # ✅ Artifact-first execution - artifacts generated directly, no widget_output record
             logger.info(
                 f"[WIDGET_EXEC] Artifact-first execution completed - "
                 f"Generated {len(artifacts)} artifacts"
             )
-            
-            result = JobResult(
-                success=True,
-                data={
-                    "widget_id": typed_payload.widget_id,
-                    "artifacts_count": len(artifacts),
-                    "artifacts": artifacts,
-                    "status": "completed",
-                    "execution_mode": "artifact_first"
-                }
-            )
         else:
-            # Legacy execution path (deprecated) - expects widget_output record
-            output_id = execution_result.get("output_id")
-            if not output_id:
-                error_msg = "Widget execution did not return artifacts or output ID"
-                logger.error(f"[WIDGET_EXEC] {error_msg}")
-                return JobResult(
-                    success=False,
-                    data={"widget_id": typed_payload.widget_id},
-                    error=error_msg
-                ).__dict__
-            
-            # 3. Get the full output for quality checking
-            output_response = await get_widget_output_by_id(typed_payload.user_id, output_id)
-            if not output_response.success or not output_response.data:
-                error_msg = f"Failed to retrieve widget output: {output_id}"
-                logger.error(f"[WIDGET_EXEC] {error_msg}")
-                return JobResult(
-                    success=False,
-                    data={"widget_id": typed_payload.widget_id, "output_id": output_id},
-                    error=error_msg
-                ).__dict__
-            
-            # 4. Check output quality
-            output = output_response.data
-            quality_score = await quality_checker.assess_quality(
-                content=output.get("content", ""),
-                context={
-                    "widget_id": typed_payload.widget_id,
-                    "widget_title": widget.get("title", ""),
-                    "widget_description": widget.get("description", ""),
-                    "project_id": typed_payload.project_id,
-                    "user_id": typed_payload.user_id
-                }
+            logger.warning(
+                f"[WIDGET_EXEC] Widget execution completed but no artifacts generated - "
+                f"widget: {typed_payload.widget_id}"
             )
-            
-            # 5. Update output with quality score
-            output_db_id = output.get("_id")
-            if output_db_id:
-                await mutate_widget_output_data([
-                    {
-                        "type": "update",
-                        "id": output_db_id,
-                        "data": {
-                            "quality_score": quality_score,
-                            "needs_review": quality_score < QUALITY_THRESHOLD
-                        }
-                    }
-                ])
-            
-            result = JobResult(
-                success=True,
-                data={
-                    "widget_id": typed_payload.widget_id,
-                    "output_id": output_id,
-                    "quality_score": quality_score,
-                    "needs_review": quality_score < QUALITY_THRESHOLD,
-                    "status": "completed",
-                    "execution_mode": "legacy"
-                }
-            )
+        
+        result = JobResult(
+            success=True,
+            data={
+                "widget_id": typed_payload.widget_id,
+                "artifacts_count": len(artifacts),
+                "artifacts": artifacts,
+                "status": "completed",
+                "execution_mode": "artifact_first"
+            }
+        )
         
         logger.info(
             f"[WIDGET_EXEC] Completed successfully - "

@@ -177,7 +177,8 @@ class AgentCoordinator:
                     execution_id=execution_id,
                     session_summary=current_session_summary,
                     dependency_artifact_ids=dependency_artifact_ids,
-                    assigned_artifact_id=assigned_artifact_id  # NEW: Pass assigned artifact ID from plan
+                    assigned_artifact_id=assigned_artifact_id,  # NEW: Pass assigned artifact ID from plan
+                    all_steps=plan.steps  # Pass all steps to check for concurrent artifact edits
                 )
                 
                 # Extract agent output and artifact info
@@ -584,7 +585,8 @@ class AgentCoordinator:
         execution_id: str = None,  # Execution ID for coordinator
         session_summary: Optional[Any] = None,
         dependency_artifact_ids: List[str] = [],
-        assigned_artifact_id: Optional[str] = None  # NEW: Artifact ID assigned during planning
+        assigned_artifact_id: Optional[str] = None,  # NEW: Artifact ID assigned during planning
+        all_steps: Optional[List[AgentExecutionStep]] = None  # All steps in plan (for checking concurrent edits)
     ) -> Dict[str, Any]:
         """
         Execute agent with immediate artifact generation and persistence.
@@ -1126,12 +1128,14 @@ class AgentCoordinator:
             
             if existing_artifact_id:
                 # Check if other agents in this execution are also editing this artifact
-                other_agents_editing = [
-                    s.agent_id for s in plan.steps
-                    if s.agent_id != step.agent_id
-                    and hasattr(s, 'assigned_artifact_id')
-                    and s.assigned_artifact_id == existing_artifact_id
-                ]
+                other_agents_editing = []
+                if all_steps:
+                    other_agents_editing = [
+                        s.agent_id for s in all_steps
+                        if s.agent_id != step.agent_id
+                        and hasattr(s, 'assigned_artifact_id')
+                        and s.assigned_artifact_id == existing_artifact_id
+                    ]
                 if other_agents_editing:
                     logger.info(
                         f"[AGENT_COORD] ✅ Agent {step.agent_id} will UPDATE existing artifact {existing_artifact_id} "
