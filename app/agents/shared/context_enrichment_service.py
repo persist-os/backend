@@ -658,6 +658,26 @@ class ContextEnrichmentService:
                 except Exception as e:
                     logger.warning(f"[_fetch_project_items] Failed to fetch shards: {str(e)}")
             
+            # Fetch files attached to project
+            try:
+                from app.convex_toolkit.api.file_convex import get_project_files
+                files_result = await get_project_files(project_id, user_id)
+                
+                if files_result.success and files_result.data:
+                    files = files_result.data if isinstance(files_result.data, list) else []
+                    for file in files:
+                        items.append({
+                            "type": "file",
+                            "id": file.get("_id"),
+                            "title": file.get("originalFilename", "Untitled File"),
+                            "content": f"File: {file.get('originalFilename')} ({file.get('contentType')}, {file.get('fileSize')} bytes) - {file.get('gcsUrl')}",
+                            "gcsUrl": file.get("gcsUrl"),  # For backend download
+                            "createdAt": file.get("_creationTime", 0),
+                            "updatedAt": file.get("updatedAt", 0)
+                        })
+            except Exception as e:
+                logger.warning(f"[_fetch_project_items] Failed to fetch files: {str(e)}")
+            
             # Sort by most recent first
             items.sort(key=lambda x: x.get("updatedAt", 0), reverse=True)
             
