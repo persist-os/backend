@@ -95,27 +95,20 @@ async def upload_file(
         # Upload to GCS using file service
         gcs_url = file_service.upload_file(gcs_path, file_content, file.content_type)
         
-        # Create file metadata
-        file_metadata = {
-            "file_id": final_filename,  # Use final filename as ID
-            "original_filename": final_filename,
-            "filename": final_filename,  # Use final filename
-            "content_type": file.content_type,
-            "file_size": len(file_content),
-            "gcs_url": gcs_url,
-            "uploaded_at": datetime.utcnow().isoformat(),
-            "user_id": user_id,
-            "conversation_id": conversation_id,
-            "session_id": session_id
-        }
-        
-        
+        # Return flat structure matching Convex schema (camelCase)
+        # Convex schema is SSOT - all layers must match
         return JSONResponse(
             status_code=200,
             content={
                 "success": True,
-                "file_url": gcs_url,
-                "file_metadata": file_metadata
+                "file_url": gcs_url,  # Keep for backward compatibility
+                "fileUrl": gcs_url,  # Convex camelCase
+                "originalFilename": final_filename,  # Convex camelCase
+                "filename": final_filename,
+                "contentType": file.content_type,  # Convex camelCase
+                "fileSize": len(file_content),  # Convex camelCase
+                "gcsUrl": gcs_url,  # Convex camelCase
+                "conversationId": conversation_id if conversation_id else None,  # Convex camelCase (optional)
             }
         )
         
