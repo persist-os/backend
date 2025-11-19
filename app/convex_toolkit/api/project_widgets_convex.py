@@ -2,6 +2,7 @@
 Convex API functions for project widgets operations.
 """
 
+import asyncio
 import logging
 from typing import Dict, Any, Optional, List
 from app.convex_toolkit.api.base import call_convex_api
@@ -590,6 +591,9 @@ async def update_widget(widget_id: str, updates: Dict[str, Any], user_id: str) -
     """
     Update a single widget by Convex widget ID.
     
+    Handles concurrent update conflicts gracefully with retry logic and exponential backoff.
+    Provides defense-in-depth in addition to mutation-side retry logic.
+    
     Args:
         widget_id: The Convex widget ID (e.g., "k18xxxxx")
         updates: Dictionary of fields to update
@@ -598,28 +602,63 @@ async def update_widget(widget_id: str, updates: Dict[str, Any], user_id: str) -
     Returns:
         StandardConvexResponse with success boolean
     """
-    try:
-        logger.info(f"[update_widget] Preparing to update widget {widget_id} with fields: {list(updates.keys())}")
-        logger.debug(f"[update_widget] Full updates payload: {updates}")
+    max_retries = 3
+    last_error: Optional[Exception] = None
+    
+    for attempt in range(max_retries):
+        try:
+            logger.info(f"[update_widget] Preparing to update widget {widget_id} with fields: {list(updates.keys())} (attempt {attempt + 1}/{max_retries})")
+            logger.debug(f"[update_widget] Full updates payload: {updates}")
+            
+            result = await call_convex_api(
+                path=f"api/widgets/{widget_id}",
+                method="PATCH",
+                args={
+                    "userId": user_id,
+                    "updates": updates
+                }
+            )
+            
+            wrapped = unwrap_convex_response(result, context="update_widget")
+            
+            if wrapped.success:
+                logger.info(f"[update_widget] Successfully updated widget {widget_id}")
+                return wrapped
+            else:
+                # Check if this is a Convex conflict error
+                error_msg = wrapped.error or ""
+                if "changed while this mutation" in error_msg and attempt < max_retries - 1:
+                    # Exponential backoff: 50ms, 100ms, 200ms
+                    delay_ms = 50 * (2 ** attempt)
+                    logger.warning(
+                        f"[update_widget] Conflict detected on attempt {attempt + 1}, "
+                        f"retrying after {delay_ms}ms delay"
+                    )
+                    await asyncio.sleep(delay_ms / 1000.0)
+                    last_error = Exception(error_msg)
+                    continue
+                else:
+                    logger.error(f"[update_widget] Failed to update widget: {wrapped.error}")
+                    return wrapped
         
-        result = await call_convex_api(
-            path=f"api/widgets/{widget_id}",
-            method="PATCH",
-            args={
-                "userId": user_id,
-                "updates": updates
-            }
-        )
-        
-        wrapped = unwrap_convex_response(result, context="update_widget")
-        
-        if wrapped.success:
-            logger.info(f"[update_widget] Successfully updated widget {widget_id}")
-        else:
-            logger.error(f"[update_widget] Failed to update widget: {wrapped.error}")
-        
-        return wrapped
-        
-    except Exception as e:
-        logger.error(f"[update_widget] Exception during widget update: {str(e)}")
-        return StandardConvexResponse(success=False, error=str(e))
+        except Exception as e:
+            error_msg = str(e)
+            # Check if this is a Convex conflict error
+            if "changed while this mutation" in error_msg and attempt < max_retries - 1:
+                # Exponential backoff: 50ms, 100ms, 200ms
+                delay_ms = 50 * (2 ** attempt)
+                logger.warning(
+                    f"[update_widget] Conflict exception on attempt {attempt + 1}, "
+                    f"retrying after {delay_ms}ms delay: {error_msg}"
+                )
+                await asyncio.sleep(delay_ms / 1000.0)
+                last_error = e
+                continue
+            else:
+                logger.error(f"[update_widget] Exception during widget update: {error_msg}")
+                return StandardConvexResponse(success=False, error=error_msg)
+    
+    # Max retries exceeded
+    error_msg = str(last_error) if last_error else "Failed to update widget after retries"
+    logger.error(f"[update_widget] Max retries exceeded: {error_msg}")
+    return StandardConvexResponse(success=False, error=error_msg)
