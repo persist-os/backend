@@ -150,6 +150,7 @@ def _is_public_path(path: str, method: str = None) -> bool:
         "/gmail/batch-analyze-task",  # Gmail batch analysis background endpoint
         "/email-campaigns",  # Email campaigns background task endpoints
         "/api/v1/background-tasks",  # Background task endpoints (cron jobs, schedulers)
+        "/api/v1/background-jobs/kill-stuck-job",  # Emergency endpoint to kill stuck jobs
         "/api/v1/crystal_intelligence",  # Crystal intelligence analysis (system service)
         "/api/v1/subscription",
         "/subscription",
