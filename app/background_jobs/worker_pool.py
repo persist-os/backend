@@ -237,13 +237,14 @@ class AsyncWorker:
             
             duration = (datetime.now() - start_time).total_seconds()
             
-            # CRITICAL FIX: Update status based on result.success (Pattern 45: maxAttempts Enforcement)
+            # CRITICAL FIX: Check result.success before setting status (Pattern 45: maxAttempts Enforcement)
             # WHY: Worker was always setting status to "completed" even when result.success === false.
-            # This caused failed jobs to stay in "running" state and never reach maxAttempts check.
+            # This caused failed jobs to bypass maxAttempts check and get rescheduled infinitely.
             # Failed jobs must be marked as "failed" to trigger maxAttempts enforcement.
             result_success = result.get("success", False) if isinstance(result, dict) else False
             status = JobStatus.COMPLETED.value if result_success else JobStatus.FAILED.value
             
+            # Update status based on result.success
             await background_jobs_convex.update_job_status(
                 job_id=job_id,
                 status=status,
@@ -303,7 +304,7 @@ class AsyncWorker:
                             
                             return  # Don't ACK again below - already ACKed
             
-            # ACK to Redis (use redis_message_id for acknowledgment)
+            # ACK to Redis (only if not already ACKed above)
             # Pass priority for stream-aware ACK (Phase 1)
             job_priority = JobPriority.CRITICAL if job.get('priority') == 'critical' else JobPriority.NORMAL
             await self.queue.acknowledge_job(redis_message_id, priority=job_priority)
@@ -388,7 +389,7 @@ class AsyncWorker:
                     exc_info=True
                 )
                 # Still reject if update fails (better than leaving job stuck)
-                await self.queue.reject_job(redis_message_id)
+            await self.queue.reject_job(redis_message_id)
 
 
 class WorkerPool:
