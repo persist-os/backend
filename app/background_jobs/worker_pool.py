@@ -286,21 +286,49 @@ class AsyncWorker:
                 exc_info=True
             )
             
-            # Update status: failed
+            # Update status: failed (this increments attempts in Convex)
             try:
-                await background_jobs_convex.update_job_status(
+                response = await background_jobs_convex.update_job_status(
                     job_id=job_id,
                     status=JobStatus.FAILED.value,
                     error=str(e)
                 )
+                
+                # CRITICAL: Check maxAttempts before rejecting
+                # After update_job_status, attempts is incremented in Convex
+                # Query job to get updated attempts count
+                jobs_response = await background_jobs_convex.get_user_jobs(
+                    user_id=user_id,
+                    limit=1000
+                )
+                
+                if jobs_response.get("success") and jobs_response.get("data"):
+                    jobs = jobs_response["data"]
+                    updated_job = next((j for j in jobs if j.get("jobId") == job_id), None)
+                    
+                    if updated_job:
+                        attempts = updated_job.get("attempts", 0)
+                        max_attempts = updated_job.get("maxAttempts", 3)
+                        
+                        if attempts >= max_attempts:
+                            # Max attempts exceeded - ACK job (don't reject) to stop retry loop
+                            logger.warning(
+                                f"[WORKER-{self.worker_id}] ⚠️ MAX ATTEMPTS ({max_attempts}) EXCEEDED for job {job_id} "
+                                f"(attempts: {attempts}). ACKing to stop retry loop."
+                            )
+                            job_priority = JobPriority.CRITICAL if job.get('priority') == 'critical' else JobPriority.NORMAL
+                            await self.queue.acknowledge_job(redis_message_id, priority=job_priority)
+                            return  # Don't reject - stops retry loop
+                
+                # Reject job (will retry via Redis XPENDING) - only if attempts < maxAttempts
+                await self.queue.reject_job(redis_message_id)
             except Exception as update_error:
                 logger.error(
                     f"[WORKER-{self.worker_id}] Failed to update error status: {update_error}",
                     exc_info=True
                 )
-            
-            # Reject job (will retry via Redis XPENDING) - use redis_message_id
-            await self.queue.reject_job(redis_message_id)
+                # Still reject if update fails (better than leaving job stuck)
+                await self.queue.reject_job(redis_message_id)
 
 
 class WorkerPool:

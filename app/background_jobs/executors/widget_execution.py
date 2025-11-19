@@ -8,7 +8,7 @@ import logging
 from typing import Dict, Any, Optional
 
 from app.background_jobs.types import JobType, WidgetExecutionPayload, JobResult
-from app.background_jobs.executors import register_executor
+from app.background_jobs.executors import register_executor, register_hook
 from app.agents.widget_agents.widget_executor import execute_widget  # Updated import
 from app.agents.widget_agents.widget_question import (
     NeedsUserInputException
@@ -307,3 +307,102 @@ async def execute_widget_background(
             data={"widget_id": typed_payload.widget_id if 'typed_payload' in locals() else "unknown"},
             error=error_msg
         ).__dict__
+
+
+@register_hook(JobType.WIDGET_EXECUTION)
+async def widget_execution_hook(user_id: str, result: Dict[str, Any]):
+    """
+    Post-execution hook for widget execution jobs.
+    
+    Reschedules recurring jobs AFTER successful completion.
+    This prevents infinite loops by only rescheduling successful jobs.
+    
+    Args:
+        user_id: User ID
+        result: Execution result dict with keys:
+            - success: bool
+            - data: dict (contains widget_id)
+            - error: Optional[str]
+    """
+    try:
+        # Only reschedule if execution was successful
+        if not result.get("success", False):
+            logger.debug(f"[WIDGET_HOOK] Job failed, skipping reschedule")
+            return
+        
+        widget_id = result.get("data", {}).get("widget_id")
+        if not widget_id:
+            logger.warning(f"[WIDGET_HOOK] No widget_id in result, cannot reschedule")
+            return
+        
+        # Query recent completed widget_execution jobs for this user
+        # Find the one matching this widget_id to get recurrence info
+        from app.convex_toolkit.api.background_jobs_convex import get_user_jobs
+        
+        jobs_response = await get_user_jobs(
+            user_id=user_id,
+            job_type="widget_execution",
+            status="completed",
+            limit=10  # Check last 10 completed jobs
+        )
+        
+        if not jobs_response.get("success") or not jobs_response.get("data"):
+            logger.warning(f"[WIDGET_HOOK] Failed to query jobs for rescheduling")
+            return
+        
+        # Find the job matching this widget_id
+        matching_job = None
+        for job in jobs_response.get("data", []):
+            job_payload = job.get("payload", {})
+            if job_payload.get("widget_id") == widget_id:
+                matching_job = job
+                break
+        
+        if not matching_job:
+            logger.debug(f"[WIDGET_HOOK] No matching job found for widget {widget_id}")
+            return
+        
+        # Check if job was scheduled (recurring)
+        job_payload = matching_job.get("payload", {})
+        metadata = job_payload.get("metadata", {})
+        is_scheduled = metadata.get("scheduled", False) or job_payload.get("scheduled", False)
+        
+        if not is_scheduled:
+            logger.debug(f"[WIDGET_HOOK] Job not scheduled, skipping reschedule")
+            return
+        
+        # Get frequency from metadata
+        frequency = metadata.get("frequency", "daily")
+        
+        # Build job_info dict for rescheduling
+        # Need to reconstruct the job_info that was stored in Redis ZSET
+        from app.background_jobs.delayed_job_scheduler import get_delayed_job_scheduler
+        import time
+        
+        scheduler = get_delayed_job_scheduler()
+        
+        job_info = {
+            "job_id": matching_job.get("jobId"),
+            "job_type": "widget_execution",
+            "user_id": user_id,
+            "payload": job_payload,
+            "is_recurring": True,
+            "recurrence_config": {
+                "frequency": frequency,
+                "widget_id": widget_id
+            }
+        }
+        
+        # Reschedule the recurring job (AFTER successful completion)
+        await scheduler._reschedule_recurring_job(job_info)
+        logger.info(
+            f"[WIDGET_HOOK] ✅ Rescheduled recurring job for widget {widget_id} "
+            f"(frequency: {frequency})"
+        )
+        
+    except Exception as e:
+        logger.error(
+            f"[WIDGET_HOOK] Failed to reschedule recurring job: {e}",
+            exc_info=True
+        )
+        # Don't fail the job if rescheduling fails (graceful degradation)
