@@ -404,8 +404,10 @@ class DelayedJobScheduler:
             current_time = time.time()
             next_run = calculate_next_run(frequency, current_time=current_time)
             
-            # CRITICAL FIX: Check widget exists before rescheduling
-            # If widget deleted, don't reschedule and auto-disable scheduling
+            # CRITICAL FIX: Check widget exists before rescheduling (Pattern 47: Entity Existence Validation)
+            # WHY: Deleted widgets kept getting rescheduled, causing 43K retries. Widget deleted from
+            # Convex, but recurring job in Redis ZSET kept rescheduling it. Must check existence before
+            # rescheduling and auto-disable scheduling if entity deleted.
             if widget_id:
                 try:
                     from app.convex_toolkit.api.project_widgets_convex import get_widget, update_widget

@@ -237,12 +237,71 @@ class AsyncWorker:
             
             duration = (datetime.now() - start_time).total_seconds()
             
-            # Update status: completed
+            # CRITICAL FIX: Update status based on result.success (Pattern 45: maxAttempts Enforcement)
+            # WHY: Worker was always setting status to "completed" even when result.success === false.
+            # This caused failed jobs to stay in "running" state and never reach maxAttempts check.
+            # Failed jobs must be marked as "failed" to trigger maxAttempts enforcement.
+            result_success = result.get("success", False) if isinstance(result, dict) else False
+            status = JobStatus.COMPLETED.value if result_success else JobStatus.FAILED.value
+            
             await background_jobs_convex.update_job_status(
                 job_id=job_id,
-                status=JobStatus.COMPLETED.value,
-                result={**result, "duration_seconds": duration}
+                status=status,
+                result={**result, "duration_seconds": duration},
+                error=result.get("error") if not result_success else None
             )
+            
+            # CRITICAL FIX: Check maxAttempts for failed jobs BEFORE ACKing (Pattern 45)
+            # WHY: If job failed and maxAttempts exceeded, ACK job to stop retry loop.
+            # This prevents infinite retry loops when jobs fail permanently (e.g., deleted widgets).
+            if status == JobStatus.FAILED.value:
+                # Query job to get updated attempts count (after status update)
+                jobs_response = await background_jobs_convex.get_user_jobs(
+                    user_id=user_id,
+                    limit=1000
+                )
+                
+                if jobs_response.get("success") and jobs_response.get("data"):
+                    jobs = jobs_response["data"]
+                    updated_job = next((j for j in jobs if j.get("jobId") == job_id), None)
+                    
+                    if updated_job:
+                        attempts = updated_job.get("attempts", 0)
+                        max_attempts = updated_job.get("maxAttempts", 3)
+                        
+                        if attempts >= max_attempts:
+                            # Max attempts exceeded - ACK job (don't allow retry) to stop retry loop
+                            logger.warning(
+                                f"[WORKER-{self.worker_id}] ⚠️ MAX ATTEMPTS ({max_attempts}) EXCEEDED for job {job_id} "
+                                f"(attempts: {attempts}). ACKing to stop retry loop."
+                            )
+                            job_priority = JobPriority.CRITICAL if job.get('priority') == 'critical' else JobPriority.NORMAL
+                            await self.queue.acknowledge_job(redis_message_id, priority=job_priority)
+                            
+                            # Also remove recurring job from Redis ZSET if it's a recurring job
+                            # This prevents scheduler from rescheduling failed jobs
+                            try:
+                                from app.background_jobs.delayed_job_scheduler import get_delayed_job_scheduler
+                                from app.rate_limiter.redis_client import get_redis_client
+                                import json
+                                
+                                scheduler = get_delayed_job_scheduler()
+                                redis_client = await get_redis_client()
+                                if redis_client:
+                                    all_jobs = await redis_client.zrange(scheduler.DELAYED_JOBS_ZSET, 0, -1, withscores=True)
+                                    for job_data, score in all_jobs:
+                                        try:
+                                            job_info_check = json.loads(job_data)
+                                            if job_info_check.get("job_id") == job_id:
+                                                await redis_client.zrem(scheduler.DELAYED_JOBS_ZSET, job_data)
+                                                logger.info(f"[WORKER-{self.worker_id}] Removed failed recurring job {job_id} from Redis ZSET")
+                                                break
+                                        except Exception:
+                                            continue
+                            except Exception as cleanup_error:
+                                logger.warning(f"[WORKER-{self.worker_id}] Failed to remove recurring job from Redis: {cleanup_error}")
+                            
+                            return  # Don't ACK again below - already ACKed
             
             # ACK to Redis (use redis_message_id for acknowledgment)
             # Pass priority for stream-aware ACK (Phase 1)
@@ -294,9 +353,10 @@ class AsyncWorker:
                     error=str(e)
                 )
                 
-                # CRITICAL: Check maxAttempts before rejecting
-                # After update_job_status, attempts is incremented in Convex
-                # Query job to get updated attempts count
+                # CRITICAL: Check maxAttempts before rejecting (Pattern 45: maxAttempts Enforcement)
+                # WHY: Redis Streams automatically retries rejected jobs (XPENDING), creating infinite loops
+                # if maxAttempts not enforced. Job had 43,104 attempts despite maxAttempts: 3.
+                # After update_job_status, attempts is incremented in Convex - query to get updated count.
                 jobs_response = await background_jobs_convex.get_user_jobs(
                     user_id=user_id,
                     limit=1000

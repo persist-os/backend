@@ -314,8 +314,11 @@ async def widget_execution_hook(user_id: str, result: Dict[str, Any]):
     """
     Post-execution hook for widget execution jobs.
     
-    Reschedules recurring jobs AFTER successful completion.
-    This prevents infinite loops by only rescheduling successful jobs.
+    Reschedules recurring jobs AFTER successful completion (Pattern 46: Post-Execution Rescheduling).
+    
+    WHY: Recurring jobs were rescheduling when moved to stream (BEFORE execution), causing infinite
+    loops if execution failed. Failed jobs would be rescheduled immediately and run again, creating
+    retry storms. This hook runs AFTER execution completes, only rescheduling successful jobs.
     
     Args:
         user_id: User ID
