@@ -114,14 +114,9 @@ class DelayedJobScheduler:
                     success = await self._move_job_to_stream(job_info)
                     
                     if success:
-                        # Check if this is a recurring job and reschedule it
-                        if job_info.get("is_recurring"):
-                            try:
-                                await self._reschedule_recurring_job(job_info)
-                                logger.debug(f"[DELAYED_SCHEDULER] Rescheduled recurring job {job_info.get('job_id', 'unknown')}")
-                            except Exception as e:
-                                logger.error(f"[DELAYED_SCHEDULER] Failed to reschedule recurring job: {e}", exc_info=True)
-                                # Continue to remove from queue even if rescheduling fails
+                        # CRITICAL FIX: Don't reschedule here - rescheduling happens AFTER execution completes
+                        # This prevents infinite loops when jobs fail (widget deleted, etc.)
+                        # Rescheduling is now handled by post-execution hook in worker_pool.py
                         
                         # Remove from delayed queue - wrapped in execute_with_retry
                         await execute_with_retry(
@@ -409,37 +404,63 @@ class DelayedJobScheduler:
             current_time = time.time()
             next_run = calculate_next_run(frequency, current_time=current_time)
             
-            # Update widget metadata in Convex if this is a widget job
+            # CRITICAL FIX: Check widget exists before rescheduling
+            # If widget deleted, don't reschedule and auto-disable scheduling
             if widget_id:
                 try:
                     from app.convex_toolkit.api.project_widgets_convex import get_widget, update_widget
+                    from app.services.widget_scheduler import get_widget_scheduler
                     
                     widget_response = await get_widget(widget_id)
-                    if widget_response.success and widget_response.data:
-                        widget = widget_response.data
-                        current_count = widget.get("scheduledRunCount", 0)
-                        user_id = widget.get("userId")
-                        if user_id:
-                            update_response = await update_widget(widget_id, {
-                                "lastScheduledRun": int(current_time),
-                                "nextScheduledRun": next_run,
-                                "scheduledRunCount": current_count + 1,
-                                "updatedAt": int(current_time)
-                            }, user_id)
-                            if update_response.success:
-                                logger.info(
-                                    f"[DELAYED_SCHEDULER] Updated widget {widget_id} metadata: "
-                                    f"next_run={next_run}, run_count={current_count + 1}"
-                                )
-                            else:
-                                logger.warning(f"[DELAYED_SCHEDULER] Failed to update widget metadata: {update_response.error}")
+                    if not widget_response.success or not widget_response.data:
+                        # Widget not found (deleted) - don't reschedule and auto-disable
+                        logger.warning(
+                            f"[DELAYED_SCHEDULER] ⚠️ Widget {widget_id} not found (deleted). "
+                            f"Skipping reschedule and auto-disabling scheduling."
+                        )
+                        
+                        # Try to remove recurring job from Redis ZSET
+                        redis_client = await get_redis_client()
+                        if redis_client:
+                            all_jobs = await redis_client.zrange(self.DELAYED_JOBS_ZSET, 0, -1, withscores=True)
+                            for job_data, score in all_jobs:
+                                try:
+                                    job_info_check = json.loads(job_data)
+                                    if job_info_check.get("is_recurring"):
+                                        recurrence_config_check = job_info_check.get("recurrence_config", {})
+                                        if recurrence_config_check.get("widget_id") == widget_id:
+                                            await redis_client.zrem(self.DELAYED_JOBS_ZSET, job_data)
+                                            logger.info(f"[DELAYED_SCHEDULER] Removed recurring job for deleted widget {widget_id}")
+                                except Exception:
+                                    continue
+                        
+                        # Don't reschedule - widget is deleted
+                        return
+                    
+                    # Widget exists - update metadata and continue with rescheduling
+                    widget = widget_response.data
+                    current_count = widget.get("scheduledRunCount", 0)
+                    user_id = widget.get("userId")
+                    if user_id:
+                        update_response = await update_widget(widget_id, {
+                            "lastScheduledRun": int(current_time),
+                            "nextScheduledRun": next_run,
+                            "scheduledRunCount": current_count + 1,
+                            "updatedAt": int(current_time)
+                        }, user_id)
+                        if update_response.success:
+                            logger.info(
+                                f"[DELAYED_SCHEDULER] Updated widget {widget_id} metadata: "
+                                f"next_run={next_run}, run_count={current_count + 1}"
+                            )
                         else:
-                            logger.warning(f"[DELAYED_SCHEDULER] Widget {widget_id} missing userId, skipping metadata update")
+                            logger.warning(f"[DELAYED_SCHEDULER] Failed to update widget metadata: {update_response.error}")
                     else:
-                        logger.warning(f"[DELAYED_SCHEDULER] Widget {widget_id} not found, skipping metadata update")
+                        logger.warning(f"[DELAYED_SCHEDULER] Widget {widget_id} missing userId, skipping metadata update")
                 except Exception as e:
-                    logger.error(f"[DELAYED_SCHEDULER] Failed to update widget metadata: {e}", exc_info=True)
-                    # Continue with rescheduling even if metadata update fails
+                    logger.error(f"[DELAYED_SCHEDULER] Failed to check widget or update metadata: {e}", exc_info=True)
+                    # Don't reschedule if widget check fails - safer to skip than reschedule deleted widget
+                    return
             
             # Re-add job to ZSET with new execute_at
             job_info["execute_at"] = next_run
