@@ -235,26 +235,26 @@ class EmbeddingService:
         
         async def make_api_request():
             """Execute Google API request - raises exception on retryable errors."""
-        session = await self._get_session()
+            session = await self._get_session()
             
-                async with session.post(f"{GOOGLE_API_URL}?key={self.api_key}", json=request_body) as response:
-                    if response.status == 200:
-                        data = await response.json()
-                        
-                        if not data.get("embedding") or not data["embedding"].get("values"):
-                            raise ValueError("Invalid response structure from Google API")
-                        
-                        return data["embedding"]["values"]
+            async with session.post(f"{GOOGLE_API_URL}?key={self.api_key}", json=request_body) as response:
+                if response.status == 200:
+                    data = await response.json()
                     
-                    # Handle errors
-                    error_text = await response.text()
-                    error_msg = f"Google API error {response.status}: {error_text}"
+                    if not data.get("embedding") or not data["embedding"].get("values"):
+                        raise ValueError("Invalid response structure from Google API")
                     
+                    return data["embedding"]["values"]
+                
+                # Handle errors
+                error_text = await response.text()
+                error_msg = f"Google API error {response.status}: {error_text}"
+                
                 # Determine if retryable (5xx server errors or 429 rate limiting)
-                    if response.status >= 500 or response.status == 429:
+                if response.status >= 500 or response.status == 429:
                     # Raise exception to trigger retry
                     raise Exception(error_msg)
-                    
+                
                 # Non-retryable error (4xx except 429)
                 raise Exception(error_msg)
         

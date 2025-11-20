@@ -223,7 +223,7 @@ async def call_convex_api(
             raise
         except Exception as e:
             if not last_error:
-            last_error = f"Error calling Convex API: {str(e)}"
+                last_error = f"Error calling Convex API: {str(e)}"
             raise
 
     # Use USS retry with custom delay for Retry-After (preserve existing behavior)
