@@ -60,17 +60,7 @@ async def log_agent_usage(
         logger.debug(f"[UsageLogger] ⏭️ SKIPPED (free service): agent_type={agent_type} | user: {user_hash} | run_id: {run_id}")
         return False
     
-    # 🔥 BRUTAL IDEMPOTENCY CHECK: Skip if run_id already exists
-    if run_id:
-        try:
-            from app.convex_toolkit.api.stripe_convex_usage import check_usage_event_exists
-            exists = await check_usage_event_exists(run_id)
-            if exists:
-                logger.info(f"[UsageLogger] ⏭️ SKIPPED (duplicate): run_id={run_id} already logged")
-                return False
-        except Exception as e:
-            # If check fails, log warning but continue (allow logging)
-            logger.warning(f"[UsageLogger] Idempotency check failed: {e}. Continuing...")
+    # Idempotency now handled in logUsageEvent mutation (hybrid upsert pattern)
     
     try:
         # Import here to avoid circular dependency
@@ -108,6 +98,15 @@ async def log_agent_usage(
                 f"user: {user_hash} | agent: {agent_type} | run_id: {run_id}"
             )
             return False
+        
+        # Handle idempotency (duplicate event)
+        if convex_response.get("duplicate", False):
+            user_hash = sanitize_user_id_for_log(user_id)
+            logger.info(
+                f"[UsageLogger] ⏭️ SKIPPED (duplicate): run_id={run_id} already logged | "
+                f"user: {user_hash} | agent: {agent_type}"
+            )
+            return False  # Return False for duplicates (same behavior as before)
         
         # # STEP 2: Report usage to Stripe (for billing - overage only)
         # # This checks if user has exceeded their included quota and reports the delta
