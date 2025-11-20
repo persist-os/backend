@@ -138,10 +138,10 @@ def retry_with_backoff(max_retries: int = 3, base_delay: float = 1.0):
     """
     Retry decorator with exponential backoff for resilient operations.
     
-    This decorator implements exponential backoff retry logic for operations
-    that might fail transiently. It's particularly useful for network calls,
-    database operations, and other operations that might fail due to
-    temporary conditions.
+    This decorator uses USS for retry logic (migrated from manual implementation).
+    It implements exponential backoff retry logic for operations that might fail
+    transiently. It's particularly useful for network calls, database operations,
+    and other operations that might fail due to temporary conditions.
     
     Usage:
         @retry_with_backoff(max_retries=5, base_delay=0.5)
@@ -154,28 +154,30 @@ def retry_with_backoff(max_retries: int = 3, base_delay: float = 1.0):
         base_delay: Base delay in seconds for exponential backoff
     
     Returns:
-        Decorator function that adds retry logic
+        Decorator function that adds retry logic (via USS)
     """
+    # Defer USS import to avoid circular dependencies
+    async def get_uss():
+        from app.services.safeguard_service import get_safeguard_service
+        return await get_safeguard_service()
+    
     def decorator(func: Callable) -> Callable:
         @functools.wraps(func)
         async def wrapper(*args, **kwargs):
-            last_exception = None
+            # Use USS retry logic (migrated from manual implementation)
+            safeguard_service = await get_uss()
             
-            # Try the operation up to max_retries + 1 times
-            for attempt in range(max_retries + 1):
-                try:
+            async def operation():
                     return await func(*args, **kwargs)
-                except Exception as e:
-                    last_exception = e
-                    if attempt < max_retries:
-                        # Calculate exponential backoff delay
-                        delay = base_delay * (2 ** attempt)
-                        logger.warning(f"[RETRY] {func.__name__} attempt {attempt + 1} failed, retrying in {delay}s: {e}")
-                        await asyncio.sleep(delay)
-                    else:
-                        logger.error(f"[RETRY] {func.__name__} failed after {max_retries + 1} attempts")
             
-            raise last_exception
+            return await safeguard_service.with_retry(
+                operation,
+                max_retries=max_retries,
+                base_delay=base_delay,
+                max_delay=10.0,  # Cap at 10s (matches existing behavior)
+                jitter=True,  # Add jitter to prevent thundering herd
+                operation_type="default"
+            )
         return wrapper
     return decorator
 

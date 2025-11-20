@@ -23,6 +23,7 @@ from app.convex_toolkit.api.stripe_convex import get_subscription_from_db
 from app.subscription.utility.price_config import get_price_info
 from app.utility.async_task_manager import safe_create_task
 from app.utility.log_sanitizer import sanitize_user_id_for_log
+from app.services.safeguard_service import get_safeguard_service
 
 logger = logging.getLogger("rate_limiter")
 
@@ -150,7 +151,6 @@ def _is_public_path(path: str, method: str = None) -> bool:
         "/gmail/batch-analyze-task",  # Gmail batch analysis background endpoint
         "/email-campaigns",  # Email campaigns background task endpoints
         "/api/v1/background-tasks",  # Background task endpoints (cron jobs, schedulers)
-        "/api/v1/background-jobs/kill-stuck-job",  # Emergency endpoint to kill stuck jobs
         "/api/v1/crystal_intelligence",  # Crystal intelligence analysis (system service)
         "/api/v1/subscription",
         "/subscription",
@@ -298,8 +298,20 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         today_date = datetime.utcnow().strftime("%Y%m%d")
         rate_limit_key = f"{normalized_user_id}:{today_date}"
 
-        # First check rate limiting without tracking usage
-        is_allowed, retry_after, remaining = await current_rate_limiter.check_rate_limit(rate_limit_key, path)
+        # Use USS for rate limiting (migrated from direct rate limiter call)
+        safeguard_service = await get_safeguard_service()
+        rate_limit_result = await safeguard_service.check_rate_limit(
+            identifier=normalized_user_id,
+            limit_type="http_request"
+        )
+        
+        # Extract values from USS result (matches existing behavior)
+        is_allowed = rate_limit_result.is_allowed
+        retry_after = rate_limit_result.retry_after
+        remaining = rate_limit_result.remaining
+        
+        # Get max requests for headers (from current rate limiter to preserve existing behavior)
+        max_requests = current_rate_limiter.requests_per_window if current_rate_limiter else 100
 
         if not is_allowed:
             request_counters["blocked"] += 1
@@ -311,7 +323,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 content={"error": f"Rate limit exceeded. Try again in {retry_after} seconds.", "path": path},
                 headers={
                     "Retry-After": str(retry_after),
-                    "X-RateLimit-Limit": str(current_rate_limiter.requests_per_window),
+                    "X-RateLimit-Limit": str(max_requests),
                     "X-RateLimit-Remaining": "0",
                     "X-RateLimit-Reset": str(int(time.time()) + retry_after)
                 }
