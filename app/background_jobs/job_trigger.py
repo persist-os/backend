@@ -38,8 +38,9 @@ async def trigger_background_job(
     Generic trigger for ANY background job type.
     
     Implements atomic creation pattern:
-    1. Create Convex record first (get Convex-generated job ID)
-    2. Enqueue to Redis with that job_id (worker-safe)
+    1. Check job creation rate limit (NEW - prevents job spam)
+    2. Create Convex record first (get Convex-generated job ID)
+    3. Enqueue to Redis with that job_id (worker-safe)
     
     Args:
         job_type: Type of job to trigger
@@ -60,6 +61,22 @@ async def trigger_background_job(
             priority=JobPriority.LOW
         )
     """
+    # STEP 0: Check job creation rate limit (NEW - prevents job spam)
+    from app.services.safeguard_service import get_safeguard_service
+    
+    safeguard_service = await get_safeguard_service()
+    rate_limit_result = await safeguard_service.check_rate_limit(
+        identifier=user_id,
+        limit_type="job_creation"  # 100 jobs/hour per user
+    )
+    
+    if not rate_limit_result.is_allowed:
+        logger.warning(
+            f"[TRIGGER:{job_type.value}] Job creation rate limit exceeded for user {user_id}. "
+            f"Retry after: {rate_limit_result.retry_after}s"
+        )
+        return None
+    
     # STEP 1: Create Convex record FIRST to get job_id
     try:
         raw_response = await background_jobs_convex.create_job(

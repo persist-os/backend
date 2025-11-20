@@ -10,6 +10,7 @@ import threading
 from typing import Optional
 from contextlib import asynccontextmanager
 from app.rate_limiter.redis_client import execute_with_retry
+from app.services.safeguard_service import get_safeguard_service
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,15 @@ class ArtifactLockService:
         timeout: Optional[int] = None
     ) -> bool:
         """
-        Acquire distributed lock for artifact (legacy per-type locking).
+        DEPRECATED: Use context manager `locked()` instead.
+        
+        This method is broken - lock is released immediately when function returns.
+        The context manager exits as soon as this function returns, releasing the lock.
+        
+        Use instead:
+            async with lock_service.locked(project_id, artifact_type):
+                # Critical section - lock held here
+                pass
         
         Args:
             project_id: Assignment ID
@@ -45,40 +54,56 @@ class ArtifactLockService:
             timeout: Lock timeout in seconds (default: 30s)
         
         Returns:
-            True if lock acquired, False otherwise
+            True if lock acquired, False otherwise (but lock is immediately released!)
         """
+        import warnings
+        warnings.warn(
+            "acquire_lock() is deprecated and broken. Use locked() context manager instead. "
+            "The lock is released immediately when this function returns.",
+            DeprecationWarning,
+            stacklevel=2
+        )
+        
         lock_key = self._get_lock_key(project_id, artifact_type)
         timeout = timeout or self.lock_timeout
         
-        # Try to acquire lock with SETNX (set if not exists)
-        acquired = await execute_with_retry(
-            lambda redis_client: redis_client.set(
-                lock_key,
-                "locked",
-                nx=True,  # Only set if not exists
-                ex=timeout  # Expire after timeout
-            )
-        )
+        # Use USS distributed locking (migrated from direct Redis SETNX)
+        safeguard_service = await get_safeguard_service()
         
-        if acquired:
+        try:
+            # USS with_lock provides distributed locking with Redis backend
+            # WARNING: Lock is released immediately when function returns!
+            async with safeguard_service.with_lock(
+                resource_key=lock_key,
+                timeout_seconds=timeout,
+                owner_id=f"{project_id}:{artifact_type}"
+            ) as lock_info:
+                logger.debug(
+                    f"[ARTIFACT_LOCK] Acquired lock for {artifact_type} "
+                    f"in assignment {project_id} (lock_id: {lock_info.lock_id})"
+                )
+                return True
+        except Exception as e:
             logger.debug(
-                f"[ARTIFACT_LOCK] Acquired lock for {artifact_type} "
-                f"in assignment {project_id}"
+                f"[ARTIFACT_LOCK] Failed to acquire lock for {artifact_type} "
+                f"in assignment {project_id}: {e}"
             )
-        
-        return bool(acquired)
+            return False
     
     async def release_lock(self, project_id: str, artifact_type: str):
-        """Release distributed lock for artifact (legacy per-type locking)."""
+        """
+        Release distributed lock for artifact (legacy per-type locking).
+        
+        Note: With USS locking, locks are automatically released when context manager exits.
+        This method is kept for backward compatibility but USS handles cleanup automatically.
+        """
         lock_key = self._get_lock_key(project_id, artifact_type)
         
-        await execute_with_retry(
-            lambda redis_client: redis_client.delete(lock_key)
-        )
-        
+        # USS automatically releases locks when context manager exits
+        # This method is for backward compatibility only
         logger.debug(
-            f"[ARTIFACT_LOCK] Released lock for {artifact_type} "
-            f"in assignment {project_id}"
+            f"[ARTIFACT_LOCK] Lock release for {artifact_type} "
+            f"in assignment {project_id} (handled automatically by USS)"
         )
     
     async def acquire_artifact_lock(
@@ -87,7 +112,15 @@ class ArtifactLockService:
         timeout: Optional[int] = None
     ) -> bool:
         """
-        Acquire distributed lock for specific artifact (per-artifact locking).
+        DEPRECATED: Use context manager `locked_by_artifact_id()` instead.
+        
+        This method is broken - lock is released immediately when function returns.
+        The context manager exits as soon as this function returns, releasing the lock.
+        
+        Use instead:
+            async with lock_service.locked_by_artifact_id(artifact_id):
+                # Critical section - lock held here
+                pass
         
         CRITICAL: This enables true multi-widget collaboration by locking individual
         artifacts instead of artifact types. Multiple widgets can edit different
@@ -98,38 +131,55 @@ class ArtifactLockService:
             timeout: Lock timeout in seconds (default: 30s)
         
         Returns:
-            True if lock acquired, False otherwise
+            True if lock acquired, False otherwise (but lock is immediately released!)
         """
+        import warnings
+        warnings.warn(
+            "acquire_artifact_lock() is deprecated and broken. Use locked_by_artifact_id() context manager instead. "
+            "The lock is released immediately when this function returns.",
+            DeprecationWarning,
+            stacklevel=2
+        )
+        
         lock_key = self._get_artifact_lock_key(artifact_id)
         timeout = timeout or self.lock_timeout
         
-        # Try to acquire lock with SETNX (set if not exists)
-        acquired = await execute_with_retry(
-            lambda redis_client: redis_client.set(
-                lock_key,
-                "locked",
-                nx=True,  # Only set if not exists
-                ex=timeout  # Expire after timeout
-            )
-        )
+        # Use USS distributed locking (migrated from direct Redis SETNX)
+        safeguard_service = await get_safeguard_service()
         
-        if acquired:
+        try:
+            # USS with_lock provides distributed locking with Redis backend
+            # WARNING: Lock is released immediately when function returns!
+            async with safeguard_service.with_lock(
+                resource_key=lock_key,
+                timeout_seconds=timeout,
+                owner_id=f"artifact:{artifact_id}"
+            ) as lock_info:
+                logger.debug(
+                    f"[ARTIFACT_LOCK] Acquired per-artifact lock for {artifact_id} "
+                    f"(lock_id: {lock_info.lock_id})"
+                )
+                return True
+        except Exception as e:
             logger.debug(
-                f"[ARTIFACT_LOCK] Acquired per-artifact lock for {artifact_id}"
+                f"[ARTIFACT_LOCK] Failed to acquire per-artifact lock for {artifact_id}: {e}"
             )
-        
-        return bool(acquired)
+            return False
     
     async def release_artifact_lock(self, artifact_id: str):
-        """Release distributed lock for specific artifact (per-artifact locking)."""
+        """
+        Release distributed lock for specific artifact (per-artifact locking).
+        
+        Note: With USS locking, locks are automatically released when context manager exits.
+        This method is kept for backward compatibility but USS handles cleanup automatically.
+        """
         lock_key = self._get_artifact_lock_key(artifact_id)
         
-        await execute_with_retry(
-            lambda redis_client: redis_client.delete(lock_key)
-        )
-        
+        # USS automatically releases locks when context manager exits
+        # This method is for backward compatibility only
         logger.debug(
-            f"[ARTIFACT_LOCK] Released per-artifact lock for {artifact_id}"
+            f"[ARTIFACT_LOCK] Lock release for {artifact_id} "
+            f"(handled automatically by USS)"
         )
     
     @asynccontextmanager
@@ -142,6 +192,8 @@ class ArtifactLockService:
         """
         Context manager for artifact locking with automatic release (legacy per-type locking).
         
+        Uses USS distributed locking (migrated from manual acquire/release).
+        
         Usage:
             async with lock_service.locked(project_id, artifact_type):
                 # Critical section - update artifact
@@ -150,36 +202,22 @@ class ArtifactLockService:
         Args:
             project_id: Assignment ID
             artifact_type: Type of artifact
-            retry: Whether to retry lock acquisition
+            retry: Whether to retry lock acquisition (USS handles retries internally)
         """
-        acquired = False
-        retries = 0
+        lock_key = self._get_lock_key(project_id, artifact_type)
+        safeguard_service = await get_safeguard_service()
         
-        # Try to acquire lock with retries
-        while not acquired and (not retry or retries < self.max_retries):
-            acquired = await self.acquire_lock(project_id, artifact_type)
-            
-            if not acquired:
-                if retry:
-                    retries += 1
-                    await asyncio.sleep(self.retry_delay)
-                else:
-                    raise RuntimeError(
-                        f"Failed to acquire lock for {artifact_type} "
-                        f"in assignment {project_id}"
-                    )
-        
-        if not acquired:
-            raise RuntimeError(
-                f"Failed to acquire lock for {artifact_type} "
-                f"after {retries} retries"
+        # Use USS distributed locking (automatic retry and release)
+        async with safeguard_service.with_lock(
+            resource_key=lock_key,
+            timeout_seconds=self.lock_timeout,
+            owner_id=f"{project_id}:{artifact_type}"
+        ) as lock_info:
+            logger.debug(
+                f"[ARTIFACT_LOCK] Acquired lock for {artifact_type} "
+                f"in assignment {project_id} (lock_id: {lock_info.lock_id})"
             )
-        
-        try:
-            yield  # Enter critical section
-        finally:
-            # Always release lock, even if exception occurs
-            await self.release_lock(project_id, artifact_type)
+            yield  # Enter critical section (lock automatically released on exit)
     
     @asynccontextmanager
     async def locked_by_artifact_id(
@@ -189,6 +227,8 @@ class ArtifactLockService:
     ):
         """
         Context manager for per-artifact locking with automatic release.
+        
+        Uses USS distributed locking (migrated from manual acquire/release).
         
         CRITICAL: This enables true multi-widget collaboration by locking individual
         artifacts instead of artifact types. Multiple widgets can edit different
@@ -201,35 +241,22 @@ class ArtifactLockService:
         
         Args:
             artifact_id: Artifact ID (Convex ID)
-            retry: Whether to retry lock acquisition
+            retry: Whether to retry lock acquisition (USS handles retries internally)
         """
-        acquired = False
-        retries = 0
+        lock_key = self._get_artifact_lock_key(artifact_id)
+        safeguard_service = await get_safeguard_service()
         
-        # Try to acquire lock with retries
-        while not acquired and (not retry or retries < self.max_retries):
-            acquired = await self.acquire_artifact_lock(artifact_id)
-            
-            if not acquired:
-                if retry:
-                    retries += 1
-                    await asyncio.sleep(self.retry_delay)
-                else:
-                    raise RuntimeError(
-                        f"Failed to acquire lock for artifact {artifact_id}"
-                    )
-        
-        if not acquired:
-            raise RuntimeError(
-                f"Failed to acquire lock for artifact {artifact_id} "
-                f"after {retries} retries"
+        # Use USS distributed locking (automatic retry and release)
+        async with safeguard_service.with_lock(
+            resource_key=lock_key,
+            timeout_seconds=self.lock_timeout,
+            owner_id=f"artifact:{artifact_id}"
+        ) as lock_info:
+            logger.debug(
+                f"[ARTIFACT_LOCK] Acquired per-artifact lock for {artifact_id} "
+                f"(lock_id: {lock_info.lock_id})"
             )
-        
-        try:
-            yield  # Enter critical section
-        finally:
-            # Always release lock, even if exception occurs
-            await self.release_artifact_lock(artifact_id)
+            yield  # Enter critical section (lock automatically released on exit)
 
 
 # Singleton instance

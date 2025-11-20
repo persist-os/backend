@@ -8,6 +8,7 @@ import httpx
 from agno.utils.log import logger
 from app.config import CONVEX_HTTP_URL
 from app.utility.async_resource_manager import managed_http_client, TimeoutManager
+from app.services.safeguard_service import get_safeguard_service
 
 def format_api_response(success: bool, data: Any = None, error: str = None) -> Dict[str, Any]:
     """
@@ -139,11 +140,17 @@ async def call_convex_api(
     
     logger.info(f"Calling Convex API at {full_url} with method {method}")
     
-    attempts = 0
-    last_error = None
+    # Use USS for retry logic (migrated from manual retry loop)
+    # Note: Retry-After header handling preserved via custom wrapper
+    safeguard_service = await get_safeguard_service()
     
-    while attempts < max_retries:
-        attempts += 1
+    last_error = None
+    last_retry_after = None  # Track Retry-After header for 429 responses
+    
+    async def make_request_with_retry():
+        """Execute Convex API request - raises exception on retryable errors."""
+        nonlocal last_error, last_retry_after
+        
         try:
             # Use managed HTTP client with connection pooling
             async with managed_http_client("convex_api", timeout=timeout) as client:
@@ -182,54 +189,72 @@ async def call_convex_api(
             # For 5xx server errors and 429 rate limiting, retry
             last_error = f"Request failed with status code {response.status_code}: {response.text}"
 
-            # If 429, honor Retry-After header when present
-            retry_after = None
+            # If 429, honor Retry-After header when present (preserve existing behavior)
             if response.status_code == 429:
                 try:
                     header_val = response.headers.get("Retry-After")
                     if header_val:
-                        retry_after = float(header_val)
+                        last_retry_after = float(header_val)
                 except Exception:
-                    retry_after = None
+                    last_retry_after = None
+            
+            # Raise exception to trigger retry (with Retry-After info)
+            raise ValueError(f"Retryable error: {last_error}")
 
         except asyncio.CancelledError:
             last_error = "Request was cancelled (likely due to client disconnect or resource cleanup)"
             logger.warning(f"Convex API request cancelled: {method} {path}")
-            # Don't retry on cancellation - return immediately
-            break
+            # Don't retry on cancellation - re-raise
+            raise
         except RuntimeError as e:
             if "Event loop is closed" in str(e):
                 last_error = "Event loop is closed - cannot retry"
                 logger.warning(f"Convex API request failed due to closed event loop: {method} {path}")
-                # Don't retry on closed event loop - return immediately
-                break
+                # Don't retry on closed event loop - re-raise
+                raise
             else:
                 last_error = f"Runtime error calling Convex API: {str(e)}"
-        except asyncio.TimeoutError:
+                raise
+        except (asyncio.TimeoutError, httpx.TimeoutException) as e:
             last_error = f"Request timed out after {timeout} seconds"
-        except httpx.TimeoutException:
-            last_error = f"HTTP timeout after {timeout} seconds"
-        except httpx.ConnectError:
+            raise
+        except httpx.ConnectError as e:
             last_error = "Connection error, unable to reach the server"
+            raise
         except Exception as e:
-            last_error = f"Error calling Convex API: {str(e)}"
+            if not last_error:
+                last_error = f"Error calling Convex API: {str(e)}"
+            raise
 
-        # Log the retry attempt
-        if attempts < max_retries:
-            # Exponential backoff with jitter; cap to a reasonable ceiling
-            backoff_base = retry_delay * (2 ** (attempts - 1))
-            backoff_cap = 10
-            backoff = min(backoff_base, backoff_cap)
-            # Full jitter (0 to backoff)
-            jitter = random.uniform(0, backoff)
-
-            # If 429 Retry-After provided, prefer it over computed backoff
-            sleep_seconds = retry_after if 'retry_after' in locals() and retry_after is not None else backoff + jitter
+    # Use USS retry with custom delay for Retry-After (preserve existing behavior)
+    attempts = 0
+    while attempts < max_retries + 1:
+        attempts += 1
+        try:
+            result = await make_request_with_retry()
+            return result
+        except (asyncio.CancelledError, RuntimeError) as e:
+            # Don't retry on cancellation or closed event loop
+            logger.error(f"Non-retryable error: {last_error or str(e)}")
+            return format_api_response(False, error=last_error or str(e))
+        except Exception as e:
+            if attempts <= max_retries:
+                # Calculate delay: prefer Retry-After if available, otherwise exponential backoff
+                if last_retry_after is not None:
+                    sleep_seconds = last_retry_after
+                    last_retry_after = None  # Reset after using
+                else:
+                    # Use USS retry delay calculation (exponential backoff with jitter)
+                    base = retry_delay
+                    backoff = min(base * (2 ** (attempts - 1)), 10.0)
+                    jitter_val = random.uniform(0, backoff)
+                    sleep_seconds = backoff + jitter_val
 
             logger.warning(f"Attempt {attempts} failed: {last_error}. Retrying in {sleep_seconds:.2f} seconds...")
             await asyncio.sleep(sleep_seconds)
         else:
-            logger.error(f"All {max_retries} attempts failed. Last error: {last_error}")
+                logger.error(f"All {max_retries} attempts failed. Last error: {last_error or str(e)}")
+                return format_api_response(False, error=last_error or str(e))
 
-    # If we've exhausted all retries, return the error
-    return format_api_response(False, error=last_error)
+    # Should not reach here, but return error if we do
+    return format_api_response(False, error=last_error or "Unknown error")

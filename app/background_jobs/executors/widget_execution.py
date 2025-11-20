@@ -361,8 +361,18 @@ async def widget_execution_hook(user_id: str, result: Dict[str, Any]):
         # Find the job matching this widget_id
         matching_job = None
         for job in jobs_response.get("data", []):
+            # Handle case where job is a string (job ID) instead of dict
+            if isinstance(job, str):
+                logger.debug(f"[WIDGET_HOOK] Skipping string job ID: {job}")
+                continue
+            
+            # Ensure job is a dict before accessing attributes
+            if not isinstance(job, dict):
+                logger.warning(f"[WIDGET_HOOK] Unexpected job type: {type(job)}, skipping")
+                continue
+            
             job_payload = job.get("payload", {})
-            if job_payload.get("widget_id") == widget_id:
+            if isinstance(job_payload, dict) and job_payload.get("widget_id") == widget_id:
                 matching_job = job
                 break
         
