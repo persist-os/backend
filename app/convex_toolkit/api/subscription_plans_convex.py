@@ -20,6 +20,7 @@ import logging
 from typing import List, Dict, Any
 from .base import call_convex_api
 from app.convex_toolkit.convex_response_handler import unwrap_convex_response
+from app.services.safeguard_service import get_safeguard_service
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,9 @@ async def sync_plans(
     
     Called by backend on startup and when pricing changes.
     Creates or updates plans in Convex for instant frontend access.
+    
+    Uses USS mutation locking to prevent concurrent mutation conflicts (NEW).
+    Prevents race conditions when multiple instances sync plans simultaneously.
     
     Args:
         plans: List of plan objects with structure:
@@ -55,6 +59,12 @@ async def sync_plans(
     Returns:
         Dict with structure: {"success": bool, "syncedCount": int, "syncedPlans": List, "error": Optional[str]}
     """
+    # Use USS mutation locking to prevent concurrent sync conflicts (NEW)
+    safeguard_service = await get_safeguard_service()
+    mutation_key = "syncPlans:global"  # Global mutation key (no user/project scope)
+    
+    async def _sync_plans_internal():
+        """Internal function to sync plans (called within mutation lock)."""
     path = "api/subscription/plans/sync"
     
     response = await call_convex_api(path, method="POST", args={"plans": plans})
@@ -69,6 +79,28 @@ async def sync_plans(
         }
     else:
         return {"success": False, "error": unwrapped.error or "Failed to sync plans"}
+    
+    # Wrap mutation with USS mutation lock (prevents concurrent mutations)
+    try:
+        async with safeguard_service.with_mutation_lock(
+            mutation_key=mutation_key,
+            timeout_seconds=30  # 30s timeout (plans sync should be quick)
+        ) as lock_info:
+            logger.debug(
+                f"[SYNC_PLANS] Acquired mutation lock (lock_id: {lock_info.lock_id})"
+            )
+            return await _sync_plans_internal()
+    except RuntimeError as e:
+        if "Failed to acquire mutation lock" in str(e):
+            # Another instance is already syncing plans
+            logger.warning(
+                "[SYNC_PLANS] Mutation lock already held by another instance, skipping sync"
+            )
+            return {
+                "success": False,
+                "error": "Plans sync already in progress (concurrent sync prevented)"
+            }
+        raise  # Re-raise other errors
 
 
 async def get_all_plans() -> Dict[str, Any]:

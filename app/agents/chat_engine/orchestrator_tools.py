@@ -16,12 +16,13 @@ from typing import List, Optional, Dict, Any
 from agno.tools import tool
 import logging
 import asyncio
+from app.services.safeguard_service import get_safeguard_service
 
 logger = logging.getLogger(__name__)
 
 # Safety: Tool call tracking to prevent loops
-_recent_tool_calls = {}
-_MAX_DUPLICATE_CALLS = 3  # Max times same operation can be called in 60 seconds
+# Note: Deduplication now handled by USS (migrated from in-memory dict)
+# USS provides distributed deduplication with Redis backend for shared state
 
 
 @tool
@@ -67,29 +68,27 @@ async def create_widget(
           capabilities=["tracker", "report"]
     """
     try:
-        # SAFETY: Deduplication check to prevent loops
-        import time
+        # SAFETY: Deduplication check to prevent loops (uses USS)
         call_key = f"create_widget:{mission[:50]}"
-        current_time = time.time()
+        safeguard_service = await get_safeguard_service()
         
-        if call_key in _recent_tool_calls:
-            last_call_time, call_count = _recent_tool_calls[call_key]
-            if current_time - last_call_time < 60:  # Within 60 seconds
-                if call_count >= _MAX_DUPLICATE_CALLS:
+        # Use USS deduplication (distributed, Redis-backed, configurable)
+        dedup_result = await safeguard_service.check_deduplication(
+            dedup_key=call_key,
+            window_seconds=60,  # 60-second window
+            max_duplicates=3  # Max 3 duplicate calls in window
+        )
+        
+        if dedup_result.is_duplicate:
                     logger.warning(
                         f"[create_widget] LOOP PREVENTION: Duplicate call blocked | "
-                        f"mission: {mission[:50]}... | count: {call_count}"
+                f"mission: {mission[:50]}... | count: {dedup_result.duplicate_count}"
                     )
                     return {
                         "success": False,
                         "widget_id": None,
                         "error": "Duplicate widget creation prevented (rate limit)"
                     }
-                _recent_tool_calls[call_key] = (current_time, call_count + 1)
-            else:
-                _recent_tool_calls[call_key] = (current_time, 1)
-        else:
-            _recent_tool_calls[call_key] = (current_time, 1)
         
         from app.convex_toolkit.api.assignment_fingerprint import get_assignment_fingerprint
         from app.agents.project_widgets.runner import generate_single_widget_family
@@ -231,25 +230,23 @@ async def trigger_widget_update(
           )
     """
     try:
-        # SAFETY: Deduplication check to prevent spam
-        import time
+        # SAFETY: Deduplication check to prevent spam (uses USS)
         call_key = f"trigger_widget:{widget_id}"
-        current_time = time.time()
+        safeguard_service = await get_safeguard_service()
         
-        if call_key in _recent_tool_calls:
-            last_call_time, call_count = _recent_tool_calls[call_key]
-            if current_time - last_call_time < 60:  # Within 60 seconds
-                if call_count >= _MAX_DUPLICATE_CALLS:
+        # Use USS deduplication (distributed, Redis-backed, configurable)
+        dedup_result = await safeguard_service.check_deduplication(
+            dedup_key=call_key,
+            window_seconds=60,  # 60-second window
+            max_duplicates=3  # Max 3 duplicate triggers in window
+        )
+        
+        if dedup_result.is_duplicate:
                     logger.warning(
                         f"[trigger_widget_update] LOOP PREVENTION: Duplicate trigger blocked | "
-                        f"widget: {widget_id} | count: {call_count}"
+                f"widget: {widget_id} | count: {dedup_result.duplicate_count}"
                     )
                     return False  # Silent fail on duplicate
-                _recent_tool_calls[call_key] = (current_time, call_count + 1)
-            else:
-                _recent_tool_calls[call_key] = (current_time, 1)
-        else:
-            _recent_tool_calls[call_key] = (current_time, 1)
         
         from app.background_jobs.types.job_types import JobType, WidgetExecutionPayload
         from app.background_jobs.job_trigger import trigger_background_job

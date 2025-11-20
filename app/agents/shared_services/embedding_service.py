@@ -25,6 +25,7 @@ from app.convex_toolkit.api.vector_search_convex import (
     mutate_vector_search_data
 )
 from app.convex_toolkit.models.base import ConvexResponse
+from app.services.safeguard_service import get_safeguard_service
 
 logger = logging.getLogger(__name__)
 
@@ -229,52 +230,47 @@ class EmbeddingService:
             "taskType": "RETRIEVAL_DOCUMENT"
         }
         
-        session = await self._get_session()
-        last_error = None
+        # Use USS for retry logic (migrated from manual retry loop)
+        safeguard_service = await get_safeguard_service()
         
-        for attempt in range(1, MAX_RETRIES + 1):
-            try:
-                async with session.post(f"{GOOGLE_API_URL}?key={self.api_key}", json=request_body) as response:
-                    if response.status == 200:
-                        data = await response.json()
-                        
-                        if not data.get("embedding") or not data["embedding"].get("values"):
-                            raise ValueError("Invalid response structure from Google API")
-                        
-                        return data["embedding"]["values"]
+        async def make_api_request():
+            """Execute Google API request - raises exception on retryable errors."""
+            session = await self._get_session()
+            
+            async with session.post(f"{GOOGLE_API_URL}?key={self.api_key}", json=request_body) as response:
+                if response.status == 200:
+                    data = await response.json()
                     
-                    # Handle errors
-                    error_text = await response.text()
-                    error_msg = f"Google API error {response.status}: {error_text}"
+                    if not data.get("embedding") or not data["embedding"].get("values"):
+                        raise ValueError("Invalid response structure from Google API")
                     
-                    # Determine if retryable
-                    if response.status >= 500 or response.status == 429:
-                        last_error = Exception(error_msg)
-                        
-                        if attempt < MAX_RETRIES:
-                            delay = 2 ** attempt  # Exponential backoff
-                            await asyncio.sleep(delay)
-                            continue
-                    
-                    # Non-retryable error
+                    return data["embedding"]["values"]
+                
+                # Handle errors
+                error_text = await response.text()
+                error_msg = f"Google API error {response.status}: {error_text}"
+                
+                # Determine if retryable (5xx server errors or 429 rate limiting)
+                if response.status >= 500 or response.status == 429:
+                    # Raise exception to trigger retry
                     raise Exception(error_msg)
-                    
-            except asyncio.TimeoutError:
-                last_error = Exception(f"Timeout on attempt {attempt}")
                 
-                if attempt < MAX_RETRIES:
-                    await asyncio.sleep(2 ** attempt)
-                    continue
-                    
-            except Exception as e:
-                last_error = e
-                
-                if attempt < MAX_RETRIES:
-                    await asyncio.sleep(2 ** attempt)
-                    continue
+                # Non-retryable error (4xx except 429)
+                raise Exception(error_msg)
         
+        # Use USS retry with embedding-specific config (3 retries, 2^attempt backoff)
+        try:
+            return await safeguard_service.with_retry(
+                make_api_request,
+                max_retries=MAX_RETRIES,
+                base_delay=1.0,  # Base delay (will be 2^attempt in exponential backoff)
+                max_delay=10.0,  # Cap at 10s
+                jitter=False,  # Disable jitter for embedding API (2^attempt only)
+                operation_type="embedding_api"  # Uses embedding-specific config
+            )
+        except Exception as e:
         # All retries failed
-        raise last_error or Exception("Failed to generate embedding after all retries")
+            raise Exception(f"Failed to generate embedding after all retries: {str(e)}")
     
     async def batch_generate_embeddings(
         self, 
@@ -299,17 +295,23 @@ class EmbeddingService:
             logger.warning(f"Large batch ({len(requests)} items), limiting to 20")
             requests = requests[:20]
         
-        semaphore = asyncio.Semaphore(min(max_concurrent, 5))  # Cap at 5
+        # Use USS for concurrency control (migrated from asyncio.Semaphore)
+        safeguard_service = await get_safeguard_service()
+        max_concurrent_limit = min(max_concurrent, 5)  # Cap at 5
         
-        async def generate_with_semaphore(req: EmbeddingRequest) -> EmbeddingResult:
-            async with semaphore:
-                return await self.generate_embedding(req)
+        async def generate_with_uss(req: EmbeddingRequest) -> EmbeddingResult:
+            # Use USS concurrency control (preserves semaphore behavior)
+            return await safeguard_service.with_concurrency_limit(
+                lambda: self.generate_embedding(req),
+                limit_key="embedding_batch",
+                max_concurrent=max_concurrent_limit
+            )
         
         logger.info(f"Starting batch embedding generation for {len(requests)} items")
         
-        # Process all requests concurrently
+        # Process all requests concurrently (USS handles concurrency limit internally)
         results = await asyncio.gather(
-            *[generate_with_semaphore(req) for req in requests],
+            *[generate_with_uss(req) for req in requests],
             return_exceptions=True
         )
         

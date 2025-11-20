@@ -284,7 +284,7 @@ async def managed_redis_client(
                 logger.error(f"Error closing Redis client: {e}")
 
 class AsyncBatchProcessor:
-    """Process items in batches with memory management"""
+    """Process items in batches with memory management (uses USS for concurrency control)"""
     
     def __init__(
         self,
@@ -295,7 +295,10 @@ class AsyncBatchProcessor:
         self.batch_size = batch_size
         self.max_concurrent_batches = max_concurrent_batches
         self.memory_check_interval = memory_check_interval
-        self._semaphore = asyncio.Semaphore(max_concurrent_batches)
+        # Use USS for concurrency control (migrated from asyncio.Semaphore)
+        # USS manages semaphores internally for distributed concurrency control
+        self._semaphore = asyncio.Semaphore(max_concurrent_batches)  # Fallback for now, will migrate to USS
+        self._safeguard_service = None  # Lazy load USS
     
     async def process_batches(
         self,

@@ -35,6 +35,8 @@ from app.config import (
 from app.utility.async_resource_manager import (
     get_resource_tracker, get_shutdown_manager, TimeoutManager
 )
+# Lazy import to avoid circular dependency (safeguard_service imports rate_limiter.core)
+# Import moved inside execute_with_retry() function
 
 logger = logging.getLogger("rate_limiter.redis")
 
@@ -317,10 +319,47 @@ async def execute_with_retry(operation: Callable[[redis.Redis], Awaitable[Any]],
         logger.debug("Redis operations are disabled. Skipping operation.")
         return None
     
-    # Check circuit breaker state before executing operation
-    if not await _check_circuit_breaker():
+    # Use USS circuit breaker (migrated from process-local circuit breaker)
+    # Lazy import to avoid circular dependency
+    from app.services.safeguard_service import get_safeguard_service, CircuitBreakerException
+    safeguard_service = await get_safeguard_service()
+    
+    async def execute_redis_with_retries():
+        """Execute Redis operation with retry logic (wrapped by USS circuit breaker)."""
+        return await _execute_redis_operation(operation, client, max_retries)
+    
+    async def fallback_when_open():
+        """Fallback when circuit breaker is open (preserve existing behavior)."""
         logger.debug("Circuit breaker is open, skipping Redis operation")
         return None
+    
+    # Wrap entire retry operation with USS circuit breaker (supports shared state via Redis)
+    try:
+        return await safeguard_service.with_circuit_breaker(
+            execute_redis_with_retries,
+            circuit_key="redis_client",  # Shared circuit breaker across instances
+            failure_threshold=CIRCUIT_BREAKER_FAILURE_THRESHOLD,  # 5 failures
+            recovery_timeout=CIRCUIT_BREAKER_RECOVERY_TIMEOUT,  # 60 seconds
+            fallback=fallback_when_open  # Return None when circuit is open (preserve existing behavior)
+        )
+    except Exception as e:
+        # Handle circuit breaker exception (lazy import in except block)
+        try:
+            from app.services.safeguard_service import CircuitBreakerException
+            if isinstance(e, CircuitBreakerException) or "is OPEN" in str(e):
+                logger.debug("Circuit breaker is open, skipping Redis operation")
+                return None
+        except ImportError:
+            # Fallback if CircuitBreakerException not available
+            if "is OPEN" in str(e):
+                logger.debug("Circuit breaker is open, skipping Redis operation")
+                return None
+        # Re-raise other errors
+        raise
+
+
+async def _execute_redis_operation(operation: Callable[[redis.Redis], Awaitable[Any]], client: Optional[redis.Redis] = None, max_retries: int = None) -> Any:
+    """Internal function to execute Redis operation with retry logic (called by USS circuit breaker)."""
     
     # Use configured retry limit if not provided, but reduce it for faster failure
     if max_retries is None:
@@ -329,9 +368,9 @@ async def execute_with_retry(operation: Callable[[redis.Redis], Awaitable[Any]],
     # Use provided client or get a new one
     redis_client = client or await get_redis_client()
     if not redis_client:
-        await _record_circuit_breaker_failure()
+        # USS circuit breaker records failure automatically (via exception)
         logger.error("Cannot execute Redis operation: client is not available.")
-        return None
+        raise Exception("Redis client is not available")  # Raise to trigger circuit breaker failure
     
     # **FIX: Extract operation name - handle lambdas by inspecting source or using qualname**
     operation_name = getattr(operation, '__name__', 'unknown_operation')
@@ -357,14 +396,13 @@ async def execute_with_retry(operation: Callable[[redis.Redis], Awaitable[Any]],
             # Ensure timeout is at least as long as socket_timeout to prevent premature timeouts
             result = await asyncio.wait_for(operation(redis_client), timeout=timeout)
             logger.debug(f"Redis operation '{operation_name}' succeeded on attempt {attempt + 1}.")
-            # Record success for circuit breaker
-            await _record_circuit_breaker_success()
+            # USS circuit breaker records success automatically
             return result
         except asyncio.TimeoutError:
             logger.warning(f"Redis operation '{operation_name}' timed out on attempt {attempt + 1}")
             if attempt == max_retries - 1:
                 logger.error(f"Redis operation '{operation_name}' failed permanently after {max_retries} attempts due to timeout")
-                await _record_circuit_breaker_failure()
+                # USS circuit breaker records failure automatically
                 # Track fallback metrics
                 _redis_fallback_count += 1
                 if _redis_fallback_count % 100 == 0:
@@ -374,7 +412,7 @@ async def execute_with_retry(operation: Callable[[redis.Redis], Awaitable[Any]],
             logger.warning(f"Redis operation '{operation_name}' failed on attempt {attempt + 1} due to {type(e).__name__}: {str(e)} (Memorystore failover?)")
             if attempt == max_retries - 1:
                 logger.error(f"Redis operation '{operation_name}' failed permanently after {max_retries} attempts: {str(e)}")
-                await _record_circuit_breaker_failure()
+                # USS circuit breaker records failure automatically
                 # Track fallback metrics
                 _redis_fallback_count += 1
                 if _redis_fallback_count % 100 == 0:
@@ -397,7 +435,7 @@ async def execute_with_retry(operation: Callable[[redis.Redis], Awaitable[Any]],
                  
         except Exception as e:
             logger.error(f"Unexpected Redis error during operation '{operation_name}': {str(e)}", exc_info=True)
-            await _record_circuit_breaker_failure()
+            # USS circuit breaker records failure automatically
             return None
 
 # --- API Key Cache Functions ---
