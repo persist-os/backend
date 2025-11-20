@@ -7,43 +7,6 @@ from app.utility.async_resource_manager import managed_http_client
 logger = logging.getLogger("stripe_convex_usage")
 
 
-async def check_usage_event_exists(request_id: str, client: httpx.AsyncClient = None) -> bool:
-    """
-    Check if a usage event with the given requestId already exists (idempotency check).
-    
-    🔥 BRUTAL IDEMPOTENCY: Prevents duplicate usage logs from retries or recursive calls.
-    
-    Args:
-        request_id: The run_id to check for
-        client: Optional HTTP client (will create one if not provided)
-    
-    Returns:
-        bool: True if event exists, False otherwise
-    """
-    if not request_id:
-        return False
-    
-    url = f"{CONVEX_HTTP_URL}/api/usageEvents/checkUsageEventExists"
-    payload = {"requestId": request_id}
-    
-    try:
-        if client is None:
-            async with managed_http_client("stripe_convex_usage", timeout=5.0) as managed_client:
-                response = await managed_client.post(url, json=payload)
-                response.raise_for_status()
-                result = response.json()
-                return result.get("exists", False)
-        else:
-            response = await client.post(url, json=payload, timeout=5.0)
-            response.raise_for_status()
-            result = response.json()
-            return result.get("exists", False)
-    except Exception as e:
-        # 🔥 BRUTAL: If check fails, assume doesn't exist (allow logging)
-        logger.warning(f"[check_usage_event_exists] Failed: {e}. Assuming doesn't exist.")
-        return False
-
-
 async def log_usage_event(
     user_id: str, 
     timestamp: int, 
