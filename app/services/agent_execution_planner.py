@@ -638,22 +638,34 @@ class AgentExecutionPlanner:
             if not spawn_decisions.get(agent_id):
                 continue
             
-            # Get artifact type from agent config
+            # PHASE 5: Use centralized ArtifactTypeResolver service
+            # First, try simple config-based resolution
             artifact_type = agent.get("artifactType") or agent.get("artifact_type")
             if not artifact_type:
                 artifact_type = agent.get("widget_config", {}).get("defaultArtifactType")
             
-            # NEW: Use intelligent default based on widget type
+            # If still not found, use intelligent resolution from service
             if not artifact_type:
+                from app.services.artifact_type_resolver import get_artifact_type_resolver
+                type_resolver = get_artifact_type_resolver()
+                agent_responsibilities = agent.get("responsibilities", []) or agent.get("responsibility", [])
+                if isinstance(agent_responsibilities, str):
+                    agent_responsibilities = [agent_responsibilities]
+                
+                widget_type = None
                 if widget_config:
                     widget_type = widget_config.get("widget_type") or widget_config.get("widgetType")
-                    if widget_type:
-                        from app.agents.widget_agents.widget_operation_helpers import get_default_artifact_type
-                        artifact_type = get_default_artifact_type(widget_type)
-                        logger.info(
-                            f"[EXEC_PLANNER] Assigned intelligent artifact type '{artifact_type}' "
-                            f"to agent {agent_id} based on widget type '{widget_type}'"
-                        )
+                
+                # Use service's intelligent suggestion method
+                artifact_type = type_resolver._suggest_artifact_type_from_context(
+                    agent_responsibilities=agent_responsibilities,
+                    existing_artifacts=existing_artifacts,
+                    widget_type=widget_type
+                )
+                logger.info(
+                    f"[EXEC_PLANNER] Assigned intelligent artifact type '{artifact_type}' "
+                    f"to agent {agent_id} via ArtifactTypeResolver service"
+                )
             
             # Final fallback (should be rare)
             if not artifact_type:
