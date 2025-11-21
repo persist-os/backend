@@ -12,8 +12,8 @@ import time
 from typing import Dict, List, Any, Optional
 from dataclasses import dataclass
 
-from agno.utils.string import parse_response_model_str
 from app.agents.agent_factory import run_agent
+from app.services.agent_output_parser import get_agent_output_parser
 
 from app.agents.cognitive_field_layered.layer_configs import ALL_LAYERS
 from app.agents.cognitive_field_layered.layer_models import (
@@ -200,16 +200,25 @@ class LayerExecutor:
                 # Already parsed by Agno via output_schema
                 logger.info(f"[LAYER{num}] ✅ Got structured output directly from LLM")
             else:
-                # Fallback: Extract content manually and parse
+                # PHASE 5: Use centralized AgentOutputParser service
+                output_parser = get_agent_output_parser()
                 content = result.run_output.content if hasattr(result.run_output, 'content') else result.run_output
                 
                 if isinstance(content, str):
-                    # Need to parse JSON string
-                    logger.info(f"[LAYER{num}] Raw output length: {len(content)} chars")
-                    logger.debug(f"[LAYER{num}] Raw output preview: {content[:500]}")
-                    parsed = parse_response_model_str(content, response_model)
-                    if not parsed:
-                        logger.error(f"[LAYER{num}] Failed to parse output. Full content: {content}")
+                    parsed_dict = output_parser.parse_llm_output(
+                        raw_output=content,
+                        artifact_model=response_model,
+                        artifact_type=f"layer_{num}",
+                        context=f"layer_{num}"
+                    )
+                    if parsed_dict and isinstance(parsed_dict, dict):
+                        # Convert dict to Pydantic model if needed
+                        if isinstance(parsed_dict, response_model):
+                            parsed = parsed_dict
+                        else:
+                            parsed = response_model.model_validate(parsed_dict)
+                    else:
+                        logger.error(f"[LAYER{num}] Failed to parse output. Full content: {content[:500]}...")
                         raise ValueError(f"Failed to parse response for layer {num}")
                 else:
                     raise ValueError(f"Unexpected content type: {type(content)}")

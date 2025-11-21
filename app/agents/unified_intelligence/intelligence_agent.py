@@ -23,10 +23,10 @@ import time
 from typing import Dict, List, Any, Optional
 from dataclasses import dataclass
 
-from agno.utils.string import parse_response_model_str
 from app.agents.agent_factory import run_agent
 from app.models.agent_invocation_models import ContextProfile
 from app.agents.unified_intelligence.intelligence_configs import INTELLIGENCE_CONFIGS, get_intelligence_config
+from app.services.agent_output_parser import get_agent_output_parser
 
 logger = logging.getLogger(__name__)
 
@@ -152,11 +152,29 @@ class IntelligenceAgent:
             )
             
             # Parse response manually with response_model (same as metadata_agent.py line 116)
-            parsed_response = self._parse_raw_response(
-                result.run_output,
-                response_model,  # Pass directly to parser, not through agent
-                entity_type
+            # PHASE 5: Use centralized AgentOutputParser service
+            output_parser = get_agent_output_parser()
+            raw_output = result.run_output.content if hasattr(result.run_output, 'content') else result.run_output
+            if hasattr(raw_output, 'get_content_as_string'):
+                raw_output = raw_output.get_content_as_string()
+            elif not isinstance(raw_output, str):
+                raw_output = str(raw_output)
+            
+            parsed_response_dict = output_parser.parse_llm_output(
+                raw_output=raw_output,
+                artifact_model=response_model,
+                artifact_type=entity_type,
+                context=f"intelligence_{entity_type}"
             )
+            
+            # Convert dict to Pydantic model if needed
+            if parsed_response_dict and isinstance(parsed_response_dict, dict):
+                if isinstance(parsed_response_dict, response_model):
+                    parsed_response = parsed_response_dict
+                else:
+                    parsed_response = response_model.model_validate(parsed_response_dict)
+            else:
+                parsed_response = None
             
             # Extract entities from parsed response
             entities = self._extract_entities_from_response(
@@ -196,85 +214,8 @@ class IntelligenceAgent:
                 processing_time=time.time() - start_time
             )
     
-    def _parse_raw_response(
-        self,
-        run_output: Any,
-        response_model: Any,
-        entity_type: str
-    ) -> Any:
-        """
-        Parse raw LLM response into Pydantic model.
-        
-        SIMPLE PATTERN - Same as metadata_agent.py which actually works:
-        1. Extract raw text
-        2. Use parse_response_model_str
-        3. Validate with Pydantic
-        4. Done
-        
-        NO complex repair logic. NO bandaids. If it fails, we need better prompts or models.
-        
-        Args:
-            run_output: Raw output from agent execution
-            response_model: Pydantic model to parse into
-            entity_type: Type of entity being parsed
-            
-        Returns:
-            Parsed Pydantic model instance or None if parsing fails
-        """
-        if not response_model:
-            logger.error(f"[IntelligenceV2] No response model for {entity_type}")
-            return None
-        
-        try:
-            # Extract raw text - EXACT same pattern as metadata_agent.py
-            if hasattr(run_output, 'get_content_as_string'):
-                raw_output = run_output.get_content_as_string()
-            elif hasattr(run_output, 'content') and isinstance(run_output.content, str):
-                raw_output = run_output.content
-            elif isinstance(run_output, str):
-                raw_output = run_output
-            else:
-                logger.error(f"[IntelligenceV2] Cannot extract text from {type(run_output)}")
-                return None
-            
-            if not raw_output or not raw_output.strip():
-                logger.error(f"[IntelligenceV2] Empty response for {entity_type}")
-                return None
-            
-            logger.debug(f"[IntelligenceV2] Raw response length: {len(raw_output)} chars")
-            
-            # Parse with parse_response_model_str - EXACT same as metadata_agent.py
-            parsed = parse_response_model_str(raw_output, response_model)
-            
-            if parsed is None:
-                logger.error(
-                    f"[IntelligenceV2] parse_response_model_str returned None for {entity_type}. "
-                    f"Response length: {len(raw_output)} chars"
-                )
-                logger.debug(f"[IntelligenceV2] Failed response preview: {raw_output[:200]}...")
-                return None
-            
-            # Validate - EXACT same as metadata_agent.py
-            if isinstance(parsed, response_model):
-                logger.debug(f"[IntelligenceV2] Parsed {entity_type} (direct instance)")
-                return parsed
-            
-            if hasattr(parsed, "model_dump"):
-                result = response_model.model_validate(parsed.model_dump())
-                logger.debug(f"[IntelligenceV2] Parsed {entity_type} (via model_dump)")
-                return result
-            
-            if isinstance(parsed, dict):
-                result = response_model.model_validate(parsed)
-                logger.debug(f"[IntelligenceV2] Parsed {entity_type} (via dict)")
-                return result
-            
-            logger.error(f"[IntelligenceV2] Unexpected type {type(parsed)} for {entity_type}")
-            return None
-            
-        except Exception as e:
-            logger.error(f"[IntelligenceV2] Parse error for {entity_type}: {e}", exc_info=True)
-            return None
+    # PHASE 5: _parse_raw_response() removed - now uses AgentOutputParser service
+    # See: get_agent_output_parser().parse_llm_output() for centralized parsing logic
     
     def _get_post_actions_for_entity(self, entity_type: str) -> List[str]:
         """Determine which post actions to run based on entity type."""
