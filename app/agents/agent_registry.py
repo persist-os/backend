@@ -1,6 +1,24 @@
 """
 Agent Registry - Centralized agent type definitions and prompt loading rules.
 
+●intention|goal:agent_factory_ssot|principle:configuration_over_inline|status:critical
+
+●primary_directive|rule:centralized_definition
+⊕enforcement|scope:all_agent_properties|examples:model,prompts,context,tools
+⊕requirement|changes:single_file_only|never:inline_definitions
+⊕goal|simplicity:one_line_agent_instantiation|ssot:this_file_only
+
+●secondary_directive|rule:optimize_implementation
+⊕focus|prompt_loading:reliability|context_management:precision_over_volume
+⊕principle|context_enrichment:agent_specific|avoid:kitchen_sink_approach
+⊕requirement|balance:information_vs_noise|tailor:per_agent_needs
+
+●challenge|complexity:multiple_agent_types
+⊕consideration|dynamic_mixing:context_types|per_agent:custom_combinations
+⊕goal|flexibility:mix_match_configurations|maintain:simplicity
+
+●success_criteria|instantiation:single_line|modifications:single_file|context:balanced_precision
+
 Intention: ensure every single part of the agent factory that is individually defined (such as model, prompts, anything else) is defined here and NEVER in line. The goal is to be able to change anything about any agent by changing only this file, using this as the source of truth. 
 
 Using an agent type should be as simple as one line of code. 
