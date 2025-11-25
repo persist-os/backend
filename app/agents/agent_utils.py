@@ -12,10 +12,10 @@ import json
 from typing import Optional, Union, Dict, Any, TYPE_CHECKING
 import logging
 
-from app.agents.model_providers import get_provider, get_default_model, ProviderConfig
+from app.agents.model_providers import get_provider, ProviderConfig
 
 if TYPE_CHECKING:
-    from app.agents.agent_config import AIModelConfig
+    from app.agents.agent_registry import AIModelConfig
 
 logger = logging.getLogger(__name__)
 
@@ -98,15 +98,27 @@ def build_provider_config(
     Returns:
         Complete ProviderConfig ready for model instantiation
     """
-    resolved_model_id = model_id or get_default_model(provider)
-    
-    if not resolved_model_id:
-        raise ValueError(
-            f"No model_id specified and no default for provider: {provider}"
-        )
+    # model_id should already be resolved from agent registry before this function is called
+    # For credential probing (resolve_provider_config), we allow None and use simple provider defaults
+    if not model_id:
+        # Simple provider-level defaults for credential probing only (not agent creation)
+        provider_defaults = {
+            "google": "gemini-2.0-flash",
+            "azure": "gpt-4o",
+            "aws": "claude-3-5-sonnet-20241022-v2:0",
+            "grok": "grok-4-fast-reasoning",
+        }
+        resolved_model_id = provider_defaults.get(provider)
+        if not resolved_model_id:
+            raise ValueError(
+                f"model_id is required for provider '{provider}'. "
+                f"Defaults should come from agent_registry for agent creation."
+            )
+    else:
+        resolved_model_id = model_id
     
     # Import here to avoid circular dependency
-    from app.agents.agent_config import AIModelConfig
+    from app.agents.agent_registry import AIModelConfig
     settings = model_settings or AIModelConfig()
     
     return ProviderConfig(

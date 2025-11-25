@@ -177,14 +177,12 @@ async def generate_insights(request: AmbientInsightRequest) -> AmbientInsightsRe
         # Execute with unified run_agent() - ALL prompts from Convex
         try:
             result = await run_agent(
-                user_id=request.user_id,
-                input=user_message,
-                agent_type="ambient_insights",
-                provider="google",  # MANDATE: Always Google for structured output
-                model_id="gemini-2.0-flash-exp",
-                output_schema=AmbientInsightsResponse,  # Pydantic model as schema
-                post_actions=[]
-            )
+    user_id=request.user_id,
+    input=user_message,
+    agent_type="ambient_insights",
+    output_schema=AmbientInsightsResponse,  # Pydantic model as schema
+    post_actions=[]
+)
         except Exception as run_error:
             logger.error(f"Failed to execute agent: {str(run_error)}", exc_info=True)
             return AmbientInsightsResponse(

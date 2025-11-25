@@ -11,13 +11,13 @@ from typing import Dict, Any, Optional
 import logging
 
 from agno.agent import Agent
-from app.agents.agent_config import AgentConfig
+from app.agents.agent_registry import AgentType
 
 logger = logging.getLogger(__name__)
 
 
 def build_agent_kwargs(
-    agent_config: AgentConfig,
+    agent_config: AgentType,
     model: Any,
     user_id: str,
     session_id: Optional[str],

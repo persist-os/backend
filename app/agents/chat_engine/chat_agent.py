@@ -15,7 +15,7 @@ import logging
 from typing import Dict, Any, Optional
 
 from app.agents.agent_factory import run_agent, create_agent
-from app.agents.agent_config import AgentConfig, AIModelConfig
+from app.agents.agent_registry import get_agent_type_config, AIModelConfig
 from app.agents.chat_engine.chat_utilities.memory_manager import MemoryManager
 from app.agents.chat_engine.validation.input_validator import validate_chat_inputs
 from app.agents.chat_engine.core.message_processor import prepare_agent_input
@@ -207,23 +207,8 @@ class ChatAgent:
                 context=model_selection_context,
             )
             
-            # Create agent using selected model config
-            agent_config = AgentConfig(
-                agent_type="chat",
-                provider=model_config.get("provider") or "google",
-                model_id=model_config.get("model_id") or "gemini-2.5-pro",
-                model_settings=AIModelConfig(**model_config.get("model_settings", {}))
-            )
-            
-            agent = create_agent(
-                user_id=safe_user_id,
-                session_id=safe_session_id,
-                user_info=user_info,
-                agent_config=agent_config,
-                notepad_context=notepad_context
-            )
-            
             # Store model selection decision_id for feedback loop
+            # Note: run_agent() handles agent creation internally using registry
             model_selection_decision_id = model_config.get("decision_id")
             
             # Ensure enrichment_metadata exists and contains model_selection_decision_id
@@ -618,23 +603,8 @@ class ChatAgent:
                 context=model_selection_context,
             )
             
-            # Create agent using selected model config
-            agent_config = AgentConfig(
-                agent_type="chat",
-                provider=model_config.get("provider") or "google",
-                model_id=model_config.get("model_id") or "gemini-2.5-pro",
-                model_settings=AIModelConfig(**model_config.get("model_settings", {}))
-            )
-            
-            agent = create_agent(
-                user_id=safe_user_id,
-                session_id=safe_session_id,
-                user_info=user_info,
-                agent_config=agent_config,
-                notepad_context=notepad_context
-            )
-            
             # Store model selection decision_id for feedback loop
+            # Note: run_agent() handles agent creation internally using registry
             model_selection_decision_id = model_config.get("decision_id")
             
             # Ensure enrichment_metadata exists and contains model_selection_decision_id

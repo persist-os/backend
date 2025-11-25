@@ -42,10 +42,6 @@ class IntentAnalyzer:
                 user_id=user_id,
                 input=query,
                 agent_type="intent_analyzer",
-                provider="google",  # For reliable structured output
-                model_id="gemini-2.0-flash-exp",
-                temperature=0.3,  # Lower for consistent analysis
-                max_tokens=500,
                 output_schema=IntentAnalysisResponse
             )
             

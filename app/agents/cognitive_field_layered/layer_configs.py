@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Optional, Dict, Any, Type
 from pydantic import BaseModel
 
-from app.agents.agent_config import AgentConfig, AIModelConfig
+# AgentConfig and AIModelConfig no longer needed - registry is SSOT
 from app.agents.cognitive_field_layered.layer_models import (
     Layer1ResponseAI,
     Layer2ResponseAI,
@@ -30,7 +30,7 @@ class LayerConfig:
     description: str
     
     # LLM Configuration
-    agent_config: AgentConfig
+    agent_type: str
     
     # Quality Requirements
     min_input_requirements: Dict[str, Any]
@@ -51,20 +51,7 @@ LAYER_1_CORE_FIELD = LayerConfig(
     layer_number=1,
     description="Extract fundamental cognitive patterns with high consistency",
     
-    agent_config=AgentConfig(
-        agent_type="cognitive_field_minimal",
-        provider="azure",
-        model_id="llama-4-scout-17b-16e",  # Fast, powerful for structured output
-        output_schema=Layer1ResponseAI,  # CRITICAL: Tell LLM what structure to generate
-        model_settings=AIModelConfig(
-            temperature=0.2,            # LOW: Consistency over creativity
-            top_p=0.8,                  # Focused sampling
-            max_tokens=1500,            # Sufficient for 3-5 nodes + summary
-            frequency_penalty=0.0,      # Allow pattern repetition when needed
-            presence_penalty=0.0,       # Don't penalize core concepts
-            seed=42                     # Deterministic results
-        )
-    ),
+    agent_type="cognitive_field_minimal",
     
     min_input_requirements={
         "min_shards": 10,           # Need sufficient evidence
@@ -88,19 +75,7 @@ LAYER_2_SEMANTIC = LayerConfig(
     layer_number=2,
     description="Add interpretive depth and abstract reasoning",
     
-    agent_config=AgentConfig(
-        agent_type="cognitive_field_semantic",
-        provider="azure",
-        model_id="llama-4-scout-17b-16e",  # Powerful for deeper reasoning
-        output_schema=Layer2ResponseAI,  # CRITICAL: Tell LLM what structure to generate
-        model_settings=AIModelConfig(
-            temperature=0.5,            # BALANCED: Reasoning + creativity
-            top_p=0.9,                  # Diverse but quality sampling
-            max_tokens=2500,            # More space for interpretation
-            frequency_penalty=0.3,      # Reduce repetition
-            presence_penalty=0.2        # Encourage new perspectives
-        )
-    ),
+    agent_type="cognitive_field_semantic",
     
     min_input_requirements={
         "requires_layer_1": True,       # Builds on core field
@@ -124,20 +99,7 @@ LAYER_3_TRANSPARENCY = LayerConfig(
     layer_number=3,
     description="Build comprehensive audit trail and provenance",
     
-    agent_config=AgentConfig(
-        agent_type="cognitive_field_transparency",
-        provider="azure",
-        model_id="llama-4-scout-17b-16e",  # Fast, factual task
-        output_schema=Layer3ResponseAI,  # CRITICAL: Tell LLM what structure to generate
-        model_settings=AIModelConfig(
-            temperature=0.1,            # VERY LOW: Factual accuracy critical
-            top_p=0.7,                  # Conservative sampling
-            max_tokens=3000,            # Space for complete trace links
-            frequency_penalty=0.0,      # Facts should be consistent
-            presence_penalty=0.0,       # Focus on completeness
-            seed=42                     # Deterministic
-        )
-    ),
+    agent_type="cognitive_field_transparency",
     
     min_input_requirements={
         "requires_layer_1": True,
@@ -162,19 +124,7 @@ LAYER_4_CROSS_DOMAIN = LayerConfig(
     layer_number=4,
     description="Find novel connections and emergent patterns",
     
-    agent_config=AgentConfig(
-        agent_type="cognitive_field_cross_domain",
-        provider="azure",
-        model_id="llama-4-scout-17b-16e",  # Powerful for creative reasoning
-        output_schema=Layer4ResponseAI,  # CRITICAL: Tell LLM what structure to generate
-        model_settings=AIModelConfig(
-            temperature=0.8,            # HIGH: Creativity for novel insights
-            top_p=0.95,                 # Wide sampling for novelty
-            max_tokens=3000,            # Space for creative exploration
-            frequency_penalty=0.5,      # STRONG: Force novelty
-            presence_penalty=0.4        # Encourage new topics
-        )
-    ),
+    agent_type="cognitive_field_cross_domain",
     
     min_input_requirements={
         "requires_layer_1": True,
@@ -199,20 +149,7 @@ LAYER_5_PREFERENCES = LayerConfig(
     layer_number=5,
     description="Synthesize user preferences from interactions",
     
-    agent_config=AgentConfig(
-        agent_type="cognitive_field_preferences",
-        provider="azure",
-        model_id="llama-4-scout-17b-16e",  # Consistent for preference synthesis
-        output_schema=Layer5ResponseAI,  # CRITICAL: Tell LLM what structure to generate
-        model_settings=AIModelConfig(
-            temperature=0.3,            # LOW: Consistency over creativity
-            top_p=0.8,                  # Focused sampling
-            max_tokens=2000,            # Space for preference synthesis
-            frequency_penalty=0.0,      # Allow consistent patterns
-            presence_penalty=0.0,       # Focus on established preferences
-            seed=42                     # Deterministic results
-        )
-    ),
+    agent_type="cognitive_field_preferences",
     
     min_input_requirements={
         "requires_layer_1": True,

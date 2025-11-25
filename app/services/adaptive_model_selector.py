@@ -25,61 +25,13 @@ from convergence import (
 from convergence.storage.runtime_protocol import RuntimeStorageProtocol
 
 from app.convex_toolkit.api import chat_model_selection_convex
+from app.agents.agent_registry import AGENT_REGISTRY
 
 logger = logging.getLogger(__name__)
 
 
 # Default arms for chat model selection
-INITIAL_CHAT_MODEL_ARMS = [
-    {
-        "arm_id": "fast_cheap",
-        "name": "Fast & Cheap (Flash)",
-        "params": {
-            "provider": "google",
-            "model_id": "gemini-2.0-flash",
-            "temperature": 0.7,
-            "max_tokens": 2048,
-            "top_p": 0.95,
-        },
-        "description": "Fast and cost-effective model for quick responses",
-    },
-    {
-        "arm_id": "balanced_default",
-        "name": "Balanced Default (Pro)",
-        "params": {
-            "provider": "google",
-            "model_id": "gemini-2.5-pro",
-            "temperature": 0.7,
-            "max_tokens": 2048,
-            "top_p": 0.95,
-        },
-        "description": "Balanced model with good reasoning capabilities",
-    },
-    {
-        "arm_id": "powerful_complex",
-        "name": "Powerful Complex (GPT-4o)",
-        "params": {
-            "provider": "azure",
-            "model_id": "gpt-4o",
-            "temperature": 0.7,
-            "max_tokens": 2048,
-            "top_p": 0.95,
-        },
-        "description": "Powerful model for complex reasoning tasks",
-    },
-    {
-        "arm_id": "premium_advanced",
-        "name": "Premium Advanced (GPT-4.1-Mini)",
-        "params": {
-            "provider": "azure",
-            "model_id": "gpt-4.1-mini",
-            "temperature": 0.8,
-            "max_tokens": 4096,
-            "top_p": 0.95,
-        },
-        "description": "Premium model with advanced capabilities",
-    },
-]
+# Default arms are now fetched from AGENT_REGISTRY
 
 
 class ModelSelectionStorageAdapter(RuntimeStorageProtocol):
@@ -111,10 +63,32 @@ class ModelSelectionStorageAdapter(RuntimeStorageProtocol):
             )
             return {"success": True, "message": "Arms already initialized"}
         
-        # Use default arms directly (4 arms for chat)
+        # Use default arms from registry
         # These are the same for all users - no need for global table
         # Use the same arms as defined for system configuration
-        return await chat_model_selection_convex.initialize_arms(user_id, agent_type, INITIAL_CHAT_MODEL_ARMS)
+        
+        # Fetch variants from registry
+        agent_def = AGENT_REGISTRY.get(agent_type)
+        if not agent_def or not agent_def.variants:
+             logger.warning(f"[AdaptiveModelSelector] No variants found for agent {agent_type} in registry")
+             return {"success": False, "message": "No variants found"}
+             
+        initial_arms = []
+        for variant_id, variant in agent_def.variants.items():
+            initial_arms.append({
+                "arm_id": variant_id,
+                "name": variant.name,
+                "params": {
+                    "provider": variant.provider,
+                    "model_id": variant.model_id,
+                    "temperature": variant.model_settings.temperature if variant.model_settings else 0.7,
+                    "max_tokens": variant.model_settings.max_tokens if variant.model_settings else 2048,
+                    "top_p": variant.model_settings.top_p if variant.model_settings else 0.95,
+                },
+                "description": variant.description
+            })
+
+        return await chat_model_selection_convex.initialize_arms(user_id, agent_type, initial_arms)
     
     async def create_decision(
         self,
@@ -409,7 +383,37 @@ class AdaptiveModelSelector:
             # )
             
             # Get arms list for iteration
-            arms_list = INITIAL_CHAT_MODEL_ARMS
+            agent_def = AGENT_REGISTRY.get(agent_type)
+            arms_list = []
+            if agent_def and agent_def.variants:
+                for variant_id, variant in agent_def.variants.items():
+                    arms_list.append({
+                        "arm_id": variant_id,
+                        "name": variant.name,
+                        "params": {
+                            "provider": variant.provider,
+                            "model_id": variant.model_id,
+                            "temperature": variant.model_settings.temperature if variant.model_settings else 0.7,
+                            "max_tokens": variant.model_settings.max_tokens if variant.model_settings else 2048,
+                            "top_p": variant.model_settings.top_p if variant.model_settings else 0.95,
+                        },
+                        "description": variant.description
+                    })
+            
+            if not arms_list:
+                # Fallback if no variants defined
+                 arms_list = [{
+                    "arm_id": "default",
+                    "name": "Default",
+                    "params": {
+                        "provider": agent_def.default_provider if agent_def else "google",
+                        "model_id": agent_def.default_model if agent_def else "gemini-2.0-flash",
+                        "temperature": 0.7,
+                        "max_tokens": 2048,
+                        "top_p": 0.95
+                    },
+                    "description": "Default fallback"
+                 }]
             
             # Select arm using round-robin iteration
             selected_arm = self._get_next_arm_iterative(
@@ -493,7 +497,23 @@ class AdaptiveModelSelector:
             logger.warning(
                 f"[AdaptiveModelSelector] Falling back to first arm | user={user_id} | agent={agent_type}"
             )
-            fallback_arm = INITIAL_CHAT_MODEL_ARMS[0] if INITIAL_CHAT_MODEL_ARMS else None
+            
+            # Re-fetch arms list for fallback
+            agent_def = AGENT_REGISTRY.get(agent_type)
+            fallback_arm = None
+            if agent_def and agent_def.variants:
+                 first_variant_key = list(agent_def.variants.keys())[0]
+                 variant = agent_def.variants[first_variant_key]
+                 fallback_arm = {
+                    "arm_id": first_variant_key,
+                    "params": {
+                        "provider": variant.provider,
+                        "model_id": variant.model_id,
+                        "temperature": variant.model_settings.temperature if variant.model_settings else 0.7,
+                        "max_tokens": variant.model_settings.max_tokens if variant.model_settings else 2048,
+                        "top_p": variant.model_settings.top_p if variant.model_settings else 0.95,
+                    }
+                 }
             if fallback_arm:
                 return {
                     "provider": fallback_arm.get("params", {}).get("provider", "google"),
