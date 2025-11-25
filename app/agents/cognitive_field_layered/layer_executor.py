@@ -13,7 +13,7 @@ from typing import Dict, List, Any, Optional
 from dataclasses import dataclass
 
 from app.agents.agent_factory import run_agent
-from app.services.agent_output_parser import get_agent_output_parser
+from app.agents.agent_registry import get_agent_type_config
 
 from app.agents.cognitive_field_layered.layer_configs import ALL_LAYERS
 from app.agents.cognitive_field_layered.layer_models import (
@@ -169,19 +169,22 @@ class LayerExecutor:
             
             logger.debug(f"[LAYER{num}] Context: {len(context)} chars")
             
-            # Execute with unified run_agent() - ALL prompts from Convex
-            agent_config = layer_config.agent_config
-            model_settings = agent_config.model_settings
+            # Retrieve agent configuration from registry
+            agent_cfg = get_agent_type_config(layer_config.agent_type)
+            provider = agent_cfg.provider
+            model_id = agent_cfg.model_id
+            model_settings = agent_cfg.model_settings
+            output_schema = agent_cfg.output_schema
             
             result = await run_agent(
                 user_id=user_id,
                 input=context,
-                agent_type=agent_config.agent_type,
-                provider=agent_config.provider,
-                model_id=agent_config.model_id,
+                agent_type=layer_config.agent_type,
+                provider=provider,
+                model_id=model_id,
                 temperature=model_settings.temperature if model_settings else None,
                 max_tokens=model_settings.max_tokens if model_settings else None,
-                output_schema=agent_config.output_schema
+                output_schema=output_schema
             )
             
             # Validate result

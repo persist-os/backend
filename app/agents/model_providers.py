@@ -81,29 +81,25 @@ class ModelProviderProtocol(Protocol):
 # ============================================================================
 
 _PROVIDER_REGISTRY: Dict[str, Callable[[ProviderConfig], Any]] = {}
-_PROVIDER_DEFAULTS: Dict[str, str] = {}
+_PROVIDER_REGISTRY: Dict[str, Callable[[ProviderConfig], Any]] = {}
 
 
 def register_provider(
-    provider_name: str, 
-    default_model: Optional[str] = None
+    provider_name: str
 ):
     """
     Decorator to register a model provider factory function.
     
     Args:
         provider_name: Unique identifier for the provider (e.g., "google", "azure")
-        default_model: Default model ID to use if none specified
     
     Example:
-        @register_provider("google", default_model="gemini-2.5-flash-lite")
+        @register_provider("google")
         def create_google_model(config: ProviderConfig) -> Any:
             return Gemini(id=config.model_id, ...)
     """
     def decorator(factory_func: Callable[[ProviderConfig], Any]):
         _PROVIDER_REGISTRY[provider_name] = factory_func
-        if default_model:
-            _PROVIDER_DEFAULTS[provider_name] = default_model
         return factory_func
     return decorator
 
@@ -119,9 +115,7 @@ def get_provider(provider_name: str) -> Callable[[ProviderConfig], Any]:
     return _PROVIDER_REGISTRY[provider_name]
 
 
-def get_default_model(provider_name: str) -> Optional[str]:
-    """Get the default model ID for a provider."""
-    return _PROVIDER_DEFAULTS.get(provider_name)
+
 
 
 def list_providers() -> list[str]:
@@ -133,7 +127,7 @@ def list_providers() -> list[str]:
 # PROVIDER IMPLEMENTATIONS
 # ============================================================================
 
-@register_provider("google", default_model="gemini-2.0-flash")
+@register_provider("google")
 def create_google_model(config: ProviderConfig) -> Gemini:
     """Create a Google Gemini model instance."""
     return Gemini(
@@ -210,7 +204,7 @@ def _create_azure_foundry_model(
     )
 
 
-@register_provider("azure", default_model="gpt-4o")
+@register_provider("azure")
 def create_azure_model(config: ProviderConfig) -> AzureAIFoundry:
     """Create an Azure AI Foundry model instance.
     
@@ -229,7 +223,7 @@ def create_azure_model(config: ProviderConfig) -> AzureAIFoundry:
     )
 
 
-@register_provider("grok", default_model="grok-4-fast-reasoning")
+@register_provider("grok")
 def create_grok_model(config: ProviderConfig) -> AzureAIFoundry:
     """Create a Grok model instance via Azure AI Foundry."""
     from app.config import AZURE_API_KEY, AZURE_ENDPOINT
@@ -243,7 +237,7 @@ def create_grok_model(config: ProviderConfig) -> AzureAIFoundry:
     )
 
 
-@register_provider("gpt41nano", default_model="gpt-4.1-nano")
+@register_provider("gpt41nano")
 def create_gpt41nano_model(config: ProviderConfig) -> AzureAIFoundry:
     """Create a GPT-4.1-Nano model instance via Azure AI Foundry."""
     from app.config import AZURE_API_KEY, AZURE_ENDPOINT
@@ -257,7 +251,7 @@ def create_gpt41nano_model(config: ProviderConfig) -> AzureAIFoundry:
     )
 
 
-@register_provider("gpt41mini", default_model="gpt-4.1-mini")
+@register_provider("gpt41mini")
 def create_gpt41mini_model(config: ProviderConfig) -> AzureAIFoundry:
     """Create a GPT-4.1-Mini model instance via Azure AI Foundry."""
     from app.config import AZURE_API_KEY, AZURE_ENDPOINT
@@ -271,7 +265,7 @@ def create_gpt41mini_model(config: ProviderConfig) -> AzureAIFoundry:
     )
 
 
-@register_provider("phi4", default_model="phi-4")
+@register_provider("phi4")
 def create_phi4_model(config: ProviderConfig) -> AzureAIFoundry:
     """Create a Phi-4 model instance via Azure AI Foundry."""
     from app.config import AZURE_API_KEY, AZURE_ENDPOINT, PHI4_DEPLOYMENT
@@ -285,7 +279,7 @@ def create_phi4_model(config: ProviderConfig) -> AzureAIFoundry:
     )
 
 
-@register_provider("llama4scout", default_model="llama-4-scout-17b-16e")
+@register_provider("llama4scout")
 def create_llama4scout_model(config: ProviderConfig) -> AzureAIFoundry:
     """Create a Llama-4-Scout 17B 16E model instance via Azure AI Foundry."""
     from app.config import AZURE_API_KEY, AZURE_ENDPOINT
@@ -299,7 +293,7 @@ def create_llama4scout_model(config: ProviderConfig) -> AzureAIFoundry:
     )
 
 
-@register_provider("aws", default_model="anthropic.claude-3-5-sonnet-20240620-v1:0")
+@register_provider("aws")
 def create_aws_claude_model(config: ProviderConfig) -> AWSClaude:
     """Create an AWS Bedrock Claude model instance."""
     aws_access_key = config.aws_access_key or os.getenv("AWS_ACCESS_KEY")

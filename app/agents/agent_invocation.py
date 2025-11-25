@@ -17,7 +17,7 @@ from app.models.agent_invocation_models import AgentInvocationConfig, AgentInvoc
 from app.agents.shared.run_event_logger import run_agent_with_events
 
 if TYPE_CHECKING:
-    from app.agents.agent_config import AgentConfig
+    from app.agents.agent_registry import AgentType
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +30,7 @@ class AgentInvocation:
         *,
         agent: Agent,
         invocation_config: AgentInvocationConfig,
-        agent_config: 'AgentConfig',  # Import from agent_config
+        agent_config: 'AgentType',  # Import from agent_registry
     ) -> None:
         self._agent = agent
         self._invocation_config = invocation_config
@@ -73,7 +73,7 @@ class AgentInvocation:
             # 🔥 BRUTAL: Log usage ONCE with idempotency check
             await log_agent_usage(
                 user_id=self._invocation_config.user_id,
-                agent_type=self._agent_config.agent_type,
+                agent_type=self._agent_config.name,
                 metrics=metrics,
                 provider=provider,
                 model_id=model_id,
@@ -81,7 +81,7 @@ class AgentInvocation:
                 project_id=self._invocation_config.project_id,
                 run_id=run_id,  # 🔥 CRITICAL: Pass run_id for idempotency
             )
-            logger.debug(f"[AgentInvocation] ✅ Usage tracked: {self._agent_config.agent_type} (run_id={run_id})")
+            logger.debug(f"[AgentInvocation] ✅ Usage tracked: {self._agent_config.name} (run_id={run_id})")
         except Exception as e:
             # Non-blocking: Don't fail agent execution if logging fails
             logger.warning(f"[AgentInvocation] Usage tracking failed: {e}", exc_info=True)
@@ -112,9 +112,9 @@ class AgentInvocation:
         
         result = await compose_prompt_from_blocks(
             invocation_config=self._invocation_config,
-            agent_type=self._agent_config.agent_type,
+            agent_type=self._agent_config.name,
             user_input=input,
-            provider=self._agent_config.provider  # For Azure jailbreak filter protection
+            provider=self._agent_config.default_provider  # For Azure jailbreak filter protection
         )
         
         enriched_input = input
@@ -124,7 +124,7 @@ class AgentInvocation:
             self._prompt_blocks_used = blocks_used
             logger.info(f"[AgentInvocation] Composed prompt: {len(composed_prompt)} chars from {len(blocks_used)} blocks")
         else:
-            logger.warning(f"[AgentInvocation] No prompt blocks found for agent '{self._agent_config.agent_type}'")
+            logger.warning(f"[AgentInvocation] No prompt blocks found for agent '{self._agent_config.name}'")
         
         # Step 1: Context Enrichment (ALWAYS include A2A notes, even if no profile)
         # A2A notes are critical for agent coordination - always fetch them
@@ -171,7 +171,7 @@ class AgentInvocation:
             )
             
             # 🔥 BRUTAL SINGLE-TRACKING: Track usage ONCE after LLM completes (non-chat only)
-            if self._agent_config.agent_type != "chat":
+            if self._agent_config.name != "chat":
                 await self._track_usage_once(run_output)
             
             # Extract tool call information from run_output for tracking
@@ -199,7 +199,7 @@ class AgentInvocation:
             )
             
             # 🔥 BRUTAL SINGLE-TRACKING: Track usage ONCE after LLM completes (non-chat only)
-            if self._agent_config.agent_type != "chat":
+            if self._agent_config.name != "chat":
                 await self._track_usage_once(run_output)
         
         # Step 3: Execute Post Actions
@@ -277,7 +277,7 @@ class AgentInvocation:
             
             # 🔥 BRUTAL SINGLE-TRACKING: Track usage ONCE after streaming completes (non-chat only)
             # Uses run_id for idempotency - prevents duplicates from retries or recursive calls
-            if final_run_output and self._agent_config.agent_type != "chat":
+            if final_run_output and self._agent_config.name != "chat":
                 await self._track_usage_once(final_run_output)
             
             # Track prompt blocks for learning (if used)
@@ -323,7 +323,7 @@ class AgentInvocation:
         return {
             k: v
             for k, v in {
-                "agentType": self._agent_config.agent_type,
+                "agentType": self._agent_config.name,
                 "userId": self._invocation_config.user_id,
                 "sessionId": self._invocation_config.session_id,
                 "agentId": getattr(self._agent, "id", None),
@@ -344,7 +344,7 @@ class AgentInvocation:
         
         logger.info(
             f"[AgentInvocation] 🔍 Minimal context enrichment (A2A notes only) - "
-            f"agent_type={self._agent_config.agent_type}, project={project_id}, conversation={conversation_id}"
+            f"agent_type={self._agent_config.name}, project={project_id}, conversation={conversation_id}"
         )
         
         # Fetch ONLY A2A notes (10 most recent) - critical for agent coordination
@@ -382,7 +382,7 @@ class AgentInvocation:
         
         logger.info(
             f"[AgentInvocation] 🔍 Full context enrichment - "
-            f"agent_type={self._agent_config.agent_type}, project={project_id}, conversation={conversation_id} | "
+            f"agent_type={self._agent_config.name}, project={project_id}, conversation={conversation_id} | "
             f"include_user_info={profile.include_user_info}, include_shards={profile.include_shards}, "
             f"include_project_items={profile.include_project_items}, include_a2a_notes=True"
         )
@@ -453,7 +453,7 @@ class AgentInvocation:
             "user_id": self._invocation_config.user_id,
             "session_id": self._invocation_config.session_id,
             "conversation_id": self._invocation_config.session_id,  # Alias for consistency (post-actions expect this)
-            "agent_type": self._agent_config.agent_type,
+            "agent_type": self._agent_config.name,
             # Chat-specific fields from invocation_config
             "project_id": self._invocation_config.project_id,
             "widget_id": self._invocation_config.widget_id,

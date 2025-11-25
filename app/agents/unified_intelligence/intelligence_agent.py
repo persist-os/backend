@@ -25,6 +25,7 @@ from dataclasses import dataclass
 
 from app.agents.agent_factory import run_agent
 from app.models.agent_invocation_models import ContextProfile
+from app.agents.agent_registry import get_agent_type_config
 from app.agents.unified_intelligence.intelligence_configs import INTELLIGENCE_CONFIGS, get_intelligence_config
 from app.services.agent_output_parser import get_agent_output_parser
 
@@ -61,9 +62,9 @@ class IntelligenceAgent:
         user_id: str,
         content: str,
         entity_type: str,
-        provider: str = "google",  # Use Gemini for better JSON handling
-        model_id: Optional[str] = "gemini-2.0-flash-exp",
-        model_settings: Optional[Dict[str, Any]] = None,
+        provider: Optional[str] = None,
+        model_id: Optional[str] = None,
+        model_settings: Optional[Dict[str, Any]] = None,  # Optional overrides
         **kwargs
     ) -> IntelligenceResult:
         """
@@ -134,6 +135,18 @@ class IntelligenceAgent:
             )
             
             # Execute with unified run_agent() - ALL prompts from Convex
+            # Resolve defaults from registry if not provided
+            if provider is None:
+                agent_cfg = get_agent_type_config(entity_type)
+                provider = agent_cfg.provider
+                model_id = model_id or agent_cfg.model_id
+                # Use provided model_settings or fallback to registry settings
+                if model_settings is None:
+                    model_settings = agent_cfg.model_settings
+            # Prepare model settings for run_agent
+            temperature = model_settings.temperature if model_settings else None
+            max_tokens = model_settings.max_tokens if model_settings else None
+
             result = await run_agent(
                 user_id=user_id,
                 input=content,

@@ -1,38 +1,24 @@
 """
 Agent Factory - Multi-provider agent creation with clean abstractions.
 
-This factory uses a registry pattern to support multiple AI providers.
-Adding new providers is as simple as registering them in model_providers.py.
+**Registry Singularity (PT:5, L:VI):** This factory uses AgentType directly from
+agent_registry.py (SSOT). NO AgentConfig translation layer - Registry → Builder (1 layer).
 
-Usage Examples:
+**Why:** Eliminated AgentConfig to achieve true SSOT. User changes agent config by
+editing ONLY agent_registry.py. No need to understand multiple files.
 
-    # Google (default)
+**Usage:**
     agent = create_agent(user_id="user123", agent_type="chat")
-    
-    # Azure with enum (backward compatible)
-    config = AgentConfig(
-        agent_type="chat",
-        provider=ModelProvider.AZURE,
-        model_id="gpt-4o"
-    )
-    agent = create_agent(user_id="user123", agent_config=config)
-    
-    # Azure with string (new style)
-    config = AgentConfig(
-        agent_type="chat",
-        provider="azure",
-        model_id="gpt-4o"
-    )
-    agent = create_agent(user_id="user123", agent_config=config)
+    # All config comes from agent_registry.py (SSOT)
 
-See model_providers.py for available providers and defaults.
+See agent_registry.py for all agent configurations (PT:5).
 """
 from typing import Optional, Union, Dict, Any, AsyncGenerator, List
 from pydantic import BaseModel
 import logging
 
 from agno.agent import Agent
-from app.agents.agent_config import ModelProvider, AgentConfig
+from app.agents.agent_registry import ModelProvider, AgentType
 from app.agents.agent_invocation import AgentInvocation
 from app.agents.agent_utils import (
     build_agent_context,
@@ -43,6 +29,7 @@ from app.agents.agent_builder import build_agent_kwargs
 from app.models.agent_invocation_models import AgentInvocationConfig, AgentInvocationResult, ContextProfile
 from app.agents.model_providers import ProviderConfig
 from app.utility.async_resource_manager import get_shutdown_manager
+from app.agents.agent_registry import get_agent_type_config
 
 logger = logging.getLogger(__name__)
 
@@ -62,21 +49,32 @@ def get_provider_credentials(
         ProviderConfig with credentials and model parameters populated.
     """
     normalized_name = provider_name.value if isinstance(provider_name, ModelProvider) else provider_name
-    temp_config = AgentConfig(agent_type="credential_probe", provider=normalized_name, model_id=model_id)
+    # Use registry config for credential_probe (minimal config)
+    probe_config = get_agent_type_config("credential_probe")
+    if not probe_config:
+        # Fallback minimal config
+        from app.agents.agent_registry import AgentType
+        probe_config = AgentType(
+            name="credential_probe",
+            prompt_files=[],
+            platform_prompts=[],
+            default_provider=normalized_name,
+            default_model=model_id or "gemini-2.0-flash"
+        )
     
     return build_provider_config(
-        provider=temp_config.provider,
-        model_id=temp_config.model_id,
-        model_settings=temp_config.model_settings,
-        api_key=temp_config.api_key,
-        endpoint=temp_config.endpoint,
-        api_version=temp_config.api_version,
-        deployment=temp_config.deployment,
-        project_id=temp_config.project_id,
-        location=temp_config.location,
-        aws_access_key=temp_config.aws_access_key,
-        aws_secret_key=temp_config.aws_secret_key,
-        aws_region=temp_config.aws_region,
+        provider=normalized_name,
+        model_id=model_id or probe_config.default_model,
+        model_settings=probe_config.model_settings,
+        api_key=None,  # Runtime override, not from registry
+        endpoint=None,
+        api_version=None,
+        deployment=None,
+        project_id=None,
+        location=None,
+        aws_access_key=None,
+        aws_secret_key=None,
+        aws_region=None,
     )
 
 
@@ -85,10 +83,20 @@ def create_agent(
     session_id: Optional[str] = None,
     user_info: Optional[Union[str, Dict[str, Any]]] = None,
     agent_type: Optional[str] = None,
-    agent_config: Optional[AgentConfig] = None,
+    agent_config: Optional[AgentType] = None,
     notepad_context: Optional[Dict[str, Any]] = None,
     response_model: Optional[BaseModel] = None,
     additional_context: Optional[Dict[str, Any]] = None,
+    # Runtime overrides (from env, not registry)
+    api_key: Optional[str] = None,
+    endpoint: Optional[str] = None,
+    api_version: Optional[str] = None,
+    deployment: Optional[str] = None,
+    project_id: Optional[str] = None,
+    location: Optional[str] = None,
+    aws_access_key: Optional[str] = None,
+    aws_secret_key: Optional[str] = None,
+    aws_region: Optional[str] = None,
     **kwargs
 ) -> Agent:
     """
@@ -99,30 +107,45 @@ def create_agent(
         session_id: Optional session identifier
         user_info: Optional user metadata (dict or JSON string)
         agent_type: Agent type for prompt loading (e.g., "chat", "conversation_title")
-        agent_config: Full configuration (takes precedence over agent_type)
+        agent_config: AgentType from registry (takes precedence over agent_type)
         notepad_context: Current notepad content and title for context
         response_model: Optional Pydantic model for structured output
         additional_context: Additional context to include in dependencies
+        api_key, endpoint, deployment, etc.: Runtime provider overrides (from env, not registry)
         **kwargs: Additional parameters passed to Agent constructor
     
     Returns:
         Configured Agno Agent instance
     """
-    # Create config from agent_type if not provided
+    # Get registry config from agent_type if not provided
     if agent_config is None:
-        agent_config = AgentConfig(
-            agent_type=agent_type or "chat",
-            additional_context=additional_context
-        )
+        registry_config = get_agent_type_config(agent_type or "chat")
+        if not registry_config:
+            # Fallback to chat if unknown type, but log warning
+            logger.warning(f"[AgentFactory] Unknown agent type '{agent_type}', falling back to 'chat'")
+            registry_config = get_agent_type_config("chat")
+    else:
+        registry_config = agent_config
+    
+    # Merge additional_context if provided
+    if additional_context:
+        if registry_config.additional_context:
+            merged_context = {**registry_config.additional_context, **additional_context}
+        else:
+            merged_context = additional_context
+    else:
+        merged_context = registry_config.additional_context
     
     # MANDATORY: Force add_datetime_to_context=True for ALL agents (no exceptions)
-    agent_config.add_datetime_to_context = True
+    # Create a copy to avoid mutating registry
+    from dataclasses import replace
+    registry_config = replace(registry_config, add_datetime_to_context=True)
+    if merged_context:
+        registry_config = replace(registry_config, additional_context=merged_context)
     
     # ALL PROMPTS NOW COME FROM CONVEX - NO .TXT FILE LOADING
     # Prompts are composed dynamically in AgentInvocation via Universal Prompt System
-    merged_context = {**(agent_config.additional_context or {}), **(additional_context or {})}
-    
-    logger.info(f"[AgentFactory] Creating agent '{agent_config.agent_type}' - prompts loaded from Convex")
+    logger.info(f"[AgentFactory] Creating agent '{registry_config.name}' - prompts loaded from Convex")
     
     # Build agent dependencies
     dependencies = build_agent_context(
@@ -134,25 +157,26 @@ def create_agent(
     )
     
     # Create model using provider registry
+    # Runtime overrides (api_key, endpoint, etc.) come from kwargs/env, not registry
     provider_config = build_provider_config(
-        provider=agent_config.provider,
-        model_id=agent_config.model_id,
-        model_settings=agent_config.model_settings,
-        api_key=agent_config.api_key,
-        endpoint=agent_config.endpoint,
-        api_version=agent_config.api_version,
-        deployment=agent_config.deployment,
-        project_id=agent_config.project_id,
-        location=agent_config.location,
-        aws_access_key=agent_config.aws_access_key,
-        aws_secret_key=agent_config.aws_secret_key,
-        aws_region=agent_config.aws_region,
+        provider=registry_config.default_provider,
+        model_id=registry_config.default_model,
+        model_settings=registry_config.model_settings,
+        api_key=api_key,
+        endpoint=endpoint,
+        api_version=api_version,
+        deployment=deployment,
+        project_id=project_id,
+        location=location,
+        aws_access_key=aws_access_key,
+        aws_secret_key=aws_secret_key,
+        aws_region=aws_region,
     )
-    model = create_model_from_provider_config(agent_config.provider, provider_config)
+    model = create_model_from_provider_config(registry_config.default_provider, provider_config)
     
     # Build agent kwargs (NO prompts - all from Convex)
     agent_kwargs = build_agent_kwargs(
-        agent_config=agent_config,
+        agent_config=registry_config,
         model=model,
         user_id=user_id,
         session_id=session_id,
@@ -161,11 +185,11 @@ def create_agent(
     )
     
     logger.info(f"[AGENT_FACTORY] Creating agent with:")
-    logger.info(f"  - Agent Type: {agent_config.agent_type}")
-    logger.info(f"  - Provider: {agent_config.provider}")
-    logger.info(f"  - Model ID: {agent_config.model_id}")
-    logger.info(f"  - Output Schema: {agent_config.output_schema.__name__ if agent_config.output_schema else 'None'}")
-    logger.info(f"  - Add DateTime to Context: {agent_config.add_datetime_to_context} (MANDATORY)")
+    logger.info(f"  - Agent Type: {registry_config.name}")
+    logger.info(f"  - Provider: {registry_config.default_provider}")
+    logger.info(f"  - Model ID: {registry_config.default_model}")
+    logger.info(f"  - Output Schema: {registry_config.output_schema.__name__ if registry_config.output_schema else 'None'}")
+    logger.info(f"  - Add DateTime to Context: {registry_config.add_datetime_to_context} (MANDATORY)")
     logger.info(f"  - Prompts: Loaded from Convex via Universal Prompt System")
     
     # Create agent
@@ -177,73 +201,7 @@ def create_agent(
     return agent
 
 
-def _get_fallback_config(provider: str, model_id: Optional[str]) -> Optional[Dict[str, str]]:
-    """
-    Get fallback provider and model config.
-    
-    DEPRECATED: Use _get_fallback_chain() instead for multi-level fallback.
-    
-    Rules:
-    - If Gemini model fails → fallback to Azure Llama
-    - If Llama model fails → fallback to Google Gemini 2.0 Flash
-    
-    Returns:
-        Dict with "provider" and "model_id" keys, or None if no fallback
-    """
-    model_id_lower = (model_id or "").lower()
-    
-    # If using Gemini → fallback to Azure Llama
-    if "gemini" in model_id_lower or provider.lower() == "google":
-        return {
-            "provider": "azure",
-            "model_id": "llama-4-scout-17b-16e"
-        }
-    
-    # If using Llama → fallback to Google Gemini
-    if "llama" in model_id_lower:
-        return {
-            "provider": "google",
-            "model_id": "gemini-2.0-flash"
-        }
-    
-    # No fallback for other models
-    return None
 
-
-def _get_fallback_chain(provider: str) -> List[Dict[str, str]]:
-    """
-    Get multi-level fallback chain for a provider.
-    
-    Returns ordered list of fallback provider/model configs to try.
-    Empty list if no fallbacks available.
-    
-    Args:
-        provider: Primary provider name (google, azure, grok, aws)
-        
-    Returns:
-        List of fallback configs, each with "provider" and "model_id" keys
-    """
-    FALLBACK_CHAINS = {
-        "google": [
-            {"provider": "azure", "model_id": "llama-4-scout-17b-16e"},
-            {"provider": "grok", "model_id": "grok-4-fast-reasoning"},
-            {"provider": "azure", "model_id": "gpt-4o"}
-        ],
-        "azure": [
-            {"provider": "google", "model_id": "gemini-2.0-flash"},
-            {"provider": "grok", "model_id": "grok-4-fast-reasoning"}
-        ],
-        "grok": [
-            {"provider": "azure", "model_id": "gpt-4o"},
-            {"provider": "google", "model_id": "gemini-2.0-flash"}
-        ],
-        "aws": [
-            {"provider": "azure", "model_id": "gpt-4o"},
-            {"provider": "google", "model_id": "gemini-2.0-flash"}
-        ]
-    }
-    
-    return FALLBACK_CHAINS.get(provider.lower(), [])
 
 
 async def run_agent(
@@ -363,23 +321,47 @@ async def run_agent(
     Returns:
         AgentInvocationResult (non-streaming) or AsyncGenerator[str, None] (streaming)
     """
-    from app.agents.agent_config import AgentConfig, AIModelConfig
-    # Build agent config 
-    agent_config = AgentConfig(
-        agent_type=agent_type,
-        provider=provider or "google",
-        model_id=model_id,
-        output_schema=output_schema,
-        tools=tools,  # Pass tools for orchestrator agents
-        tool_choice="auto" if tools else "none",  # Enable tool calling if tools provided
-        model_settings=AIModelConfig(
-            temperature=temperature,
-            max_tokens=max_tokens
-        ) if (temperature is not None or max_tokens is not None) else None
-    )
+    from app.agents.agent_registry import AIModelConfig
+    from dataclasses import replace
     
-    # MANDATORY: Force add_datetime_to_context=True for ALL agents (no exceptions)
-    agent_config.add_datetime_to_context = True
+    # Get registry config
+    registry_config = get_agent_type_config(agent_type)
+    if not registry_config:
+        raise ValueError(f"Unknown agent type: {agent_type}")
+
+    # Apply overrides to registry config (create copy to avoid mutating registry)
+    # Provider/model overrides
+    effective_provider = provider or registry_config.default_provider
+    effective_model_id = model_id or registry_config.default_model
+    
+    # Model settings overrides
+    model_settings = registry_config.model_settings
+    if temperature is not None or max_tokens is not None:
+        base_settings = model_settings or AIModelConfig()
+        # Create new settings with overrides
+        model_settings = AIModelConfig(
+            temperature=temperature if temperature is not None else base_settings.temperature,
+            max_tokens=max_tokens if max_tokens is not None else base_settings.max_tokens,
+            top_p=base_settings.top_p,
+            top_k=base_settings.top_k,
+            frequency_penalty=base_settings.frequency_penalty,
+            presence_penalty=base_settings.presence_penalty,
+            stop=base_settings.stop,
+            stop_sequences=base_settings.stop_sequences,
+            seed=base_settings.seed,
+        )
+    
+    # Create updated config with overrides
+    updated_config = replace(
+        registry_config,
+        default_provider=effective_provider,
+        default_model=effective_model_id,
+        model_settings=model_settings,
+        output_schema=output_schema or registry_config.output_schema,
+        tools=tools or registry_config.tools,
+        tool_choice="auto" if tools else registry_config.tool_choice,
+        add_datetime_to_context=True  # MANDATORY
+    )
     
     # Build invocation config (Universal Prompt System always enabled)
     # Extract telemetry_context from kwargs if provided
@@ -405,7 +387,7 @@ async def run_agent(
         user_id=user_id,
         session_id=session_id,
         user_info=user_info,
-        agent_config=agent_config,  # Tools now passed via agent_config
+        agent_config=updated_config,  # Use AgentType directly
         notepad_context=notepad_context,
         project_id=project_id,  # Explicitly pass for telemetry
         widget_id=widget_id,    # Explicitly pass for telemetry
@@ -416,7 +398,7 @@ async def run_agent(
     invocation = AgentInvocation(
         agent=agent,
         invocation_config=invocation_config,
-        agent_config=agent_config
+        agent_config=updated_config  # Use AgentType directly
     )
     
     # Attempt primary provider with fallback logic
@@ -444,16 +426,16 @@ async def run_agent(
         if shutdown_manager._is_shutting_down:
             logger.warning(
                 f"[AgentFactory] System is shutting down, skipping fallback chain for "
-                f"{agent_config.provider}/{agent_config.model_id}"
+                f"{agent_config.default_provider}/{agent_config.default_model}"
             )
             raise primary_error
         
-        # Get multi-level fallback chain for provider
-        fallback_chain = _get_fallback_chain(agent_config.provider)
+        # Get multi-level fallback chain from registry
+        fallback_chain = registry_config.fallback_chain
         last_error = primary_error
         
         logger.warning(
-            f"[AgentFactory] Primary model failed ({agent_config.provider}/{agent_config.model_id}), "
+            f"[AgentFactory] Primary model failed ({effective_provider}/{effective_model_id}), "
             f"attempting fallback chain with {len(fallback_chain)} providers - {str(primary_error)}"
         )
         
@@ -475,16 +457,12 @@ async def run_agent(
                     f"{fallback_provider}/{fallback_model_id}"
                 )
                 
-                # Create fallback agent config with different provider/model
-                fallback_agent_config = AgentConfig(
-                    agent_type=agent_type,
-                    provider=fallback_provider,
-                    model_id=fallback_model_id,
-                    output_schema=output_schema,
-                    tools=tools,
-                    tool_choice="auto" if tools else "none",
-                    add_datetime_to_context=True,
-                    model_settings=agent_config.model_settings
+                # Create fallback config with different provider/model
+                fallback_updated_config = replace(
+                    updated_config,
+                    default_provider=fallback_provider,
+                    default_model=fallback_model_id,
+                    tool_choice="auto" if tools else "none"
                 )
                 
                 # Create fallback agent
@@ -492,7 +470,7 @@ async def run_agent(
                     user_id=user_id,
                     session_id=session_id,
                     user_info=user_info,
-                    agent_config=fallback_agent_config,
+                    agent_config=fallback_updated_config,
                     notepad_context=notepad_context,
                     project_id=project_id,
                     widget_id=widget_id,
@@ -503,7 +481,7 @@ async def run_agent(
                 fallback_invocation = AgentInvocation(
                     agent=fallback_agent,
                     invocation_config=invocation_config,
-                    agent_config=fallback_agent_config
+                    agent_config=fallback_updated_config
                 )
                 result = await fallback_invocation.execute(input=input, stream=stream)
                 
@@ -535,7 +513,7 @@ async def run_agent(
         
         # All fallbacks exhausted - log error and raise last error
         logger.error(
-            f"[AgentFactory] ❌ All fallback providers exhausted for {agent_config.provider}/{agent_config.model_id}. "
+            f"[AgentFactory] ❌ All fallback providers exhausted for {effective_provider}/{effective_model_id}. "
             f"Tried {len(fallback_chain)} fallbacks. Last error: {str(last_error)}"
         )
         raise last_error

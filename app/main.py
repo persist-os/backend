@@ -303,15 +303,34 @@ async def lifespan(app: FastAPI):
     
     # === ADAPTIVE MODEL SELECTOR INITIALIZATION ===
     try:
-        from app.services.adaptive_model_selector import (
-            adaptive_model_selector,
-            INITIAL_CHAT_MODEL_ARMS,
-        )
-        await asyncio.wait_for(
-            adaptive_model_selector.configure_system("chat", INITIAL_CHAT_MODEL_ARMS),
-            timeout=20.0
-        )
-        logger.info("[STARTUP] ✅ Configured Adaptive Model Selector for agent_type='chat'")
+        from app.services.adaptive_model_selector import adaptive_model_selector
+        from app.agents.agent_registry import AGENT_REGISTRY
+        
+        # Get initial arms from registry (replaces INITIAL_CHAT_MODEL_ARMS)
+        agent_def = AGENT_REGISTRY.get("chat")
+        if agent_def and agent_def.variants:
+            initial_arms = []
+            for variant_id, variant in agent_def.variants.items():
+                initial_arms.append({
+                    "arm_id": variant_id,
+                    "name": variant.name,
+                    "params": {
+                        "provider": variant.provider,
+                        "model_id": variant.model_id,
+                        "temperature": variant.model_settings.temperature if variant.model_settings else 0.7,
+                        "max_tokens": variant.model_settings.max_tokens if variant.model_settings else 2048,
+                        "top_p": variant.model_settings.top_p if variant.model_settings else 0.95,
+                    },
+                    "description": variant.description
+                })
+            
+            await asyncio.wait_for(
+                adaptive_model_selector.configure_system("chat", initial_arms),
+                timeout=20.0
+            )
+            logger.info("[STARTUP] ✅ Configured Adaptive Model Selector for agent_type='chat'")
+        else:
+            logger.warning("[STARTUP] ⚠️ No variants found for 'chat' agent in registry, skipping Adaptive Model Selector configuration")
     except asyncio.TimeoutError:
         logger.error("[STARTUP] ❌ Timeout configuring Adaptive Model Selector (20s timeout exceeded)")
         # Continue startup even if model selector fails (graceful degradation)
