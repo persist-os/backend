@@ -56,6 +56,11 @@ def get_auth_url(redirect_uri: str = None, user_id: str = None, return_url: str 
     """
     Generates the authorization URL for Gmail API.
     
+    CRITICAL: Does NOT use `include_granted_scopes='true'` to prevent scope merging.
+    Google OAuth will merge ALL previously granted scopes for this OAuth client if
+    `include_granted_scopes` is enabled, causing scope mismatches when only Gmail
+    scopes are requested but YouTube scopes were previously granted.
+    
     Args:
         redirect_uri: Optional custom redirect URI to use
         user_id: Optional user ID to encode in state parameter for CSRF protection
@@ -81,7 +86,6 @@ def get_auth_url(redirect_uri: str = None, user_id: str = None, return_url: str 
     
     auth_url, state_returned = flow.authorization_url(
         access_type='offline',
-        include_granted_scopes='true',
         prompt='consent',
         state=state
     )

@@ -80,8 +80,28 @@ async def gmail_oauth_callback(
             logger.info(f"Using redirect_uri from request for token exchange: {redirect_uri}")
             flow.redirect_uri = redirect_uri
             
-        # Use the flow's redirect_uri which is already set
-        flow.fetch_token(code=code)
+        # Exchange code for tokens with scope mismatch error handling
+        # CRITICAL: Google OAuth rejects token exchange if scopes in authorization URL
+        # don't match scopes in token exchange. This can happen if:
+        # 1. include_granted_scopes was used (now removed)
+        # 2. User previously granted different scopes
+        # 3. OAuth client configuration changed
+        try:
+            flow.fetch_token(code=code)
+        except Exception as token_error:
+            error_str = str(token_error)
+            # Check for scope mismatch error from oauthlib
+            if "Scope has changed" in error_str or "scope" in error_str.lower():
+                logger.error(f"Scope mismatch error for user_id={user_id}: {error_str}")
+                logger.error(f"Expected scopes: {GMAIL_SCOPES}")
+                logger.error(f"Error details: {token_error}")
+                return {
+                    "success": False,
+                    "error": "OAuth scope mismatch detected. Please disconnect and reconnect your Gmail account. If the issue persists, contact support."
+                }
+            # Re-raise other errors
+            raise
+        
         credentials = flow.credentials
         logger.info("Successfully exchanged code for tokens for user_id=%s", user_id)
         # 2. Validate required scopes
