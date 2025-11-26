@@ -75,8 +75,17 @@ def extract_content_from_runoutput(result: Any, fallback_content: Optional[str] 
             except (ImportError, AttributeError):
                 pass  # ChatResponse not available or not a ChatResponse
             
-            # If content is already a string, return it
+            # If content is already a string, check if it's JSON
             if isinstance(result.content, str):
+                # CRITICAL: Check if string is JSON and extract content field
+                if result.content.strip().startswith('{'):
+                    try:
+                        content_dict = json.loads(result.content)
+                        if isinstance(content_dict, dict) and 'content' in content_dict:
+                            # This is a structured output JSON - extract just the content
+                            return str(content_dict['content'])
+                    except (json.JSONDecodeError, ValueError, TypeError):
+                        pass  # Not valid JSON, return as-is
                 return result.content
             
             # If content is a dict, try to extract meaningful text
@@ -139,8 +148,17 @@ def extract_content_from_runoutput(result: Any, fallback_content: Optional[str] 
         except (ImportError, AttributeError):
             pass  # ChatResponse not available or not a ChatResponse
         
-        # If result is directly a string
+        # If result is directly a string, check if it's JSON
         if isinstance(result, str):
+            # CRITICAL: Check if string is JSON and extract content field
+            if result.strip().startswith('{'):
+                try:
+                    content_dict = json.loads(result)
+                    if isinstance(content_dict, dict) and 'content' in content_dict:
+                        # This is a structured output JSON - extract just the content
+                        return str(content_dict['content'])
+                except (json.JSONDecodeError, ValueError, TypeError):
+                    pass  # Not valid JSON, return as-is
             return result
         
         # If result is a dict

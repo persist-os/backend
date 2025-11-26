@@ -743,6 +743,20 @@ class ChatAgent:
                     fallback_content="I'm here to help! What would you like to discuss?"
                 )
             
+            # CRITICAL FIX: Ensure response_content is always plain text, never JSON
+            # Filter out JSON objects that might have been returned from fallback extraction
+            if isinstance(response_content, str) and response_content.strip().startswith('{'):
+                try:
+                    # Try to parse as JSON - if it matches ChatResponse structure, extract content field
+                    content_dict = json.loads(response_content)
+                    if isinstance(content_dict, dict) and 'content' in content_dict:
+                        # This is a structured output JSON - extract just the content
+                        response_content = content_dict['content']
+                        logger.info(f"[ChatAgent:Stream] ✅ Extracted content from JSON string fallback")
+                except (json.JSONDecodeError, ValueError, TypeError):
+                    # Not valid JSON or doesn't match structure - use as-is
+                    pass
+            
             # Stream only content (not JSON) - simulate streaming by chunking content
             # This provides the streaming UX while using structured output
             chunk_size = 50  # Characters per chunk
