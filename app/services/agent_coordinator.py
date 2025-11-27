@@ -110,6 +110,26 @@ class AgentCoordinator:
             f"{plan.total_agents} agents, {plan.max_depth} depth, session={session_id}, execution={execution_id}"
         )
         
+        # Phase 3: Extract and initialize tool (if widget has assigned tool)
+        assigned_tool = widget_config.get("assignedTool") or widget_config.get("assigned_tool")
+        tool_instance = None
+        
+        if assigned_tool:
+            logger.info(f"[AGENT_COORD] Widget has assigned tool: {assigned_tool}")
+            try:
+                from app.services.tool_initialization_service import initialize_tool
+                
+                # Initialize tool for user (passed directly to agents)
+                tool_instance = await initialize_tool(assigned_tool, user_id)
+                
+                if tool_instance:
+                    logger.info(f"[AGENT_COORD] ✅ Initialized tool: {assigned_tool} (passing to agents)")
+                else:
+                    logger.warning(f"[AGENT_COORD] Failed to initialize tool: {assigned_tool}")
+            except Exception as e:
+                logger.error(f"[AGENT_COORD] Tool initialization failed: {e}", exc_info=True)
+                # Continue without tool (graceful degradation)
+        
         # Storage for agent outputs (keyed by output_key)
         agent_outputs: Dict[str, AgentOutput] = {}
         
@@ -161,7 +181,8 @@ class AgentCoordinator:
                     session_summary=current_session_summary,
                     dependency_artifact_ids=dependency_artifact_ids,
                     assigned_artifact_id=assigned_artifact_id,  # NEW: Pass assigned artifact ID from plan
-                    all_steps=plan.steps  # Pass all steps to check for concurrent artifact edits
+                    all_steps=plan.steps,  # Pass all steps to check for concurrent artifact edits
+                    tools=[tool_instance] if tool_instance else None  # Phase 3: Direct tool injection
                 )
                 
                 # Extract agent output and artifact info
@@ -308,11 +329,12 @@ class AgentCoordinator:
                 project_id=project_id,
                 widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
                 session_id=session_id,  # Pass session ID for continuity
+                tools=None,  # Phase 3: Tools passed via execute_agent_with_artifact_persistence (legacy method not used in multi-agent path)
                 context_profile=ContextProfile(
                     include_user_info=True,
                     include_shards=True,  # Vector search enabled
                     include_project_items=True,  # Project items prioritized
-                    include_a2a_notes=True,  # Already default, but explicit
+                    include_a2a_notes=True,  # Still used for agent announcements, not tool results
                     manual_overrides={
                         "project_id": project_id,
                         "conversation_id": widget_config.get("conversation_id"),  # Get from widget_config
@@ -413,7 +435,8 @@ class AgentCoordinator:
         session_summary: Optional[Any] = None,
         dependency_artifact_ids: List[str] = [],
         assigned_artifact_id: Optional[str] = None,  # NEW: Artifact ID assigned during planning
-        all_steps: Optional[List[AgentExecutionStep]] = None  # All steps in plan (for checking concurrent edits)
+        all_steps: Optional[List[AgentExecutionStep]] = None,  # All steps in plan (for checking concurrent edits)
+        tools: Optional[List[Any]] = None  # Phase 3: Direct tool injection
     ) -> Dict[str, Any]:
         """
         Execute agent with immediate artifact generation and persistence.
@@ -537,11 +560,12 @@ class AgentCoordinator:
                 operation=operation,  # Pass operation for Universal Prompt System
                 artifact_type=artifact_type,  # CRITICAL: Pass artifact_type to load artifact-specific prompts
                 # output_schema removed - use manual parsing instead (see PARSING_FIX_COMPLETE.md)
+                tools=tools,  # Phase 3: Direct tool injection (no A2A notes workaround)
                 context_profile=ContextProfile(
                     include_user_info=True,
                     include_shards=True,
                     include_project_items=True,
-                    include_a2a_notes=True,
+                    include_a2a_notes=True,  # Still used for agent announcements, not tool results
                     manual_overrides={
                         "project_id": project_id,
                         "conversation_id": conversation_id,

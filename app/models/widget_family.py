@@ -31,6 +31,9 @@ class AgentRole(BaseModel):
     spawn_condition: str = Field(..., alias="spawnCondition", description="When to spawn this agent")
     artifact_type: Optional[str] = Field(None, alias="artifactType", description="Artifact type this agent generates")
     
+    # ✅ PHASE 3: Agent-level tool override (overrides family tool if specified)
+    tool_name: Optional[str] = Field(None, alias="toolName", description="Tool assigned to this agent (overrides family tool)")
+    
     model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
 
 
@@ -77,6 +80,9 @@ class WidgetFamily(BaseModel):
     description: str = Field(..., description="Widget description")
     widget_type: str = Field(..., alias="widgetType", description="Widget type")
     priority: int = Field(..., description="Priority 1-10")
+    
+    # ✅ PHASE 3: Tool assignment (persistent tool assignment)
+    assigned_tool: Optional[str] = Field(None, alias="assignedTool", description="Tool assigned to this widget family")
     
     model_config = ConfigDict(populate_by_name=True, use_enum_values=True, extra='allow')
 

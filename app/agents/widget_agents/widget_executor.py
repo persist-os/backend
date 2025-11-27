@@ -149,6 +149,30 @@ async def execute_widget(
         )
         
         # ====================================================================
+        # STEP 1.5: TOOL INITIALIZATION (if widget has assigned tool) - PT:43, PT:5
+        # ====================================================================
+        # Phase 2: Extract and initialize tool, pass directly to artifact generator (no A2A notes workaround)
+        
+        assigned_tool = widget_config.get("assignedTool") or widget_config.get("assigned_tool")
+        tool_instance = None
+        
+        if assigned_tool:
+            logger.info(f"[WIDGET_EXEC] Widget has assigned tool: {assigned_tool}")
+            try:
+                from app.services.tool_initialization_service import initialize_tool
+                
+                # Initialize tool for user (passed directly to artifact generator)
+                tool_instance = await initialize_tool(assigned_tool, user_id)
+                
+                if tool_instance:
+                    logger.info(f"[WIDGET_EXEC] ✅ Initialized tool: {assigned_tool} (passing to artifact generator)")
+                else:
+                    logger.warning(f"[WIDGET_EXEC] Failed to initialize tool: {assigned_tool}")
+            except Exception as e:
+                logger.error(f"[WIDGET_EXEC] Tool initialization failed: {e}", exc_info=True)
+                # Continue without tool (graceful degradation)
+        
+        # ====================================================================
         # STEP 2: ARTIFACT GENERATION (widget has enough info)
         # ====================================================================
         
@@ -285,6 +309,7 @@ async def execute_widget(
             
             # Execute plan (create/update artifacts with proper locking)
             # Note: Chat handles user questions via orchestrator structured output - widgets don't collect user input
+            # Phase 2: Pass initialized tool directly to artifact generator (no A2A notes workaround)
             generated_artifacts = await generate_artifacts_from_plan(
                 action_plan=action_plan,
                 widget_config=widget_config_with_conversation,
@@ -292,7 +317,8 @@ async def execute_widget(
                 project_id=project_id,
                 user_id=user_id,
                 conversation_id=conversation_id,
-                execution_prompt=execution_prompt
+                execution_prompt=execution_prompt,
+                tools=[tool_instance] if tool_instance else None  # Phase 2: Direct tool injection
             )
         
         logger.info(

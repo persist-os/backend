@@ -656,14 +656,63 @@ Analyze this chat exchange and decide what widgets to create or trigger.
             # Map capabilities to widget_type
             widget_type = "task_tracker" if "tracker" in capabilities else (capabilities[0] if capabilities else "analysis")
             
-            # Build widget need with orchestrator's vision
+            # ✅ PHASE 2: Intelligent tool selection (replaces keyword detection)
+            selected_tool = None
+            try:
+                from app.services.tool_registry import select_tools_for_request, get_tool_registry
+                
+                # Strategy 1: Capability-to-artifact-type mapping (data-driven, no hardcoding)
+                # Match widget capabilities to tool artifact types generically
+                if capabilities:
+                    registry = get_tool_registry()
+                    widget_capabilities = set(cap.lower() for cap in capabilities if cap)
+                    
+                    # Check all tools for artifact type matches
+                    for tool_name, metadata in registry.get_all_tools().items():
+                        tool_artifact_types = set((metadata.artifact_types or []))
+                        
+                        # Match if any widget capability matches any tool artifact type
+                        if widget_capabilities & tool_artifact_types:
+                            selected_tool = tool_name
+                            matched_types = widget_capabilities & tool_artifact_types
+                            logger.info(
+                                f"[OrchestratorService] ✅ Selected tool via capability mapping: {selected_tool} "
+                                f"(matched: {matched_types}, capabilities: {widget_capabilities}, tool_artifacts: {tool_artifact_types})"
+                            )
+                            break
+                
+                # Strategy 2: LLM-based selection (fallback if capability mapping didn't work)
+                if not selected_tool:
+                    user_request = user_input if user_input else mission or widget_name or ""
+                    if user_request:
+                        logger.info(f"[OrchestratorService] 🔍 Selecting tools for request: {user_request[:100]}...")
+                        tool_selection = await select_tools_for_request(user_request, user_id)
+                        
+                        # Lower threshold from 0.8 to 0.6 for better tool assignment
+                        if tool_selection.selected_tools and tool_selection.confidence > 0.6:
+                            selected_tool = tool_selection.selected_tools[0]
+                            logger.info(
+                                f"[OrchestratorService] ✅ Selected tool via LLM: {selected_tool} "
+                                f"(confidence: {tool_selection.confidence:.2f}, rationale: {tool_selection.rationale})"
+                            )
+                        else:
+                            logger.info(
+                                f"[OrchestratorService] No tools selected via LLM "
+                                f"(confidence: {tool_selection.confidence:.2f}, rationale: {tool_selection.rationale})"
+                            )
+            except Exception as e:
+                logger.warning(f"[OrchestratorService] Tool selection failed: {e}", exc_info=True)
+                # Continue without tool selection (graceful degradation)
+            
+            # Build widget need with orchestrator's vision and selected tool
             widget_need = {
                 "widget_type": widget_type,
                 "priority": "high",
                 "rationale": mission,
                 "capabilities": capabilities,
                 "config": {},
-                "orchestrator_vision": orchestrator_vision  # Orchestrator drives the vision
+                "orchestrator_vision": orchestrator_vision,  # Orchestrator drives the vision
+                "assigned_tool": selected_tool  # ✅ PHASE 2: Store selected tool (Phase 3 moves to schema)
             }
             
             # Generate widget with assignment fingerprint

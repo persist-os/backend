@@ -75,8 +75,7 @@ class ArtifactLockService:
             # WARNING: Lock is released immediately when function returns!
             async with safeguard_service.with_lock(
                 resource_key=lock_key,
-                timeout_seconds=timeout,
-                owner_id=f"{project_id}:{artifact_type}"
+                timeout_seconds=timeout
             ) as lock_info:
                 logger.debug(
                     f"[ARTIFACT_LOCK] Acquired lock for {artifact_type} "
@@ -152,8 +151,7 @@ class ArtifactLockService:
             # WARNING: Lock is released immediately when function returns!
             async with safeguard_service.with_lock(
                 resource_key=lock_key,
-                timeout_seconds=timeout,
-                owner_id=f"artifact:{artifact_id}"
+                timeout_seconds=timeout
             ) as lock_info:
                 logger.debug(
                     f"[ARTIFACT_LOCK] Acquired per-artifact lock for {artifact_id} "
@@ -210,8 +208,7 @@ class ArtifactLockService:
         # Use USS distributed locking (automatic retry and release)
         async with safeguard_service.with_lock(
             resource_key=lock_key,
-            timeout_seconds=self.lock_timeout,
-            owner_id=f"{project_id}:{artifact_type}"
+            timeout_seconds=self.lock_timeout
         ) as lock_info:
             logger.debug(
                 f"[ARTIFACT_LOCK] Acquired lock for {artifact_type} "
@@ -249,8 +246,7 @@ class ArtifactLockService:
         # Use USS distributed locking (automatic retry and release)
         async with safeguard_service.with_lock(
             resource_key=lock_key,
-            timeout_seconds=self.lock_timeout,
-            owner_id=f"artifact:{artifact_id}"
+            timeout_seconds=self.lock_timeout
         ) as lock_info:
             logger.debug(
                 f"[ARTIFACT_LOCK] Acquired per-artifact lock for {artifact_id} "

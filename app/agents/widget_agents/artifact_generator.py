@@ -266,7 +266,8 @@ async def generate_artifacts_from_plan(
     project_id: str,
     user_id: str,
     conversation_id: str,  # REQUIRED: Chat always provides conversation_id
-    execution_prompt: Optional[str] = None
+    execution_prompt: Optional[str] = None,
+    tools: Optional[List[Any]] = None  # Phase 2: Direct tool injection
 ) -> List[Dict[str, Any]]:
     """
     Execute artifact action plan (create/update/skip).
@@ -320,7 +321,8 @@ async def generate_artifacts_from_plan(
                         execution_prompt=execution_prompt,
                         existing_artifact_id=action.artifact_id,
                         existing_artifacts=existing_artifacts,
-                        conversation_id=conversation_id
+                        conversation_id=conversation_id,
+                        tools=tools  # Phase 2: Direct tool injection
                     )
                     
                     if updated_artifact:
@@ -349,7 +351,8 @@ async def generate_artifacts_from_plan(
                     execution_prompt=execution_prompt,
                     existing_artifact_id=None,
                     existing_artifacts=existing_artifacts,
-                    conversation_id=conversation_id
+                    conversation_id=conversation_id,
+                    tools=tools  # Phase 2: Direct tool injection
                 )
                 
                 if new_artifact:
@@ -374,7 +377,8 @@ async def generate_single_artifact(
     execution_prompt: Optional[str],
     existing_artifact_id: Optional[str],
     existing_artifacts: List[Dict[str, Any]],
-    conversation_id: Optional[str] = None
+    conversation_id: Optional[str] = None,
+    tools: Optional[List[Any]] = None  # Phase 2: Direct tool injection
 ) -> Optional[Dict[str, Any]]:
     """
     Generate or update a single artifact using Universal Prompt System.
@@ -429,7 +433,7 @@ async def generate_single_artifact(
                 include_user_info=True,
                 include_shards=True,
                 include_project_items=True,
-                include_a2a_notes=True,
+                include_a2a_notes=True,  # Still used for agent announcements, not tool results
                 manual_overrides={
                     "project_id": project_id,
                     "conversation_id": conversation_id,
@@ -437,6 +441,7 @@ async def generate_single_artifact(
                     "vector_search_limit": 10
                 }
             ),
+            tools=tools,  # Phase 2: Direct tool injection (no A2A notes workaround)
             extract_feedback=True,  # NEW: Extract feedback signals from artifact generation
             # output_schema removed - use manual parsing instead (see PARSING_FIX_COMPLETE.md)
         )
