@@ -1,0 +1,2 @@
+When tools are available, you MUST call them immediately. Do NOT ask clarifying questions. Use default parameters if needed. Return tool results directly. Always store tool execution results in A2A notes using store_a2a_note() with agent_id='tool_executor'.
+

@@ -115,7 +115,7 @@ class AgentCoordinator:
         tool_instance = None
         
         if assigned_tool:
-            logger.info(f"[AGENT_COORD] Widget has assigned tool: {assigned_tool}")
+            logger.info(f"[AGENT_COORD] 🔧 Widget has assigned tool: {assigned_tool} | Family: {plan.family_name}")
             try:
                 from app.services.tool_initialization_service import initialize_tool
                 
@@ -123,11 +123,22 @@ class AgentCoordinator:
                 tool_instance = await initialize_tool(assigned_tool, user_id)
                 
                 if tool_instance:
-                    logger.info(f"[AGENT_COORD] ✅ Initialized tool: {assigned_tool} (passing to agents)")
+                    tool_type = type(tool_instance).__name__
+                    tool_methods = [m for m in dir(tool_instance) if not m.startswith('_') and callable(getattr(tool_instance, m))]
+                    logger.info(
+                        f"[AGENT_COORD] ✅ Initialized tool: {assigned_tool} | "
+                        f"Type: {tool_type} | "
+                        f"Methods: {tool_methods[:5]} | "
+                        f"Passing to {plan.total_agents} agents"
+                    )
                 else:
-                    logger.warning(f"[AGENT_COORD] Failed to initialize tool: {assigned_tool}")
+                    logger.warning(f"[AGENT_COORD] ❌ Failed to initialize tool: {assigned_tool} | Returned None")
             except Exception as e:
-                logger.error(f"[AGENT_COORD] Tool initialization failed: {e}", exc_info=True)
+                logger.error(
+                    f"[AGENT_COORD] ❌ Tool initialization failed: {assigned_tool} | "
+                    f"Error: {e} | Family: {plan.family_name}",
+                    exc_info=True
+                )
                 # Continue without tool (graceful degradation)
         
         # Storage for agent outputs (keyed by output_key)
@@ -539,15 +550,112 @@ class AgentCoordinator:
                 project_id=project_id,
                 user_id=user_id,
                 execution_id=execution_id,
-                dependency_artifact_ids=dependency_artifact_ids
+                dependency_artifact_ids=dependency_artifact_ids,
+                tools=tools  # Phase 4: Pass tools to prompt builder for tool usage instructions
             )
             
             # Step 2: Execute agent via unified run_agent with session tracking
+            # PT:43 (Tool Agent Separation): Two-stage pipeline when tools available
+            # Stage 1: tool_executor (executes tools, stores results in A2A notes)
+            # Stage 2: widget_artifact_executor (reads A2A notes, generates artifacts)
+            
+            # Shared context profile for both stages
+            shared_context_profile = ContextProfile(
+                include_user_info=True,
+                include_shards=True,
+                include_project_items=True,
+                include_a2a_notes=True,  # A2A notes bridge between stages (PT:12)
+                manual_overrides={
+                    "project_id": project_id,
+                    "conversation_id": conversation_id,
+                    "content_types": ["message", "note", "shard"],
+                    "vector_search_limit": 10
+                }
+            )
+            
+            # Shared telemetry context
+            shared_telemetry_context = {
+                "agent_id": step.agent_id,
+                "role_name": step.role_name
+            }
+            
+            # PT:43: Two-stage pipeline when tools available
+            stage1_result = None
+            if tools and len(tools) > 0:
+                # Stage 1: Tool Execution (PT:50, PT:43)
+                tool_names = [getattr(tool, '__name__', str(type(tool).__name__)) for tool in tools]
+                logger.info(
+                    f"[AGENT_COORD] 🔧 Stage 1: Executing tool_executor for {step.agent_id} with tools: {tool_names}"
+                )
+                
+                # Build tool execution prompt (use execution_prompt or fallback to instruction that references conversation)
+                # CRITICAL: Prompt should reference conversation context so tool_executor uses conversation to determine tool usage
+                tool_execution_prompt = execution_prompt or (
+                    f"Based on the conversation context provided, execute the available tools to retrieve the data needed. "
+                    f"Use the conversation history to understand what the user wants and call the appropriate tools with the right parameters."
+                )
+                
+                stage1_result = await run_agent(
+                    user_id=user_id,
+                    input=tool_execution_prompt,
+                    agent_type="tool_executor",  # PT:50: Tool Executor Agent Type
+                    provider="google",
+                    model_id="gemini-2.0-flash-exp",
+                    project_id=project_id,
+                    widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
+                    session_id=conversation_id,  # CRITICAL: Use conversation_id for A2A note storage
+                    tools=tools,  # Pass tools to tool_executor
+                    context_profile=shared_context_profile,
+                    telemetry_context={
+                        **shared_telemetry_context,
+                        "stage": "tool_execution",
+                        "project_id": project_id,  # CRITICAL: Include for A2A note storage
+                        "conversation_id": conversation_id  # CRITICAL: Include for A2A note storage
+                    }
+                )
+                
+                # Log Stage 1 results
+                # CRITICAL: Tool calls are in messages, not run_output.tool_calls
+                # Post-action handles tool call detection - just log completion
+                tool_calls_detected = False
+                if hasattr(stage1_result, 'run_output') and hasattr(stage1_result.run_output, 'messages'):
+                    for msg in stage1_result.run_output.messages:
+                        if hasattr(msg, 'tool_calls') and msg.tool_calls:
+                            tool_calls_detected = True
+                            tool_names_called = []
+                            for tc in msg.tool_calls:
+                                if isinstance(tc, dict):
+                                    func = tc.get('function', {})
+                                    tool_name = func.get('name', 'unknown') if isinstance(func, dict) else 'unknown'
+                                    tool_names_called.append(tool_name)
+                                elif hasattr(tc, 'function'):
+                                    tool_name = getattr(tc.function, 'name', 'unknown') if hasattr(tc, 'function') else 'unknown'
+                                    tool_names_called.append(tool_name)
+                            
+                            if tool_names_called:
+                                logger.info(
+                                    f"[AGENT_COORD] ✅ Stage 1: tool_executor executed {len(msg.tool_calls)} tool calls | "
+                                    f"Tools called: {tool_names_called}"
+                                )
+                                break
+                
+                if not tool_calls_detected:
+                    logger.info(
+                        f"[AGENT_COORD] ℹ️ Stage 1: tool_executor completed | "
+                        f"Tool call detection handled by post-action (A2A notes will contain results) | "
+                        f"Available tools: {tool_names}"
+                    )
+            
+            # Stage 2: Artifact Generation (PT:43, PT:12)
             # CRITICAL: Use widget_artifact_executor agent_type so Universal Prompt System loads artifact-specific prompts
             # Pass artifact_type so artifact-specific instructions are loaded (e.g., artifacts/report.txt)
             # Pass operation to trigger Universal Prompt System prompt composition
-            # Pass context_profile for vector search enrichment (handled internally by agent_factory)
             # CRITICAL: Use Google Gemini for artifact generation - much better at structured JSON output
+            logger.info(
+                f"[AGENT_COORD] 🎨 Stage 2: Executing widget_artifact_executor for {step.agent_id} | "
+                f"Artifact type: {artifact_type} | Operation: {operation}"
+            )
+            
             result = await run_agent(
                 user_id=user_id,
                 input=prompt,
@@ -560,19 +668,12 @@ class AgentCoordinator:
                 operation=operation,  # Pass operation for Universal Prompt System
                 artifact_type=artifact_type,  # CRITICAL: Pass artifact_type to load artifact-specific prompts
                 # output_schema removed - use manual parsing instead (see PARSING_FIX_COMPLETE.md)
-                tools=tools,  # Phase 3: Direct tool injection (no A2A notes workaround)
-                context_profile=ContextProfile(
-                    include_user_info=True,
-                    include_shards=True,
-                    include_project_items=True,
-                    include_a2a_notes=True,  # Still used for agent announcements, not tool results
-                    manual_overrides={
-                        "project_id": project_id,
-                        "conversation_id": conversation_id,
-                        "content_types": ["message", "note", "shard"],
-                        "vector_search_limit": 10
-                    }
-                )
+                tools=None,  # PT:43: NO tools - reads from A2A notes (Stage 1 stored results)
+                context_profile=shared_context_profile,  # A2A notes already included from Stage 1
+                telemetry_context={
+                    **shared_telemetry_context,
+                    "stage": "artifact_generation"
+                }
             )
             
             execution_time = (datetime.now() - start_time).total_seconds()

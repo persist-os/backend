@@ -265,6 +265,18 @@ AGENT_REGISTRY: dict[str, AgentType] = {
         model_settings=AIModelConfig(temperature=0.8),
         tool_choice="auto"
     ),
+    "tool_executor": AgentType(
+        name="tool_executor",
+        prompt_files=["system", "instructions"],
+        platform_prompts=["identity"],
+        writes_a2a_notes=True,
+        reads_a2a_notes=False,
+        requires_tools=True,
+        fallback_chain=GOOGLE_FALLBACKS,
+        model_settings=AIModelConfig(temperature=0.0),
+        tool_choice="auto",
+        post_actions=["StoreToolExecutorA2ANote"]  # PT:50: Store complete output to A2A notes
+    ),
     "widget_artifact_executor": AgentType(
         name="widget_artifact_executor",
         prompt_files=["system", "instructions", "a2a_vector_native"],
@@ -272,7 +284,8 @@ AGENT_REGISTRY: dict[str, AgentType] = {
         writes_a2a_notes=True,
         reads_a2a_notes=True,
         requires_tools=False,
-        fallback_chain=GOOGLE_FALLBACKS
+        fallback_chain=GOOGLE_FALLBACKS,
+        post_actions=["StoreToolResultsA2ANote"]  # PT:50: Store tool results in A2A notes when tools are used
     ),
 
     # ==========================================================================

@@ -16,7 +16,7 @@ This registry provides a single source of truth for:
 - Initialization functions (how to create tool instances)
 - Authentication requirements
 
-Pattern: PT:5 (Centralized Abstraction), L:VI (Innovation Principle)
+Pattern: PT:5 (Centralized Abstraction), L:VI (Innovation Principle), PT:50 (Toolkit Tool Metadata Injection)
 """
 
 import logging
@@ -289,11 +289,13 @@ async def _initialize_gmail_tools(user_id: str) -> Any:
     This function is called by ToolInitializationService (Phase 4).
     It follows the init_function pattern: takes user_id, returns initialized tool.
     
+    Pattern: PT:50 (Toolkit Tool Metadata Injection)
+    
     Args:
         user_id: User ID for authentication
         
     Returns:
-        Initialized GmailTools instance
+        Initialized GmailTools instance with function descriptions injected
         
     Raises:
         ValueError: If credentials cannot be obtained or tool cannot be initialized
@@ -310,6 +312,55 @@ async def _initialize_gmail_tools(user_id: str) -> Any:
         
         # Initialize GmailTools with credentials
         gmail_tools = GmailTools(creds=credentials)
+        
+        # ✅ PT:50: Inject function descriptions after initialization
+        # GmailTools Toolkit doesn't automatically extract docstrings into Function descriptions
+        # We must manually patch the functions dictionary to add descriptions
+        if hasattr(gmail_tools, 'functions') and gmail_tools.functions:
+            # Function descriptions for all 11 GmailTools functions
+            function_descriptions = {
+                'get_latest_emails': 'Get the latest emails from the inbox. Returns a list of email dictionaries with fields: from, subject, date, body, snippet.',
+                'get_unread_emails': 'Get all unread emails from the inbox. Returns a list of unread email dictionaries with fields: from, subject, date, body, snippet.',
+                'search_emails': 'Search emails using Gmail search query syntax. Returns matching emails as a list of dictionaries with fields: from, subject, date, body, snippet.',
+                'get_emails_by_date': 'Get emails within a specific date range. Returns a list of email dictionaries filtered by date.',
+                'get_emails_by_thread': 'Get all emails in a specific thread by thread ID. Returns a list of email dictionaries in the thread.',
+                'get_emails_from_user': 'Get emails from a specific sender. Returns a list of email dictionaries from the specified user.',
+                'get_emails_by_context': 'Get emails by context or conversation. Returns a list of related email dictionaries.',
+                'get_starred_emails': 'Get all starred emails from the inbox. Returns a list of starred email dictionaries.',
+                'send_email': 'Send a new email. Takes recipient, subject, and body parameters. Returns success status.',
+                'send_email_reply': 'Reply to an existing email. Takes thread ID, subject, and body parameters. Returns success status.',
+                'create_draft_email': 'Create a draft email without sending. Takes recipient, subject, and body parameters. Returns draft ID.',
+            }
+            
+            # Patch each function's description if it exists and is None
+            for func_name, func_obj in gmail_tools.functions.items():
+                if func_name in function_descriptions:
+                    if hasattr(func_obj, 'description') and func_obj.description is None:
+                        func_obj.description = function_descriptions[func_name]
+                        logger.debug(f"Injected description for {func_name}")
+                    elif not hasattr(func_obj, 'description'):
+                        # If Function object doesn't have description attribute, try to set it
+                        try:
+                            setattr(func_obj, 'description', function_descriptions[func_name])
+                            logger.debug(f"Set description attribute for {func_name}")
+                        except Exception as e:
+                            logger.warning(f"Could not set description for {func_name}: {e}")
+            
+            # Verify all functions have descriptions
+            missing_descriptions = []
+            for func_name in function_descriptions.keys():
+                if func_name in gmail_tools.functions:
+                    func_obj = gmail_tools.functions[func_name]
+                    if hasattr(func_obj, 'description') and func_obj.description is None:
+                        missing_descriptions.append(func_name)
+            
+            if missing_descriptions:
+                logger.warning(f"⚠️ Functions still missing descriptions after injection: {missing_descriptions}")
+            else:
+                logger.info(f"✅ Successfully injected descriptions for all {len(function_descriptions)} GmailTools functions")
+        else:
+            logger.warning("⚠️ GmailTools instance does not have 'functions' attribute - cannot inject descriptions")
+        
         return gmail_tools
     except ImportError:
         # Fallback if GmailTools not available

@@ -7,9 +7,12 @@ from fastapi import APIRouter, Request, HTTPException
 from pydantic import BaseModel, Field
 from typing import List, Dict, Any
 import logging
+import time
 
 from app.agents.widget_agents.services.widget_api_service import widget_api_service
 from app.auth.auth_service import auth_service
+from app.services.safeguard_service import get_safeguard_service
+from app.rate_limiter.redis_client import get_redis_client, execute_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -77,12 +80,63 @@ async def run_widget(request: WidgetRunRequest, http_request: Request):
     if not user_id:
         raise HTTPException(status_code=401, detail="Authentication required")
     
+    # Rate limiting: 10 executions per hour per user
+    safeguard_service = await get_safeguard_service()
+    rate_limit_result = await safeguard_service.check_rate_limit(
+        identifier=user_id,
+        limit_type="widget_execution",
+        window_seconds=3600,
+        max_requests=10
+    )
+    
+    if not rate_limit_result.is_allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Rate limit exceeded. Retry after {rate_limit_result.retry_after} seconds."
+        )
+    
+    # Per-widget cooldown: 60 seconds between reruns
+    cooldown_key = f"widget:rerun:cooldown:{request.widget_id}"
+    redis_client = await get_redis_client()
+    
+    if redis_client:
+        try:
+            last_execution = await execute_with_retry(
+                lambda client: client.get(cooldown_key),
+                client=redis_client
+            )
+            
+            if last_execution:
+                time_since_last = time.time() - float(last_execution)
+                if time_since_last < 60:
+                    remaining_cooldown = int(60 - time_since_last)
+                    raise HTTPException(
+                        status_code=429,
+                        detail=f"Widget on cooldown. Please wait {remaining_cooldown} seconds before rerunning."
+                    )
+        except HTTPException:
+            raise  # Re-raise HTTPException (cooldown violation)
+        except Exception as e:
+            # Fail-open: Allow execution if Redis fails
+            logger.warning(f"Redis cooldown check failed, allowing execution: {e}")
+    
     logger.info(f"Widget run request: widget={request.widget_id}, user={user_id}")
     
     result = await widget_api_service.run_widget(
         {**request.dict(), "user_id": user_id},  # Inject user_id from auth
         http_request
     )
+    
+    # Set cooldown after successful execution
+    if redis_client and result:
+        try:
+            await execute_with_retry(
+                lambda client: client.setex(cooldown_key, 60, str(time.time())),
+                client=redis_client
+            )
+        except Exception as e:
+            # Fail-open: Log but don't fail execution
+            logger.warning(f"Failed to set widget cooldown: {e}")
     
     return result
 

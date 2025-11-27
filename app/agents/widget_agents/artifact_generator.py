@@ -18,6 +18,33 @@ from app.agents.widget_agents.widget_operation_helpers import ArtifactActionPlan
 logger = logging.getLogger(__name__)
 
 
+def _build_tool_usage_instructions(tools: Optional[List[Any]]) -> str:
+    """
+    Build tool usage instructions for prompts when tools are available.
+    
+    Phase 4: Explicit tool usage instructions to ensure agents use tools.
+    """
+    if not tools:
+        return ""
+    
+    tool_names = [getattr(tool, '__name__', str(type(tool).__name__)) for tool in tools]
+    
+    instructions = f"""
+**🔧 AVAILABLE TOOLS (CRITICAL - USE THESE):**
+You have {len(tools)} tool(s) available: {', '.join(tool_names)}
+
+**MANDATORY TOOL USAGE:**
+1. **YOU MUST USE THE TOOLS** to fetch real data before generating the artifact
+2. **DO NOT generate placeholder data** - use tools to get actual information
+3. **Call the tools FIRST**, then use the tool results to populate the artifact
+4. **Example:** If you have GmailTools, call it to fetch emails BEFORE creating the summary artifact
+5. **Tool results are REAL DATA** - use them to populate artifact fields with actual values
+
+**CRITICAL:** If your responsibilities mention fetching data (emails, files, etc.), YOU MUST USE THE TOOLS. Do not generate placeholder or 'Unknown' values.
+"""
+    return instructions.strip()
+
+
 def _validate_artifact_schema(
     artifact_data: Dict[str, Any],
     artifact_type: str,
@@ -425,7 +452,7 @@ async def generate_single_artifact(
             operation="artifact_generation",
             template_context={
                 "artifact_type": artifact_type,
-                "execution_context": PromptFormatters.format_execution_context(execution_prompt),
+                "execution_context": PromptFormatters.format_execution_context(execution_prompt) + "\n\n" + _build_tool_usage_instructions(tools) if tools else PromptFormatters.format_execution_context(execution_prompt),
                 "action": "update" if existing_artifact_id else "create",
                 "existing_artifacts": PromptFormatters.format_artifacts_summary(existing_artifacts)
             },
@@ -445,6 +472,34 @@ async def generate_single_artifact(
             extract_feedback=True,  # NEW: Extract feedback signals from artifact generation
             # output_schema removed - use manual parsing instead (see PARSING_FIX_COMPLETE.md)
         )
+        
+        # Phase 4: Enhanced logging for tool execution debugging
+        if tools:
+            tool_names = [getattr(tool, '__name__', str(type(tool).__name__)) for tool in tools]
+            logger.info(
+                f"[ARTIFACT_GEN] 🔧 Tools passed to artifact generator: {tool_names} | "
+                f"Artifact type: {artifact_type} | Widget: {widget_id}"
+            )
+            
+            # Check if tools were actually called
+            if hasattr(result, 'run_output') and hasattr(result.run_output, 'tool_calls'):
+                tool_calls = result.run_output.tool_calls or []
+                if tool_calls:
+                    logger.info(
+                        f"[ARTIFACT_GEN] ✅ Tools executed: {len(tool_calls)} calls | "
+                        f"Tool names: {[getattr(tc, 'name', 'unknown') for tc in tool_calls]}"
+                    )
+                else:
+                    logger.warning(
+                        f"[ARTIFACT_GEN] ⚠️ Tools available but not called | "
+                        f"Available tools: {tool_names} | "
+                        f"Agent may need explicit instruction to use tools"
+                    )
+            else:
+                logger.warning(
+                    f"[ARTIFACT_GEN] ⚠️ Cannot verify tool execution (no tool_calls in run_output) | "
+                    f"Tools passed: {tool_names}"
+                )
         
         # Store feedback signals for prompt learning if available
         if hasattr(result, 'feedback_signals') and result.feedback_signals:

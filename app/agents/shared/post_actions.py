@@ -1274,6 +1274,167 @@ class EnqueueContextEnrichmentFeedbackAction(PostAction):
             logger.error(f"[EnqueueContextEnrichmentFeedback] Error: {str(e)}", exc_info=True)
 
 
+class StoreToolResultsA2ANoteAction(PostAction):
+    """
+    Store tool execution results (including complete raw output) in A2A notes.
+    
+    Pattern: PT:50 (Tool Executor Agent Type)
+    Works for any agent type that uses tools (tool_executor, widget_artifact_executor, etc.)
+    Stores ENTIRE raw output so artifact generator can use it.
+    """
+    
+    async def execute(
+        self,
+        run_output: RunOutput,
+        events: List[AgnoRunEvent],
+        context: Dict[str, Any]
+    ) -> None:
+        """Store tool execution results in A2A notes (tool_executor always posts, others only if tools used)."""
+        try:
+            from app.convex_toolkit.api.a2a_notes_convex import store_a2a_note
+            
+            # Log entry for debugging
+            agent_id = context.get("agent_id") or context.get("agent_type") or "unknown"
+            agent_type = context.get("agent_type") or agent_id
+            logger.info(
+                f"[StoreToolResultsA2ANote] 🔍 Executing for agent: {agent_id} | "
+                f"agent_type={agent_type} | "
+                f"Events: {len(events)} | Messages: {len(run_output.messages) if hasattr(run_output, 'messages') else 0} | "
+                f"Context keys: {list(context.keys())}"
+            )
+            
+            # Extract complete raw output
+            content = run_output.content if hasattr(run_output, 'content') else str(run_output)
+            
+            # Extract tool call information from events
+            tool_calls = []
+            logger.info(f"[StoreToolResultsA2ANote] Checking {len(events)} events for tool calls")
+            for event in events:
+                # Handle both event_type (Python) and eventType (alias) access
+                event_type = getattr(event, 'event_type', None) or getattr(event, 'eventType', None)
+                if event_type and event_type in ["ToolCallStarted", "ToolCallCompleted"]:
+                    event_data = getattr(event, 'event', {}) or {}
+                    if isinstance(event_data, dict):
+                        tool_calls.append({
+                            "event_type": event_type,
+                            "tool_name": event_data.get("name", "unknown"),
+                            "args": event_data.get("args", {}),
+                            "result": event_data.get("result")
+                        })
+            
+            # Extract tool calls from messages (fallback) - CRITICAL: This is the primary source for Gemini
+            if hasattr(run_output, 'messages'):
+                logger.info(f"[StoreToolResultsA2ANote] Checking {len(run_output.messages)} messages for tool calls")
+                for idx, msg in enumerate(run_output.messages):
+                    # Check if message has tool_calls attribute
+                    if hasattr(msg, 'tool_calls'):
+                        msg_tool_calls = msg.tool_calls
+                        logger.info(f"[StoreToolResultsA2ANote] Message {idx}: has tool_calls={msg_tool_calls is not None}, type={type(msg_tool_calls)}")
+                        if msg_tool_calls:
+                            logger.info(f"[StoreToolResultsA2ANote] Message {idx}: Found {len(msg_tool_calls)} tool calls")
+                            for tc in msg_tool_calls:
+                                if isinstance(tc, dict):
+                                    func = tc.get('function', {})
+                                    tool_name = func.get('name', 'unknown') if isinstance(func, dict) else 'unknown'
+                                    args_str = func.get('arguments', '{}') if isinstance(func, dict) else '{}'
+                                    
+                                    # Parse JSON arguments if string
+                                    try:
+                                        import json
+                                        args = json.loads(args_str) if isinstance(args_str, str) else args_str
+                                    except:
+                                        args = args_str
+                                    
+                                    tool_calls.append({
+                                        "event_type": "ToolCallFromMessage",
+                                        "tool_name": tool_name,
+                                        "args": args,
+                                        "result": None  # Result in later message
+                                    })
+                                    logger.info(f"[StoreToolResultsA2ANote] Added tool call: {tool_name} with args: {args}")
+            
+            # Get agent_id from context (fallback to agent_type or default)
+            agent_id = context.get("agent_id") or context.get("agent_type") or "tool_executor"
+            agent_type = context.get("agent_type") or agent_id
+            
+            # CRITICAL: tool_executor agents ALWAYS post A2A notes (even if no tool calls detected)
+            # This ensures raw output flows to artifact generator regardless of tool call status
+            # User requirement: Remove conditionals - tool_executor MUST always post
+            is_tool_executor = agent_type == "tool_executor" or agent_id == "tool_executor"
+            
+            if len(tool_calls) == 0:
+                if is_tool_executor:
+                    logger.info(
+                        f"[StoreToolResultsA2ANote] 🔧 tool_executor agent - storing A2A note even without tool calls | "
+                        f"Output length: {len(content)} | agent_type={agent_type}, agent_id={agent_id}"
+                    )
+                    # Continue to store A2A note with raw output (no early return)
+                else:
+                    logger.warning(
+                        f"[StoreToolResultsA2ANote] ⚠️ No tool calls detected for {agent_type} - skipping A2A note storage"
+                    )
+                    return
+            else:
+                logger.info(
+                    f"[StoreToolResultsA2ANote] ✅ Detected {len(tool_calls)} tool calls | "
+                    f"agent_type={agent_type}, agent_id={agent_id}, is_tool_executor={is_tool_executor}"
+                )
+            
+            # PT:51 (Dynamic Tool-to-Artifact Pipeline): Protected two-layer format for raw tool data integrity
+            # Layer 1: Immutable Raw Data (protected, never modified by artifact generator)
+            import time
+            raw_tool_data = {
+                "content": content,  # ENTIRE raw output (never modified)
+                "tool_calls": tool_calls,  # All tool calls with results (never modified)
+                "data_type": "raw_tool_data",  # Signals immutability
+                "timestamp": int(time.time() * 1000),  # For verification
+                "tool_count": len(tool_calls)
+            }
+            
+            # Layer 2: Metadata (mutable, for context)
+            report = {
+                # Layer 1: IMMUTABLE RAW DATA (protected)
+                "raw_tool_data": raw_tool_data,
+                # Layer 2: METADATA (mutable, for context)
+                "announcement": f"Tool execution completed ({agent_id})",
+                "status": "completed",
+                "agent_id": agent_id
+            }
+            
+            # Store in A2A notes
+            project_id = context.get("project_id")
+            conversation_id = context.get("conversation_id") or context.get("session_id")
+            
+            logger.info(
+                f"[StoreToolResultsA2ANote] 📤 Storing A2A note | "
+                f"agent_id={agent_id}, agent_type={agent_type}, is_tool_executor={is_tool_executor} | "
+                f"project_id={project_id}, conversation_id={conversation_id} | "
+                f"tool_calls={len(tool_calls)}, content_length={len(content)}"
+            )
+            
+            store_result = await store_a2a_note(
+                agent_id=agent_id,
+                report=report,
+                project_id=project_id,
+                conversation_id=conversation_id
+            )
+            
+            if store_result.success:
+                logger.info(
+                    f"[StoreToolResultsA2ANote] ✅ Stored tool results to A2A notes | "
+                    f"Agent: {agent_id} | Tool calls: {len(tool_calls)} | Output length: {len(content)} | "
+                    f"Note stored successfully"
+                )
+            else:
+                logger.error(
+                    f"[StoreToolResultsA2ANote] ❌ Failed to store A2A note: {store_result.error} | "
+                    f"agent_id={agent_id}, project_id={project_id}, conversation_id={conversation_id}"
+                )
+                
+        except Exception as e:
+            logger.error(f"[StoreToolResultsA2ANote] Error: {str(e)}", exc_info=True)
+
+
 # Registry of available actions
 ACTION_REGISTRY = {
     "SaveNote": SaveNoteAction,
@@ -1291,6 +1452,8 @@ ACTION_REGISTRY = {
     "EmbedMessages": EmbedMessagesAction,
     "OrchestratorAnalysis": OrchestratorAnalysisAction,  # Lyra Track 1: Dual-agent chat orchestration
     "EnqueueContextEnrichmentFeedback": EnqueueContextEnrichmentFeedbackAction,
+    "StoreToolResultsA2ANote": StoreToolResultsA2ANoteAction,  # PT:50: Store tool results in A2A notes (any agent type)
+    "StoreToolExecutorA2ANote": StoreToolResultsA2ANoteAction,  # Alias for backward compatibility
 }
 
 
@@ -1309,18 +1472,42 @@ async def execute_post_actions(
         events: List of run events
         context: Shared context for all actions
     """
+    logger.info(
+        f"[PostActions] 🚀 execute_post_actions called | "
+        f"action_names={action_names} | "
+        f"action_count={len(action_names)} | "
+        f"events={len(events)} | "
+        f"context keys={list(context.keys())}"
+    )
+    
+    if not action_names:
+        logger.warning(f"[PostActions] ⚠️ No post-actions to execute (empty list)")
+        return
+    
     for action_name in action_names:
+        logger.info(f"[PostActions] 🔍 Processing action: {action_name}")
         action_class = ACTION_REGISTRY.get(action_name)
         if not action_class:
-            logger.warning(f"[PostActions] Unknown action: {action_name}")
+            logger.error(
+                f"[PostActions] ❌ Unknown action: {action_name} | "
+                f"Available actions: {list(ACTION_REGISTRY.keys())}"
+            )
             continue
         
+        logger.info(f"[PostActions] ✅ Found action class: {action_class.__name__}")
         try:
             action = action_class()
+            logger.info(f"[PostActions] 📤 Executing action: {action_name}")
             await action.execute(run_output, events, context)
+            logger.info(f"[PostActions] ✅ Action {action_name} completed successfully")
         except Exception as e:
             # Log but don't fail the pipeline
-            logger.error(f"[PostActions] Action {action_name} failed: {str(e)}", exc_info=True)
+            logger.error(
+                f"[PostActions] ❌ Action {action_name} failed: {str(e)}",
+                exc_info=True
+            )
+    
+    logger.info(f"[PostActions] ✅ All post-actions execution completed")
 
 
 # Import other action modules to register them

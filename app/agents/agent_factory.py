@@ -367,6 +367,18 @@ async def run_agent(
     # Extract telemetry_context from kwargs if provided
     telemetry_context = kwargs.pop('telemetry_context', None)
     
+    # CRITICAL: Use post_actions from registry if not explicitly provided
+    # This ensures registry-defined post-actions (e.g., StoreToolExecutorA2ANote) are always used
+    effective_post_actions = post_actions if post_actions is not None else (registry_config.post_actions or [])
+    
+    logger.info(
+        f"[AgentFactory] 🔍 Post-actions resolution | "
+        f"agent_type={agent_type} | "
+        f"post_actions param={post_actions} | "
+        f"registry_config.post_actions={registry_config.post_actions} | "
+        f"effective_post_actions={effective_post_actions}"
+    )
+    
     invocation_config = AgentInvocationConfig(
         user_id=user_id,
         session_id=session_id,
@@ -376,7 +388,7 @@ async def run_agent(
         operation=operation,
         template_context=template_context,
         context_profile=context_profile,
-        post_actions=post_actions if post_actions is not None else [],
+        post_actions=effective_post_actions,
         telemetry_context=telemetry_context,  # ✅ Pass telemetry_context for post-actions
         artifact_type=kwargs.pop('artifact_type', None)  # ✅ Pass artifact_type for artifact-specific prompts
     )
@@ -426,7 +438,7 @@ async def run_agent(
         if shutdown_manager._is_shutting_down:
             logger.warning(
                 f"[AgentFactory] System is shutting down, skipping fallback chain for "
-                f"{agent_config.default_provider}/{agent_config.default_model}"
+                f"{registry_config.default_provider}/{registry_config.default_model}"
             )
             raise primary_error
         

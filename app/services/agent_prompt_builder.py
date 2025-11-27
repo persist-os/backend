@@ -45,7 +45,8 @@ class AgentPromptBuilder:
         project_id: str,
         user_id: str,
         execution_id: str,
-        dependency_artifact_ids: List[str]
+        dependency_artifact_ids: List[str],
+        tools: Optional[List[Any]] = None  # Phase 4: Add tools parameter for tool usage instructions
     ) -> str:
         """
         Build agent-specific prompt with session context.
@@ -113,9 +114,25 @@ class AgentPromptBuilder:
             prompt_parts.append(f"\n**Execution Context:**")
             prompt_parts.append(execution_prompt)
         
+        # CRITICAL: Tool usage instructions MUST come BEFORE artifact schema
+        # This ensures agents call tools first, then use tool results to populate artifact
+        if tools:
+            tool_names = [getattr(tool, '__name__', str(type(tool).__name__)) for tool in tools]
+            prompt_parts.append(f"\n**🔧 AVAILABLE TOOLS (CRITICAL - USE THESE FIRST):**")
+            prompt_parts.append(f"You have {len(tools)} tool(s) available: {', '.join(tool_names)}")
+            prompt_parts.append(f"\n**MANDATORY TOOL USAGE (STEP 1 - REQUIRED):**")
+            prompt_parts.append(f"1. **YOU MUST CALL THE TOOLS IMMEDIATELY** to fetch real data")
+            prompt_parts.append(f"2. **WAIT FOR TOOL RESULT** - Do not proceed until you have real data from the tool")
+            prompt_parts.append(f"3. **USE REAL DATA** from tool result - Do NOT use placeholder values like 'Unknown', 'TBD', or 'N/A'")
+            prompt_parts.append(f"4. **Example:** If you have GmailTools, call GmailTools.get_latest_emails() NOW, wait for result, then use that data")
+            prompt_parts.append(f"5. **Tool results are REAL DATA** - use them to populate artifact fields with actual values")
+            prompt_parts.append(f"\n**CRITICAL:** You MUST see tool execution in your response BEFORE generating artifact JSON. Do NOT generate JSON without calling tools first.")
+            prompt_parts.append(f"\n**ONLY AFTER TOOL CALL COMPLETES:** Use the tool result data to populate the artifact structure below.")
+        
         # Artifact schema instructions with EXPLICIT layout requirements
+        # These come AFTER tool instructions to ensure tools are called first
         prompt_parts.append(f"\n**Artifact Type:** {artifact_type}")
-        prompt_parts.append(f"\n**Output Schema Requirements:**")
+        prompt_parts.append(f"\n**Output Schema Requirements (STEP 2 - AFTER TOOL CALL):**")
         prompt_parts.append("Your output MUST match the artifact schema exactly.")
         prompt_parts.append("Generate STRUCTURED DATA ONLY - no prose, no explanations.")
         prompt_parts.append("Your output will be parsed as a Pydantic model - it MUST be valid JSON.")
@@ -152,6 +169,8 @@ class AgentPromptBuilder:
         # Instructions
         prompt_parts.append(f"\n**Your Task:**")
         prompt_parts.append(f"Execute your responsibilities and produce output for the next agent in the family.")
+        if tools:
+            prompt_parts.append(f"**REMEMBER:** Use the available tools to fetch real data, then generate the artifact with that data.")
         prompt_parts.append(f"\nReturn your output as structured JSON matching the {artifact_type} schema.")
         prompt_parts.append(f"\n**REMEMBER:** `dataModel.layout` MUST be EXACTLY {required_layout} - NO OTHER VALUES")
         

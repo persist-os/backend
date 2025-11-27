@@ -157,7 +157,7 @@ async def execute_widget(
         tool_instance = None
         
         if assigned_tool:
-            logger.info(f"[WIDGET_EXEC] Widget has assigned tool: {assigned_tool}")
+            logger.info(f"[WIDGET_EXEC] 🔧 Widget has assigned tool: {assigned_tool} | Widget: {widget_id}")
             try:
                 from app.services.tool_initialization_service import initialize_tool
                 
@@ -165,11 +165,22 @@ async def execute_widget(
                 tool_instance = await initialize_tool(assigned_tool, user_id)
                 
                 if tool_instance:
-                    logger.info(f"[WIDGET_EXEC] ✅ Initialized tool: {assigned_tool} (passing to artifact generator)")
+                    tool_type = type(tool_instance).__name__
+                    tool_methods = [m for m in dir(tool_instance) if not m.startswith('_') and callable(getattr(tool_instance, m))]
+                    logger.info(
+                        f"[WIDGET_EXEC] ✅ Initialized tool: {assigned_tool} | "
+                        f"Type: {tool_type} | "
+                        f"Methods: {tool_methods[:5]} | "
+                        f"Passing to artifact generator"
+                    )
                 else:
-                    logger.warning(f"[WIDGET_EXEC] Failed to initialize tool: {assigned_tool}")
+                    logger.warning(f"[WIDGET_EXEC] ❌ Failed to initialize tool: {assigned_tool} | Returned None")
             except Exception as e:
-                logger.error(f"[WIDGET_EXEC] Tool initialization failed: {e}", exc_info=True)
+                logger.error(
+                    f"[WIDGET_EXEC] ❌ Tool initialization failed: {assigned_tool} | "
+                    f"Error: {e} | Widget: {widget_id}",
+                    exc_info=True
+                )
                 # Continue without tool (graceful degradation)
         
         # ====================================================================
