@@ -22,6 +22,10 @@ RATE_LIMIT_CONFIG = {
         "window_seconds": 60,  # 1 minute (NEW feature)
         "max_requests": 10,  # 10 mutations per minute per resource
     },
+    "widget_execution": {
+        "window_seconds": 3600,  # 1 hour
+        "max_requests": 10,  # 10 executions per hour per user
+    },
 }
 
 # Retry Configuration

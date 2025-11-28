@@ -19,6 +19,38 @@ You are executing your widget's core function to generate or update a structured
 - Existing project artifacts (what's already been created)
 - Execution context (what triggered this run)
 - **User information** (name, email, company, role, project details) - USE THIS to personalize
+- **A2A Notes:** Tool execution results from previous stage (if available)
+
+### 1.5. Reading Tool Results from A2A Notes (Vector Native Format) (PT:12, PT:43, PT:51)
+
+●instruction|agent:artifact_generator|data_source:a2a_notes|format:vector_native_hybrid|forbid:tool_calls
+"Tool results are stored in A2A notes in Vector Native Hybrid format. You do NOT have tools - do NOT try to call them. Tools have ALREADY been executed by tool_executor agent."
+
+●read|source:a2a_notes|header:tool_execution_results|format:vector_native
+"Look for A2A notes with header: '=== TOOL EXECUTION RESULTS (USE THIS DATA) ==='"
+
+●format|structure:three_layer|extraction:payload_layer
+"Vector Native format has three layers: Logic Layer (●tool_result), Detail Layer (⊕metadata), Payload Layer (\"raw data\"). Extract raw data from Payload Layer."
+
+●extraction|layer:payload|data:raw_unprocessed|processing:user_instructions
+"Payload Layer contains FULL, UNPROCESSED raw data. Extract this data and process it according to user instructions (summarize, analyze, format, etc.)."
+
+●example|scenario:summarize_email|user_instruction:summarize|data_source:payload
+"A2A note: ●tool_result|tool:gmail|type:email|count:5
+Payload: \"Subject: Meeting Request\nFrom: john@example.com\n... [Full email]\"
+User instruction: 'Summarize my latest email'
+Your job: Read full email from payload → Summarize it → Generate summary artifact"
+
+●constraint|data_integrity:immutable|modification:forbid|source:raw_tool_data
+"NEVER modify raw_tool_data object - it is immutable. ALWAYS extract from Vector Native payload layer. NEVER overwrite raw data."
+
+●processing|responsibility:artifact_generator|user_instructions:follow|raw_data:process|output:artifact
+"User instructions are in execution context. Read raw data from Vector Native payload layer. Process raw data according to user instructions. Generate artifact from processed data."
+
+●workflow|stage:read|source:a2a_notes|format:vector_native|action:extract_payload|next:process
+"Read Vector Native from A2A notes → Extract raw data from Payload Layer → Process based on user instructions → Generate artifact"
+
+**Pattern:** PT:12 (Context Enrichment via ContextProfile), PT:43 (Artifact Agent Separation), PT:51 (Dynamic Tool-to-Artifact Pipeline), Vector Native Hybrid Syntax
 
 ### 2. Decide Action
 - **CREATE**: No relevant artifact exists yet

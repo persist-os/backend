@@ -158,6 +158,15 @@ async def lifespan(app: FastAPI):
         logger.error(f"[STARTUP] ❌ Failed to initialize rate limiter: {e}", exc_info=True)
         # Continue startup even if rate limiter fails (graceful degradation)
     
+    # === TOOL REGISTRATION ===
+    try:
+        from app.services.tool_registry import register_all_tools
+        register_all_tools()
+        logger.info("[STARTUP] ✅ Tools registered")
+    except Exception as e:
+        logger.error(f"[STARTUP] ❌ Failed to register tools: {e}", exc_info=True)
+        # Continue startup even if tool registration fails (graceful degradation)
+    
     # === SYNC SUBSCRIPTION PLANS TO CONVEX ===
     logger.info("[STARTUP] Syncing subscription plans to Convex")
     try:

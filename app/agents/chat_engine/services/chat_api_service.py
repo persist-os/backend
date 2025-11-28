@@ -20,6 +20,7 @@ from app.agents.chat_engine.services.intent_analysis_service import intent_analy
 from app.agents.chat_engine.chat_utilities.chat_request_builder import ChatRequestBuilder
 from app.agents.chat_engine.chat_orchestrator import ChatOrchestrator
 from app.utility.log_sanitizer import log_request_metadata, sanitize_user_id_for_log
+from app.agents.shared_services.embedding_service import generate_content_embedding
 
 
 class ChatAPIService:

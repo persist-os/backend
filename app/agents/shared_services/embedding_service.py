@@ -67,31 +67,44 @@ class EmbeddingService:
             logger.error("GOOGLE_API_KEY not found in environment variables")
             raise ValueError("GOOGLE_API_KEY environment variable is required")
         
-        # Create connector with proper configuration (LAW IX: HTTP Client Singleton Pattern)
-        self._connector = aiohttp.TCPConnector(
-            limit=100,  # Connection pool limit
-            limit_per_host=10,  # Per-host limit
-            ttl_dns_cache=300,  # DNS cache TTL
-            force_close=False,  # Keep connections alive
-            enable_cleanup_closed=True  # Clean up closed connections
-        )
+        # Lazy initialization: Create connector only when needed (avoids event loop requirement at import time)
+        # This allows the service to be imported in scripts without an event loop running
+        self._connector: Optional[aiohttp.TCPConnector] = None
+        self._connector_lock = asyncio.Lock()
         
         self.session: Optional[aiohttp.ClientSession] = None
         self._session_lock = asyncio.Lock()
         
-        logger.info("EmbeddingService initialized with configured connector")
+        logger.info("EmbeddingService initialized (connector will be created lazily)")
+    
+    async def _get_connector(self) -> aiohttp.TCPConnector:
+        """Get or create connector with proper configuration (lazy initialization)."""
+        async with self._connector_lock:
+            if self._connector is None or self._connector.closed:
+                # Create connector with proper configuration (LAW IX: HTTP Client Singleton Pattern)
+                self._connector = aiohttp.TCPConnector(
+                    limit=100,  # Connection pool limit
+                    limit_per_host=10,  # Per-host limit
+                    ttl_dns_cache=300,  # DNS cache TTL
+                    force_close=False,  # Keep connections alive
+                    enable_cleanup_closed=True  # Clean up closed connections
+                )
+        return self._connector
     
     async def _get_session(self) -> aiohttp.ClientSession:
         """Get or create HTTP session with proper configuration (thread-safe)."""
         async with self._session_lock:
             if self.session is None or self.session.closed:
+                # Get connector (lazy initialization)
+                connector = await self._get_connector()
+                
                 timeout = aiohttp.ClientTimeout(total=30, connect=10)
                 
                 # CRITICAL: Pass connector_owner=False to indicate external management (LAW IX)
                 self.session = aiohttp.ClientSession(
                     timeout=timeout,
                     headers={"Content-Type": "application/json"},
-                    connector=self._connector,
+                    connector=connector,
                     connector_owner=False  # Tell aiohttp we manage lifecycle externally
                 )
         return self.session

@@ -359,12 +359,53 @@ class ContextFormatter:
             
             # Format report content based on structure
             if isinstance(report, dict):
-                # Handle structured reports
+                # CRITICAL: Check for raw_tool_data first (PT:51, PT:53)
+                # Tool execution results are stored in raw_tool_data.content - this MUST be prominently displayed
+                # Pattern: Prominently display tool data with clear headers and visual markers
+                # Wall of Shame: 2025-01-27 - Didn't prominently display raw_tool_data.content → Artifact generator couldn't find tool data
+                if report.get("raw_tool_data"):
+                    raw_tool_data = report["raw_tool_data"]
+                    context_parts.append("   ⚠️ === TOOL EXECUTION RESULTS (USE THIS DATA) ===")
+                    context_parts.append("   🔧 Tool execution has already completed. The data below is ready to use.")
+                    
+                    # Display tool calls if available
+                    tool_calls = raw_tool_data.get("tool_calls", [])
+                    if tool_calls:
+                        context_parts.append(f"   📊 Tools Called: {len(tool_calls)}")
+                        for tc_idx, tc in enumerate(tool_calls[:5], 1):  # Show up to 5 tool calls
+                            tool_name = tc.get("tool_name", "unknown")
+                            args = tc.get("args", {})
+                            context_parts.append(f"      {tc_idx}. {tool_name}({args})")
+                    
+                    # CRITICAL: Display raw tool data content (this is what artifact generator needs)
+                    content = raw_tool_data.get("content", "")
+                    if content:
+                        context_parts.append("   📦 RAW TOOL DATA CONTENT (Extract from here):")
+                        context_parts.append("   ┌─────────────────────────────────────────────────────────┐")
+                        # Display FULL content - this is critical data that artifact generator needs
+                        # Split into lines for readability, but include everything
+                        content_lines = content.split('\n')
+                        for line in content_lines[:200]:  # Show up to 200 lines (should be enough for most cases)
+                            context_parts.append(f"   │ {line}")
+                        if len(content_lines) > 200:
+                            context_parts.append(f"   │ ... (truncated, total {len(content_lines)} lines, {len(content)} chars) ...")
+                        context_parts.append("   └─────────────────────────────────────────────────────────┘")
+                        context_parts.append("   ⚠️ IMPORTANT: Use the content above to populate your artifact. Do NOT try to call tools.")
+                        context_parts.append(f"   📊 Content length: {len(content)} chars | Tool calls: {len(tool_calls)}")
+                    else:
+                        context_parts.append("   ⚠️ WARNING: raw_tool_data.content is empty")
+                    
+                    context_parts.append("")  # Spacing before other report fields
+                
+                # Handle structured reports (generic fields)
                 if report.get("type"):
                     context_parts.append(f"   📋 Type: {report['type']}")
                 
                 if report.get("summary"):
                     context_parts.append(f"   📝 Summary: {report['summary']}")
+                
+                if report.get("announcement"):
+                    context_parts.append(f"   📢 Announcement: {report['announcement']}")
                 
                 if report.get("observations"):
                     obs = report["observations"]
