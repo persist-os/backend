@@ -10,10 +10,12 @@ Handles the full execution pipeline:
 from typing import Optional, Dict, Any, List, Union, AsyncGenerator, TYPE_CHECKING
 import logging
 import json
+import time
 from datetime import datetime
 
 from agno.agent import Agent
 from app.models.agent_invocation_models import AgentInvocationConfig, AgentInvocationResult
+from app.models.agno_run_event_model import AgnoRunEvent
 from app.agents.shared.run_event_logger import run_agent_with_events
 
 if TYPE_CHECKING:
@@ -126,6 +128,14 @@ class AgentInvocation:
         else:
             logger.warning(f"[AgentInvocation] No prompt blocks found for agent '{self._agent_config.name}'")
         
+        # CRITICAL: Inject tool usage instructions BEFORE artifact schema instructions
+        # This ensures agents call tools first, then use tool results to populate artifact
+        if self._agent.tools:
+            tool_instructions = self._build_tool_usage_instructions(self._agent.tools)
+            # Prepend tool instructions to the beginning of the prompt (before JSON schema instructions)
+            enriched_input = f"{tool_instructions}\n\n{enriched_input}"
+            logger.info(f"[AgentInvocation] ✅ Injected tool usage instructions ({len(tool_instructions)} chars) at beginning of prompt")
+        
         # Step 1: Context Enrichment (ALWAYS include A2A notes, even if no profile)
         # A2A notes are critical for agent coordination - always fetch them
         if self._invocation_config.context_profile:
@@ -158,37 +168,275 @@ class AgentInvocation:
         # Check if agent has async tools - if so, use async execution
         has_tools = bool(self._agent.tools)
         
+        # DEBUG: Inspect agent tools configuration
+        logger.info(f"[AgentInvocation] 🔍 Agent tool inspection:")
+        logger.info(f"   - has_tools: {has_tools}")
+        logger.info(f"   - self._agent.tools: {self._agent.tools}")
+        logger.info(f"   - self._agent.tools type: {type(self._agent.tools)}")
+        logger.info(f"   - self._agent.tools length: {len(self._agent.tools) if self._agent.tools else 0}")
+        if hasattr(self._agent, 'tool_choice'):
+            logger.info(f"   - self._agent.tool_choice: {self._agent.tool_choice}")
+        if self._agent.tools:
+            for i, tool in enumerate(self._agent.tools):
+                logger.info(f"   - Tool {i+1}: {type(tool).__name__} | {getattr(tool, '__name__', 'no name')} | module: {type(tool).__module__}")
+        
         if has_tools:
             # Use async execution for agents with tools (avoids async/sync mismatch)
-            logger.info(f"[AgentInvocation] Using async execution (agent has {len(self._agent.tools)} tools)")
+            tool_names = [getattr(tool, '__name__', str(type(tool).__name__)) for tool in self._agent.tools]
+            logger.info(
+                f"[AgentInvocation] 🔧 Using async execution (agent has {len(self._agent.tools)} tools): {tool_names}"
+            )
+            
+            # DEBUG: Log prompt being sent
+            logger.info("=" * 80)
+            logger.info("[AgentInvocation] 📝 PROMPT BEING SENT TO MODEL")
+            logger.info("=" * 80)
+            prompt_preview = str(enriched_input)[:1000] if enriched_input else "None"
+            logger.info(f"Prompt length: {len(str(enriched_input)) if enriched_input else 0} chars")
+            logger.info(f"Prompt preview (first 1000 chars):\n{prompt_preview}...")
+            logger.info("=" * 80)
+            
+            # DEBUG: Inspect tool schemas being sent
+            logger.info("=" * 80)
+            logger.info("[AgentInvocation] 🔧 TOOL SCHEMAS BEING SENT")
+            logger.info("=" * 80)
+            for i, tool in enumerate(self._agent.tools):
+                logger.info(f"Tool {i+1}: {type(tool).__name__}")
+                # Try to get tool functions/schemas
+                if hasattr(tool, 'functions'):
+                    logger.info(f"   Functions: {tool.functions}")
+                if hasattr(tool, 'tools'):
+                    logger.info(f"   Tools: {tool.tools}")
+                if hasattr(tool, 'get_tools'):
+                    try:
+                        tool_list = tool.get_tools()
+                        logger.info(f"   get_tools() returned: {len(tool_list) if tool_list else 0} tools")
+                        if tool_list:
+                            for j, t in enumerate(tool_list[:3]):  # First 3
+                                logger.info(f"      Tool {j+1}: {getattr(t, '__name__', type(t).__name__)}")
+                    except Exception as e:
+                        logger.warning(f"   get_tools() failed: {e}")
+                # Check if tool has schema
+                if hasattr(tool, 'schema'):
+                    logger.info(f"   Schema: {tool.schema}")
+                # Check model capabilities
+                if hasattr(self._agent, 'model'):
+                    model_info = f"{type(self._agent.model).__name__}"
+                    if hasattr(self._agent.model, 'name'):
+                        model_info += f" ({self._agent.model.name})"
+                    logger.info(f"   Model: {model_info}")
+            logger.info("=" * 80)
             
             # Call agent.arun() directly for async tool support
             # NOTE: This bypasses run_agent_with_events() which only supports sync execution
-            run_output = await self._agent.arun(
-                enriched_input,
-                stream=False,
-                **run_kwargs
-            )
+            try:
+                run_output = await self._agent.arun(
+                    enriched_input,
+                    stream=False,
+                    **run_kwargs
+                )
+                
+                # DEBUG: Inspect raw run_output structure
+                logger.info("=" * 80)
+                logger.info("[AgentInvocation] 📦 RAW RUN_OUTPUT STRUCTURE")
+                logger.info("=" * 80)
+                logger.info(f"run_output type: {type(run_output)}")
+                logger.info(f"run_output dir (first 30): {[attr for attr in dir(run_output) if not attr.startswith('__')][:30]}")
+                
+                # Check all possible tool call attributes
+                tool_call_attrs = ['tool_calls', 'tool_calls_', 'tool_call', 'tool_call_', 'calls', 'function_calls', 'function_calls_']
+                for attr in tool_call_attrs:
+                    if hasattr(run_output, attr):
+                        value = getattr(run_output, attr)
+                        logger.info(f"   ✅ Has {attr}: {type(value)} = {value}")
+                
+                # Check messages (agno might store tool calls in messages)
+                if hasattr(run_output, 'messages'):
+                    logger.info(f"   ✅ Has messages: {len(run_output.messages) if run_output.messages else 0} messages")
+                    for i, msg in enumerate(run_output.messages[:5]):  # First 5
+                        logger.info(f"      Message {i+1}: role={getattr(msg, 'role', 'unknown')}, type={type(msg).__name__}")
+                        if hasattr(msg, 'tool_calls'):
+                            logger.info(f"         ✅ Message has tool_calls: {msg.tool_calls}")
+                        if hasattr(msg, 'content'):
+                            content_preview = str(msg.content)[:200] if msg.content else "None"
+                            logger.info(f"         Content preview: {content_preview}...")
+                
+                # Check content
+                if hasattr(run_output, 'content'):
+                    content_preview = str(run_output.content)[:500] if run_output.content else "None"
+                    logger.info(f"   Content preview (first 500 chars):\n{content_preview}...")
+                
+                # Check if run_output has response attribute (some models)
+                if hasattr(run_output, 'response'):
+                    logger.info(f"   ✅ Has response: {type(run_output.response)}")
+                
+                logger.info("=" * 80)
+            except Exception as e:
+                logger.error(
+                    f"[AgentInvocation] ❌ Tool execution failed: {e} | Tools: {tool_names}",
+                    exc_info=True
+                )
+                raise
             
             # 🔥 BRUTAL SINGLE-TRACKING: Track usage ONCE after LLM completes (non-chat only)
             if self._agent_config.name != "chat":
                 await self._track_usage_once(run_output)
             
-            # Extract tool call information from run_output for tracking
+            # Extract tool call information from run_output for tracking and debugging
+            # CRITICAL: Tool calls are in messages, not run_output.tool_calls
             events = []
-            if hasattr(run_output, 'tool_calls') and run_output.tool_calls:
-                # Convert tool calls to event format for consistent tracking
-                for tool_call in run_output.tool_calls:
-                    event_dict = {
-                        "type": "tool_call",
-                        "name": getattr(tool_call, 'name', 'unknown'),
-                        "args": getattr(tool_call, 'args', {}),
-                        "result": getattr(tool_call, 'result', None)
-                    }
-                    events.append(event_dict)
-                logger.info(f"[AgentInvocation] Tracked {len(events)} tool calls from async execution")
+            tool_calls_found = False
+            tool_calls_list = []
+            
+            # Check messages first (where agno stores tool calls)
+            if hasattr(run_output, 'messages'):
+                for msg in run_output.messages:
+                    if hasattr(msg, 'tool_calls') and msg.tool_calls:
+                        tool_calls_found = True
+                        for idx, tc in enumerate(msg.tool_calls):
+                            # Handle both dict and object formats
+                            if isinstance(tc, dict):
+                                tool_name = tc.get('function', {}).get('name', 'unknown')
+                                tool_args_str = tc.get('function', {}).get('arguments', '{}')
+                                try:
+                                    tool_args = json.loads(tool_args_str) if isinstance(tool_args_str, str) else tool_args_str
+                                except:
+                                    tool_args = tool_args_str
+                            else:
+                                func = getattr(tc, 'function', None)
+                                if func:
+                                    tool_name = getattr(func, 'name', 'unknown')
+                                    tool_args_str = getattr(func, 'arguments', '{}')
+                                    try:
+                                        tool_args = json.loads(tool_args_str) if isinstance(tool_args_str, str) else tool_args_str
+                                    except:
+                                        tool_args = tool_args_str
+                                else:
+                                    tool_name = getattr(tc, 'name', 'unknown')
+                                    tool_args = getattr(tc, 'arguments', {})
+                            
+                            tool_calls_list.append(tool_name)
+                            
+                            # Enhanced logging for debugging
+                            logger.info(
+                                f"[AgentInvocation] 🔧 Tool call #{len(events) + 1}: {tool_name} | "
+                                f"Args: {json.dumps(tool_args, default=str)[:200]}"
+                            )
+                            
+                            # Create AgnoRunEvent object (required by AgentInvocationResult)
+                            event = AgnoRunEvent(
+                                event_type="ToolCallStarted",
+                                event={
+                                    "name": tool_name,
+                                    "args": tool_args,
+                                    "result": None  # Result comes in later message
+                                },
+                                run_id=getattr(run_output, 'run_id', None),
+                                created_at=int(time.time() * 1000)
+                            )
+                            events.append(event)
+            
+            # Fallback: Check run_output.tool_calls (some formats)
+            if not tool_calls_found and hasattr(run_output, 'tool_calls') and run_output.tool_calls:
+                tool_calls_found = True
+                for idx, tool_call in enumerate(run_output.tool_calls):
+                    tool_name = getattr(tool_call, 'name', 'unknown')
+                    tool_args = getattr(tool_call, 'args', {})
+                    tool_result = getattr(tool_call, 'result', None)
+                    
+                    tool_calls_list.append(tool_name)
+                    
+                    logger.info(
+                        f"[AgentInvocation] 🔧 Tool call #{len(events) + 1}: {tool_name} | "
+                        f"Args: {json.dumps(tool_args, default=str)[:200]} | "
+                        f"Result type: {type(tool_result).__name__}"
+                    )
+                    
+                    # Create AgnoRunEvent object (required by AgentInvocationResult)
+                    event = AgnoRunEvent(
+                        event_type="ToolCallCompleted",
+                        event={
+                            "name": tool_name,
+                            "args": tool_args,
+                            "result": tool_result
+                        },
+                        run_id=getattr(run_output, 'run_id', None),
+                        created_at=int(time.time() * 1000)
+                    )
+                    events.append(event)
+            
+            if tool_calls_found:
+                logger.info(
+                    f"[AgentInvocation] ✅ Tracked {len(events)} tool calls from async execution | "
+                    f"Tools called: {tool_calls_list}"
+                )
             else:
-                logger.debug(f"[AgentInvocation] No tool calls found in async run_output")
+                logger.warning(
+                    f"[AgentInvocation] ⚠️ No tool calls found in async run_output | "
+                    f"Tools available: {tool_names} | "
+                    f"Agent may not have invoked tools"
+                )
+                
+                # DEBUG: Process of elimination - check all failure reasons
+                logger.info("=" * 80)
+                logger.info("[AgentInvocation] 🔍 PROCESS OF ELIMINATION - TOOL CALL FAILURE ANALYSIS")
+                logger.info("=" * 80)
+                
+                # Check 1: Model supports tool calling?
+                if hasattr(self._agent, 'model'):
+                    model_name = getattr(self._agent.model, 'name', 'unknown')
+                    logger.info(f"1. Model: {model_name}")
+                    # Llama models may not support tool calling well
+                    if 'llama' in model_name.lower() or 'scout' in model_name.lower():
+                        logger.warning(f"   ⚠️ Model '{model_name}' may not support tool calling well")
+                        logger.warning(f"   💡 SUGGESTION: Try Gemini (gemini-2.0-flash-exp) which has excellent tool calling")
+                    else:
+                        logger.info(f"   ✅ Model should support tool calling")
+                
+                # Check 2: Tool choice is correct?
+                tool_choice = getattr(self._agent, 'tool_choice', None)
+                logger.info(f"2. Tool choice: {tool_choice}")
+                if tool_choice == "none":
+                    logger.error(f"   ❌ tool_choice is 'none' - tools will NOT be called!")
+                elif tool_choice == "auto":
+                    logger.info(f"   ✅ tool_choice is 'auto' - should allow tool calls")
+                else:
+                    logger.warning(f"   ⚠️ tool_choice is '{tool_choice}' - may restrict tool calls")
+                
+                # Check 3: Tools are properly formatted?
+                logger.info(f"3. Tools format:")
+                for i, tool in enumerate(self._agent.tools):
+                    tool_type = type(tool).__name__
+                    logger.info(f"   Tool {i+1}: {tool_type}")
+                    # Check if it's a Toolkit (needs special handling)
+                    from agno.tools import Toolkit
+                    if isinstance(tool, Toolkit):
+                        logger.info(f"      ✅ Is Toolkit instance")
+                        if hasattr(tool, 'functions'):
+                            logger.info(f"      ✅ Has {len(tool.functions)} functions")
+                        else:
+                            logger.warning(f"      ⚠️ Toolkit missing 'functions' attribute")
+                    else:
+                        logger.warning(f"      ⚠️ Not a Toolkit instance - may need to be wrapped")
+                
+                # Check 4: Prompt instructs tool usage?
+                prompt_str = str(enriched_input) if enriched_input else ""
+                has_tool_instructions = any(keyword in prompt_str.lower() for keyword in [
+                    'use the tools', 'call the tools', 'gmailtools', 'available tools', 'mandatory tool'
+                ])
+                logger.info(f"4. Prompt has tool instructions: {has_tool_instructions}")
+                if not has_tool_instructions:
+                    logger.warning(f"   ⚠️ Prompt may not explicitly instruct tool usage")
+                
+                # Check 5: Response content analysis
+                if hasattr(run_output, 'content'):
+                    content = str(run_output.content)
+                    has_placeholder = any(word in content.lower() for word in ['unknown', 'placeholder', 'n/a', 'tbd'])
+                    logger.info(f"5. Response contains placeholders: {has_placeholder}")
+                    if has_placeholder:
+                        logger.warning(f"   ⚠️ Response has placeholder values - tool likely NOT called")
+                
+                logger.info("=" * 80)
         else:
             # Use sync execution for agents without tools (original behavior)
             run_output, events = run_agent_with_events(
@@ -203,8 +451,23 @@ class AgentInvocation:
                 await self._track_usage_once(run_output)
         
         # Step 3: Execute Post Actions
+        logger.info(
+            f"[AgentInvocation] 🔍 Post-actions check | "
+            f"post_actions={self._invocation_config.post_actions} | "
+            f"post_actions type={type(self._invocation_config.post_actions)} | "
+            f"post_actions length={len(self._invocation_config.post_actions) if self._invocation_config.post_actions else 0} | "
+            f"agent_type={self._agent_config.name}"
+        )
         if self._invocation_config.post_actions:
+            logger.info(
+                f"[AgentInvocation] ✅ Executing {len(self._invocation_config.post_actions)} post-actions: {self._invocation_config.post_actions}"
+            )
             await self._execute_post_actions(run_output, events)
+        else:
+            logger.warning(
+                f"[AgentInvocation] ⚠️ No post-actions configured for agent_type={self._agent_config.name} | "
+                f"post_actions={self._invocation_config.post_actions}"
+            )
         
         return AgentInvocationResult(run_output=run_output, events=events)
     
@@ -417,6 +680,50 @@ class AgentInvocation:
         
         return enrichment_result
     
+    def _build_tool_usage_instructions(self, tools: List[Any]) -> str:
+        """
+        Build tool usage instructions to inject at the beginning of prompts.
+        
+        CRITICAL: These instructions MUST come BEFORE artifact schema instructions
+        to ensure agents call tools first, then use tool results to populate artifacts.
+        """
+        if not tools:
+            return ""
+        
+        # Extract tool names
+        tool_names = []
+        for tool in tools:
+            # Handle Toolkit instances (like GmailTools)
+            if hasattr(tool, 'functions'):
+                # Toolkit instance - get function names
+                func_names = list(tool.functions.keys()) if hasattr(tool.functions, 'keys') else []
+                tool_names.append(f"{type(tool).__name__} ({', '.join(func_names[:3])}{'...' if len(func_names) > 3 else ''})")
+            else:
+                # Single tool
+                tool_name = getattr(tool, '__name__', str(type(tool).__name__))
+                tool_names.append(tool_name)
+        
+        instructions = f"""**STEP 1 - REQUIRED: TOOL USAGE (MANDATORY FIRST STEP)**
+
+**🔧 AVAILABLE TOOLS (CRITICAL - USE THESE FIRST):**
+You have {len(tools)} tool(s) available: {', '.join(tool_names)}
+
+**MANDATORY TOOL USAGE:**
+1. **YOU MUST CALL THE TOOLS IMMEDIATELY** to fetch real data before generating any artifact
+2. **WAIT FOR TOOL RESULT** - Do not proceed until you have real data from the tool
+3. **USE REAL DATA** from tool result - Do NOT use placeholder values like 'Unknown', 'TBD', or 'N/A'
+4. **Example:** If you have GmailTools, call GmailTools.get_latest_emails() NOW, wait for result, then use that data
+5. **Tool results are REAL DATA** - use them to populate artifact fields with actual values
+
+**CRITICAL:** You MUST see tool execution in your response BEFORE generating artifact JSON. Do NOT generate JSON without calling tools first.
+
+**ONLY AFTER TOOL CALL COMPLETES:** Use the tool result data to populate the artifact structure (see STEP 2 below).
+
+---
+
+"""
+        return instructions
+    
     def _build_enriched_input(self, original_input: str, enriched_context: Dict[str, Any]) -> str:
         """Build the final input with enriched context."""
         from app.agents.shared.context_enrichment_service import ContextEnrichmentService
@@ -443,6 +750,13 @@ class AgentInvocation:
         """Execute configured post-processing actions."""
         from app.agents.shared.post_actions import execute_post_actions
         
+        logger.info(
+            f"[AgentInvocation] 🚀 _execute_post_actions called | "
+            f"post_actions={self._invocation_config.post_actions} | "
+            f"events={len(events)} | "
+            f"agent_type={self._agent_config.name}"
+        )
+        
         # Build context for post actions (mutable so actions can add results)
         if not self._context_cache:
             self._context_cache = {}
@@ -463,10 +777,18 @@ class AgentInvocation:
             **(getattr(self, '_run_kwargs', {}))  # Include run_kwargs passed to execute()
         })
         
+        logger.info(
+            f"[AgentInvocation] 📤 Calling execute_post_actions | "
+            f"action_names={self._invocation_config.post_actions} | "
+            f"context keys={list(self._context_cache.keys())}"
+        )
+        
         await execute_post_actions(
             action_names=self._invocation_config.post_actions,
             run_output=run_output,
             events=events,
             context=self._context_cache  # Pass mutable context
         )
+        
+        logger.info(f"[AgentInvocation] ✅ Post-actions execution completed")
 

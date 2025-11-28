@@ -112,10 +112,29 @@ class WidgetAPIService:
                 logger.error(f"[WidgetAPI] Project {project_id} not found")
                 raise HTTPException(status_code=404, detail="Project not found")
             
+            # Check conversationId (singular) first, then conversationIds array (Gold Standard pattern from widget_scheduler.py)
             conversation_id = project.get("conversationId")
             if not conversation_id:
-                logger.error(f"[WidgetAPI] Project {project_id} has no conversationId - conversation must be created first")
-                raise HTTPException(status_code=400, detail="Project has no conversation - conversation must be created first")
+                # Try conversationIds array as fallback
+                conversation_ids = project.get("conversationIds", [])
+                if conversation_ids and len(conversation_ids) > 0:
+                    conversation_id = conversation_ids[0]
+                    logger.info(f"[WidgetAPI] Using conversationId from conversationIds array: {conversation_id}")
+            
+            # If still no conversationId, create one automatically (legacy project fallback)
+            if not conversation_id:
+                logger.warning(f"[WidgetAPI] Project {project_id} has no conversationId - creating one automatically")
+                from app.convex_toolkit.api.chat_convex import get_or_create_project_conversation
+                conv_response = await get_or_create_project_conversation(project_id, authenticated_user_id)
+                if conv_response.success and conv_response.data:
+                    conversation_id = conv_response.data
+                    logger.info(f"[WidgetAPI] Created conversation {conversation_id} for project {project_id}")
+                else:
+                    logger.error(f"[WidgetAPI] Failed to create conversation: {conv_response.error}")
+                    raise HTTPException(
+                        status_code=500,
+                        detail=f"Failed to create conversation for project: {conv_response.error}"
+                    )
             
             # Execute widget using executor
             logger.info(f"[WidgetAPI] Executing widget: {widget_id} for user: {authenticated_user_id}")

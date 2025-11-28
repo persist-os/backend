@@ -82,6 +82,12 @@ async def generate_single_widget_family(
         if not widget_family:
             raise ValueError("Agent did not generate a valid widget family")
         
+        # ✅ PHASE 3: Pass assigned_tool from widget_need to widget_family
+        # Store in widget_family using schema field (assignedTool in camelCase for Convex)
+        if widget_need.get('assigned_tool'):
+            widget_family['assignedTool'] = widget_need['assigned_tool']  # Use camelCase for Convex
+            logger.info(f"[SingleWidget] Assigned tool from orchestrator: {widget_need['assigned_tool']}")
+        
         # Save to Convex (single widget)
         save_result = await _save_single_widget(
             widget_family=widget_family,
@@ -267,12 +273,42 @@ async def _save_single_widget(
     default_artifact_type = get_default_artifact_type(widget_type)
     widget_family['defaultArtifactType'] = default_artifact_type
     
+    # ✅ PHASE 3: Store assigned_tool in widget family using schema field
+    # Check if assignedTool was passed (from orchestrator via widget_need)
+    # Use camelCase (assignedTool) to match Convex schema
+    if 'assignedTool' not in widget_family and 'assigned_tool' not in widget_family:
+        # Check if it's in a nested config (backward compatibility)
+        config = widget_family.get('config', {})
+        if isinstance(config, dict) and 'assigned_tool' in config:
+            widget_family['assignedTool'] = config['assigned_tool']
+            logger.info(f"[SingleWidget] Found assigned_tool in config: {config['assigned_tool']}")
+    elif 'assigned_tool' in widget_family and 'assignedTool' not in widget_family:
+        # Convert snake_case to camelCase for Convex
+        widget_family['assignedTool'] = widget_family.pop('assigned_tool')
+        logger.info(f"[SingleWidget] Converted assigned_tool to assignedTool: {widget_family['assignedTool']}")
+    
     # Also enrich agents that don't have artifactType assigned
     agent_roster = widget_family.get('agentRoster', []) or widget_family.get('agent_roster', [])
     for agent in agent_roster:
         if not agent.get('artifactType') and not agent.get('artifact_type'):
             agent['artifactType'] = default_artifact_type
             logger.info(f"[SingleWidget] Assigned default artifact type '{default_artifact_type}' to agent {agent.get('agentId')}")
+        
+        # ✅ CRITICAL: Remove null values for optional fields (Convex v.optional() expects undefined, not null)
+        # Convex validators reject null for optional fields - they must be omitted if not set
+        # Filter out null values for toolName and artifactType (they should be omitted if not set, not sent as null)
+        if agent.get('toolName') is None:
+            agent.pop('toolName', None)
+            logger.debug(f"[SingleWidget] Removed null toolName from agent {agent.get('agentId')}")
+        if agent.get('artifactType') is None:
+            agent.pop('artifactType', None)
+            logger.debug(f"[SingleWidget] Removed null artifactType from agent {agent.get('agentId')}")
+    
+    # ✅ CRITICAL: Remove null assignedTool (Convex v.optional() expects undefined, not null)
+    # Convex validators reject null for optional fields - they must be omitted if not set
+    if widget_family.get('assignedTool') is None:
+        widget_family.pop('assignedTool', None)
+        logger.debug(f"[SingleWidget] Removed null assignedTool from widget family")
     
     # Build widgets_data dict in the format create_project_widgets expects
     widgets_data = {
