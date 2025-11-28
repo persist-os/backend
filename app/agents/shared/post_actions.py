@@ -1323,6 +1323,8 @@ class StoreToolResultsA2ANoteAction(PostAction):
                         })
             
             # Extract tool calls from messages (fallback) - CRITICAL: This is the primary source for Gemini
+            # Pattern: Tool calls are in messages[].tool_calls, not run_output.tool_calls (which doesn't exist)
+            # Wall of Shame: 2025-01-27 - Coordinator checked run_output.tool_calls (doesn't exist) → False warning
             if hasattr(run_output, 'messages'):
                 logger.info(f"[StoreToolResultsA2ANote] Checking {len(run_output.messages)} messages for tool calls")
                 for idx, msg in enumerate(run_output.messages):
@@ -1359,7 +1361,8 @@ class StoreToolResultsA2ANoteAction(PostAction):
             
             # CRITICAL: tool_executor agents ALWAYS post A2A notes (even if no tool calls detected)
             # This ensures raw output flows to artifact generator regardless of tool call status
-            # User requirement: Remove conditionals - tool_executor MUST always post
+            # Pattern: PT:50 (Tool Executor Agent Type) - tool_executor must always post for data flow
+            # Why: Conditional blocking breaks two-stage pipeline (PT:51) - artifact generator needs raw output
             is_tool_executor = agent_type == "tool_executor" or agent_id == "tool_executor"
             
             if len(tool_calls) == 0:

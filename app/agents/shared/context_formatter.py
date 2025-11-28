@@ -359,8 +359,10 @@ class ContextFormatter:
             
             # Format report content based on structure
             if isinstance(report, dict):
-                # CRITICAL: Check for raw_tool_data first (PT:51 - Dynamic Tool-to-Artifact Pipeline)
+                # CRITICAL: Check for raw_tool_data first (PT:51, PT:53)
                 # Tool execution results are stored in raw_tool_data.content - this MUST be prominently displayed
+                # Pattern: Prominently display tool data with clear headers and visual markers
+                # Wall of Shame: 2025-01-27 - Didn't prominently display raw_tool_data.content → Artifact generator couldn't find tool data
                 if report.get("raw_tool_data"):
                     raw_tool_data = report["raw_tool_data"]
                     context_parts.append("   ⚠️ === TOOL EXECUTION RESULTS (USE THIS DATA) ===")
