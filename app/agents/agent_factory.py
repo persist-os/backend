@@ -370,7 +370,7 @@ async def run_agent(
     # CRITICAL: Use post_actions from registry if not explicitly provided (PT:52)
     # This ensures registry-defined post-actions (e.g., StoreToolExecutorA2ANote) are always used
     # Pattern: Registry is SSOT for agent configuration - never default to empty list
-    # Wall of Shame: 2025-01-27 - Defaulted to [] instead of registry post_actions → tool_executor post-actions never executed
+    # Wall of Shame: 2025-01-27 - Defaulted to [] instead of registry post_actions → tool_artifact_executor post-actions never executed
     effective_post_actions = post_actions if post_actions is not None else (registry_config.post_actions or [])
     
     logger.info(

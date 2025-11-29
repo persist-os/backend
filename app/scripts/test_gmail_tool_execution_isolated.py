@@ -237,15 +237,15 @@ async def test_agent_execution(agent_config: Dict[str, Any], user_id: str, proje
         
         try:
             # TEST: Use "chat" agent type (no artifact structure prompts) to test if artifact structure is overwriting tool results
-            # "tool_executor" agent is optimized for tool execution, no artifact structure prompts
-            logger.info("✅ Using 'tool_executor' agent type (optimized for tool execution)")
-            logger.info("   This agent type prioritizes tool calls above all else")
-            logger.info("   No artifact structure instructions, no conversational questions - just tool execution")
+            # "tool_artifact_executor" agent executes tools and generates artifacts in single pass
+            logger.info("✅ Using 'tool_artifact_executor' agent type (tools + artifacts in single pass)")
+            logger.info("   This agent type executes tools and generates artifacts directly")
+            logger.info("   No two-stage pipeline - single LLM call for 50% cost reduction")
             
             result = await run_agent(
                 user_id=user_id,
                 input=prompt,
-                agent_type="tool_executor",  # ✅ USE TOOL_EXECUTOR (specialized for tool execution)
+                agent_type="tool_artifact_executor",  # ✅ USE TOOL_ARTIFACT_EXECUTOR (Phase 7: tool_executor deprecated)
                 provider="google",  # Changed to Google
                 model_id="gemini-2.0-flash-exp",  # Changed to Gemini
                 project_id=project_id,
@@ -260,11 +260,11 @@ async def test_agent_execution(agent_config: Dict[str, Any], user_id: str, proje
             logger.info("=" * 80)
             logger.info("ATTEMPT 2: Falling back to Llama (may have tool calling issues)")
             logger.info("=" * 80)
-            logger.info("✅ Using 'tool_executor' agent type (optimized for tool execution)")
+            logger.info("✅ Using 'tool_artifact_executor' agent type (tools + artifacts in single pass)")
             result = await run_agent(
                 user_id=user_id,
                 input=prompt,
-                agent_type="tool_executor",  # ✅ USE TOOL_EXECUTOR (specialized for tool execution)
+                agent_type="tool_artifact_executor",  # ✅ USE TOOL_ARTIFACT_EXECUTOR (Phase 7: tool_executor deprecated)
                 provider="azure",
                 model_id="llama-4-scout-17b-16e",
                 project_id=project_id,

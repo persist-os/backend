@@ -54,7 +54,9 @@ class OrchestratorService:
         conversation_id: str,
         fingerprint_id: str,
         cognitive_field_id: str,
-        user_input: Optional[str] = None  # NEW: User's original message for feedback extraction
+        user_input: Optional[str] = None,  # User's original message for feedback extraction
+        selected_tool: Optional[str] = None,  # PT:56: Chat-selected tool (backward compatibility)
+        selected_tools: Optional[List[str]] = None  # PT:57: All chat-selected tools (Phase 4: parallel execution)
     ) -> A2ANote:
         """
         Run orchestrator analysis and return A2A notes.
@@ -322,7 +324,9 @@ class OrchestratorService:
                         mission=decision.widget_action.mission,
                         capabilities=decision.widget_action.capabilities,
                         orchestrator_vision=decision.analysis_summary,  # Pass orchestrator's vision
-                        user_input=user_input  # Pass user input for execution_prompt
+                        user_input=user_input,  # Pass user input for execution_prompt
+                        selected_tool=selected_tool,  # PT:56: Pass chat-selected tool (backward compatibility)
+                        selected_tools=selected_tools  # PT:57: Pass all chat-selected tools (Phase 4: parallel execution)
                     )
                 elif decision.widget_action.action == "update":
                     # Resolve widget name to ID programmatically using enriched context
@@ -608,7 +612,9 @@ Analyze this chat exchange and decide what widgets to create or trigger.
         mission: Optional[str],
         capabilities: Optional[List[str]],
         orchestrator_vision: Optional[str] = None,
-        user_input: Optional[str] = None
+        user_input: Optional[str] = None,
+        selected_tool: Optional[str] = None,  # PT:56: Chat-selected tool (backward compatibility)
+        selected_tools: Optional[List[str]] = None  # PT:57: All chat-selected tools (Phase 4: parallel execution)
     ) -> Optional[str]:
         """Create widget programmatically using toolkit function.
         
@@ -656,55 +662,28 @@ Analyze this chat exchange and decide what widgets to create or trigger.
             # Map capabilities to widget_type
             widget_type = "task_tracker" if "tracker" in capabilities else (capabilities[0] if capabilities else "analysis")
             
-            # ✅ PHASE 2: Intelligent tool selection (replaces keyword detection)
-            selected_tool = None
-            try:
-                from app.services.tool_registry import select_tools_for_request, get_tool_registry
-                
-                # Strategy 1: Capability-to-artifact-type mapping (data-driven, no hardcoding)
-                # Match widget capabilities to tool artifact types generically
-                if capabilities:
-                    registry = get_tool_registry()
-                    widget_capabilities = set(cap.lower() for cap in capabilities if cap)
-                    
-                    # Check all tools for artifact type matches
-                    for tool_name, metadata in registry.get_all_tools().items():
-                        tool_artifact_types = set((metadata.artifact_types or []))
-                        
-                        # Match if any widget capability matches any tool artifact type
-                        if widget_capabilities & tool_artifact_types:
-                            selected_tool = tool_name
-                            matched_types = widget_capabilities & tool_artifact_types
-                            logger.info(
-                                f"[OrchestratorService] ✅ Selected tool via capability mapping: {selected_tool} "
-                                f"(matched: {matched_types}, capabilities: {widget_capabilities}, tool_artifacts: {tool_artifact_types})"
-                            )
-                            break
-                
-                # Strategy 2: LLM-based selection (fallback if capability mapping didn't work)
-                if not selected_tool:
-                    user_request = user_input if user_input else mission or widget_name or ""
-                    if user_request:
-                        logger.info(f"[OrchestratorService] 🔍 Selecting tools for request: {user_request[:100]}...")
-                        tool_selection = await select_tools_for_request(user_request, user_id)
-                        
-                        # Lower threshold from 0.8 to 0.6 for better tool assignment
-                        if tool_selection.selected_tools and tool_selection.confidence > 0.6:
-                            selected_tool = tool_selection.selected_tools[0]
-                            logger.info(
-                                f"[OrchestratorService] ✅ Selected tool via LLM: {selected_tool} "
-                                f"(confidence: {tool_selection.confidence:.2f}, rationale: {tool_selection.rationale})"
-                            )
-                        else:
-                            logger.info(
-                                f"[OrchestratorService] No tools selected via LLM "
-                                f"(confidence: {tool_selection.confidence:.2f}, rationale: {tool_selection.rationale})"
-                            )
-            except Exception as e:
-                logger.warning(f"[OrchestratorService] Tool selection failed: {e}", exc_info=True)
-                # Continue without tool selection (graceful degradation)
+            # PT:56 (Early Tool Selection): Use chat-selected tools (single source of truth)
+            # PT:57 (Parallel Tool Execution): Support multiple tools
+            # Chat selects tools before orchestrator, orchestrator uses chat's selection
+            effective_tools = selected_tools if selected_tools else ([selected_tool] if selected_tool else [])
             
-            # Build widget need with orchestrator's vision and selected tool
+            if effective_tools:
+                if len(effective_tools) > 1:
+                    logger.info(
+                        f"[OrchestratorService] 🔧 Using {len(effective_tools)} chat-selected tools: {effective_tools} "
+                        f"(chat selected tools before orchestrator - parallel execution enabled)"
+                    )
+                else:
+                    logger.info(
+                        f"[OrchestratorService] 🔧 Using chat-selected tool: {effective_tools[0]} "
+                        f"(chat selected tools before orchestrator - single source of truth)"
+                    )
+            else:
+                logger.info(
+                    f"[OrchestratorService] No tools selected by chat - widget will use placeholder executor"
+                )
+            
+            # Build widget need with orchestrator's vision and chat-selected tools
             widget_need = {
                 "widget_type": widget_type,
                 "priority": "high",
@@ -712,7 +691,8 @@ Analyze this chat exchange and decide what widgets to create or trigger.
                 "capabilities": capabilities,
                 "config": {},
                 "orchestrator_vision": orchestrator_vision,  # Orchestrator drives the vision
-                "assigned_tool": selected_tool  # ✅ PHASE 2: Store selected tool (Phase 3 moves to schema)
+                "assigned_tool": selected_tool,  # PT:56: Primary tool (backward compatibility)
+                "assigned_tools": effective_tools  # PT:57: All tools (Phase 4: parallel execution)
             }
             
             # Generate widget with assignment fingerprint

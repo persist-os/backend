@@ -110,36 +110,78 @@ class AgentCoordinator:
             f"{plan.total_agents} agents, {plan.max_depth} depth, session={session_id}, execution={execution_id}"
         )
         
-        # Phase 3: Extract and initialize tool (if widget has assigned tool)
-        assigned_tool = widget_config.get("assignedTool") or widget_config.get("assigned_tool")
-        tool_instance = None
+        # Phase 3 & 4: Extract and initialize tools (if widget has assigned tools)
+        # PT:57 (Parallel Tool Execution): Support multiple tools
+        assigned_tools = widget_config.get("assignedTools") or widget_config.get("assigned_tools")
+        assigned_tool = widget_config.get("assignedTool") or widget_config.get("assigned_tool")  # Backward compatibility
         
-        if assigned_tool:
-            logger.info(f"[AGENT_COORD] 🔧 Widget has assigned tool: {assigned_tool} | Family: {plan.family_name}")
-            try:
-                from app.services.tool_initialization_service import initialize_tool
-                
-                # Initialize tool for user (passed directly to agents)
-                tool_instance = await initialize_tool(assigned_tool, user_id)
-                
-                if tool_instance:
-                    tool_type = type(tool_instance).__name__
-                    tool_methods = [m for m in dir(tool_instance) if not m.startswith('_') and callable(getattr(tool_instance, m))]
-                    logger.info(
-                        f"[AGENT_COORD] ✅ Initialized tool: {assigned_tool} | "
-                        f"Type: {tool_type} | "
-                        f"Methods: {tool_methods[:5]} | "
-                        f"Passing to {plan.total_agents} agents"
-                    )
-                else:
-                    logger.warning(f"[AGENT_COORD] ❌ Failed to initialize tool: {assigned_tool} | Returned None")
-            except Exception as e:
-                logger.error(
-                    f"[AGENT_COORD] ❌ Tool initialization failed: {assigned_tool} | "
-                    f"Error: {e} | Family: {plan.family_name}",
-                    exc_info=True
+        # Normalize to list: Use assigned_tools if available, else fallback to assigned_tool (single tool)
+        tool_names = []
+        if assigned_tools:
+            tool_names = assigned_tools if isinstance(assigned_tools, list) else [assigned_tools]
+        elif assigned_tool:
+            tool_names = [assigned_tool]
+        
+        tool_instances = []
+        
+        if tool_names:
+            if len(tool_names) > 1:
+                # PT:57: Multiple tools - use tool_coordinator for parallel execution
+                logger.info(
+                    f"[AGENT_COORD] 🔧 Widget has {len(tool_names)} assigned tools: {tool_names} | "
+                    f"Family: {plan.family_name} | Using parallel execution"
                 )
-                # Continue without tool (graceful degradation)
+                try:
+                    from app.services.tool_coordinator import execute_tools_parallel
+                    
+                    # Initialize tools in parallel with dependency management
+                    initialized_tools_dict = await execute_tools_parallel(tool_names, user_id)
+                    tool_instances = list(initialized_tools_dict.values())
+                    
+                    if tool_instances:
+                        logger.info(
+                            f"[AGENT_COORD] ✅ Initialized {len(tool_instances)}/{len(tool_names)} tools in parallel | "
+                            f"Tools: {list(initialized_tools_dict.keys())} | "
+                            f"Passing to {plan.total_agents} agents"
+                        )
+                    else:
+                        logger.warning(f"[AGENT_COORD] ❌ Failed to initialize any tools: {tool_names}")
+                except Exception as e:
+                    logger.error(
+                        f"[AGENT_COORD] ❌ Parallel tool initialization failed: {tool_names} | "
+                        f"Error: {e} | Family: {plan.family_name}",
+                        exc_info=True
+                    )
+                    # Continue without tools (graceful degradation)
+            else:
+                # Single tool - direct initialization (backward compatibility)
+                tool_name = tool_names[0]
+                logger.info(f"[AGENT_COORD] 🔧 Widget has assigned tool: {tool_name} | Family: {plan.family_name}")
+                try:
+                    from app.services.tool_initialization_service import initialize_tool
+                    
+                    # Initialize tool for user (passed directly to agents)
+                    tool_instance = await initialize_tool(tool_name, user_id)
+                    
+                    if tool_instance:
+                        tool_instances = [tool_instance]
+                        tool_type = type(tool_instance).__name__
+                        tool_methods = [m for m in dir(tool_instance) if not m.startswith('_') and callable(getattr(tool_instance, m))]
+                        logger.info(
+                            f"[AGENT_COORD] ✅ Initialized tool: {tool_name} | "
+                            f"Type: {tool_type} | "
+                            f"Methods: {tool_methods[:5]} | "
+                            f"Passing to {plan.total_agents} agents"
+                        )
+                    else:
+                        logger.warning(f"[AGENT_COORD] ❌ Failed to initialize tool: {tool_name} | Returned None")
+                except Exception as e:
+                    logger.error(
+                        f"[AGENT_COORD] ❌ Tool initialization failed: {tool_name} | "
+                        f"Error: {e} | Family: {plan.family_name}",
+                        exc_info=True
+                    )
+                    # Continue without tool (graceful degradation)
         
         # Storage for agent outputs (keyed by output_key)
         agent_outputs: Dict[str, AgentOutput] = {}
@@ -193,7 +235,7 @@ class AgentCoordinator:
                     dependency_artifact_ids=dependency_artifact_ids,
                     assigned_artifact_id=assigned_artifact_id,  # NEW: Pass assigned artifact ID from plan
                     all_steps=plan.steps,  # Pass all steps to check for concurrent artifact edits
-                    tools=[tool_instance] if tool_instance else None  # Phase 3: Direct tool injection
+                    tools=tool_instances if tool_instances else None  # PT:57: Multiple tools (parallel execution)
                 )
                 
                 # Extract agent output and artifact info
@@ -555,16 +597,16 @@ class AgentCoordinator:
             )
             
             # Step 2: Execute agent via unified run_agent with session tracking
-            # PT:43 (Tool Agent Separation): Two-stage pipeline when tools available
-            # Stage 1: tool_executor (executes tools, stores results in A2A notes)
-            # Stage 2: widget_artifact_executor (reads A2A notes, generates artifacts)
+            # PT:54 (Dual Executor Architecture): Single-stage executor selection with fallback
+            # Select executor based on tool availability (tools → tool_artifact_executor, no tools → placeholder_artifact_executor)
+            # Automatic fallback: tool_artifact_executor → placeholder_artifact_executor on failure
             
-            # Shared context profile for both stages
+            # Shared context profile
             shared_context_profile = ContextProfile(
                 include_user_info=True,
                 include_shards=True,
                 include_project_items=True,
-                include_a2a_notes=True,  # A2A notes bridge between stages (PT:12)
+                include_a2a_notes=True,  # A2A notes for agent coordination
                 manual_overrides={
                     "project_id": project_id,
                     "conversation_id": conversation_id,
@@ -579,102 +621,93 @@ class AgentCoordinator:
                 "role_name": step.role_name
             }
             
-            # PT:43: Two-stage pipeline when tools available
-            stage1_result = None
+            # PT:54: Executor selection with automatic fallback
+            result = None
+            executor_used = None
+            
+            # Check if tools available
             if tools and len(tools) > 0:
-                # Stage 1: Tool Execution (PT:50, PT:43)
+                # Try tool_artifact_executor first (tools + artifacts in single pass)
                 tool_names = [getattr(tool, '__name__', str(type(tool).__name__)) for tool in tools]
                 logger.info(
-                    f"[AGENT_COORD] 🔧 Stage 1: Executing tool_executor for {step.agent_id} with tools: {tool_names}"
+                    f"[AGENT_COORD] 🔧 Executing tool_artifact_executor for {step.agent_id} with tools: {tool_names}"
                 )
                 
-                # Build tool execution prompt (use execution_prompt or fallback to instruction that references conversation)
-                # CRITICAL: Prompt should reference conversation context so tool_executor uses conversation to determine tool usage
-                tool_execution_prompt = execution_prompt or (
-                    f"Based on the conversation context provided, execute the available tools to retrieve the data needed. "
-                    f"Use the conversation history to understand what the user wants and call the appropriate tools with the right parameters."
+                try:
+                    result = await run_agent(
+                        user_id=user_id,
+                        input=prompt,
+                        agent_type="tool_artifact_executor",  # PT:54: Single-stage executor with tools
+                        provider="google",
+                        model_id="gemini-2.0-flash-exp",
+                        project_id=project_id,
+                        widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
+                        session_id=session_id,
+                        operation=operation,  # Pass operation for Universal Prompt System
+                        artifact_type=artifact_type,  # CRITICAL: Pass artifact_type to load artifact-specific prompts
+                        tools=tools,  # Pass tools directly - no A2A notes bridge needed
+                        context_profile=shared_context_profile,
+                        telemetry_context={
+                            **shared_telemetry_context,
+                            "executor": "tool_artifact_executor"
+                        }
+                    )
+                    executor_used = "tool_artifact_executor"
+                    logger.info(
+                        f"[AGENT_COORD] ✅ tool_artifact_executor completed successfully for {step.agent_id}"
+                    )
+                except Exception as e:
+                    # Fallback to placeholder_artifact_executor on failure
+                    logger.warning(
+                        f"[AGENT_COORD] ⚠️ tool_artifact_executor failed for {step.agent_id}: {e} | "
+                        f"Falling back to placeholder_artifact_executor"
+                    )
+                    result = await run_agent(
+                        user_id=user_id,
+                        input=prompt,
+                        agent_type="placeholder_artifact_executor",  # PT:54: Fallback executor
+                        provider="google",
+                        model_id="gemini-2.0-flash-exp",
+                        project_id=project_id,
+                        widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
+                        session_id=session_id,
+                        operation=operation,
+                        artifact_type=artifact_type,
+                        tools=None,  # No tools - uses placeholders
+                        context_profile=shared_context_profile,
+                        telemetry_context={
+                            **shared_telemetry_context,
+                            "executor": "placeholder_artifact_executor",
+                            "fallback_reason": str(e)
+                        }
+                    )
+                    executor_used = "placeholder_artifact_executor"
+            else:
+                # No tools - use placeholder_artifact_executor
+                logger.info(
+                    f"[AGENT_COORD] 🎨 Executing placeholder_artifact_executor for {step.agent_id} | "
+                    f"Artifact type: {artifact_type} | Operation: {operation} | No tools available"
                 )
                 
-                stage1_result = await run_agent(
+                result = await run_agent(
                     user_id=user_id,
-                    input=tool_execution_prompt,
-                    agent_type="tool_executor",  # PT:50: Tool Executor Agent Type
+                    input=prompt,
+                    agent_type="placeholder_artifact_executor",  # PT:54: Placeholder executor for no-tool artifacts
                     provider="google",
                     model_id="gemini-2.0-flash-exp",
                     project_id=project_id,
                     widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
-                    session_id=conversation_id,  # CRITICAL: Use conversation_id for A2A note storage
-                    tools=tools,  # Pass tools to tool_executor
+                    session_id=session_id,
+                    operation=operation,
+                    artifact_type=artifact_type,
+                    tools=None,  # No tools - uses placeholders
                     context_profile=shared_context_profile,
                     telemetry_context={
                         **shared_telemetry_context,
-                        "stage": "tool_execution",
-                        "project_id": project_id,  # CRITICAL: Include for A2A note storage
-                        "conversation_id": conversation_id  # CRITICAL: Include for A2A note storage
+                        "executor": "placeholder_artifact_executor"
                     }
                 )
-                
-                # Log Stage 1 results
-                # CRITICAL: Tool calls are in messages, not run_output.tool_calls
-                # Post-action handles tool call detection - just log completion
-                tool_calls_detected = False
-                if hasattr(stage1_result, 'run_output') and hasattr(stage1_result.run_output, 'messages'):
-                    for msg in stage1_result.run_output.messages:
-                        if hasattr(msg, 'tool_calls') and msg.tool_calls:
-                            tool_calls_detected = True
-                            tool_names_called = []
-                            for tc in msg.tool_calls:
-                                if isinstance(tc, dict):
-                                    func = tc.get('function', {})
-                                    tool_name = func.get('name', 'unknown') if isinstance(func, dict) else 'unknown'
-                                    tool_names_called.append(tool_name)
-                                elif hasattr(tc, 'function'):
-                                    tool_name = getattr(tc.function, 'name', 'unknown') if hasattr(tc, 'function') else 'unknown'
-                                    tool_names_called.append(tool_name)
-                            
-                            if tool_names_called:
-                                logger.info(
-                                    f"[AGENT_COORD] ✅ Stage 1: tool_executor executed {len(msg.tool_calls)} tool calls | "
-                                    f"Tools called: {tool_names_called}"
-                                )
-                                break
-                
-                if not tool_calls_detected:
-                    logger.info(
-                        f"[AGENT_COORD] ℹ️ Stage 1: tool_executor completed | "
-                        f"Tool call detection handled by post-action (A2A notes will contain results) | "
-                        f"Available tools: {tool_names}"
-                    )
-            
-            # Stage 2: Artifact Generation (PT:43, PT:12)
-            # CRITICAL: Use widget_artifact_executor agent_type so Universal Prompt System loads artifact-specific prompts
-            # Pass artifact_type so artifact-specific instructions are loaded (e.g., artifacts/report.txt)
-            # Pass operation to trigger Universal Prompt System prompt composition
-            # CRITICAL: Use Google Gemini for artifact generation - much better at structured JSON output
-            logger.info(
-                f"[AGENT_COORD] 🎨 Stage 2: Executing widget_artifact_executor for {step.agent_id} | "
-                f"Artifact type: {artifact_type} | Operation: {operation}"
-            )
-            
-            result = await run_agent(
-                user_id=user_id,
-                input=prompt,
-                agent_type="widget_artifact_executor",  # CRITICAL: Use correct agent_type to load prompts
-                provider="google",  # Changed from azure - Gemini is better at structured output
-                model_id="gemini-2.0-flash-exp",  # Changed from llama - better JSON generation
-                project_id=project_id,
-                widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
-                session_id=session_id,
-                operation=operation,  # Pass operation for Universal Prompt System
-                artifact_type=artifact_type,  # CRITICAL: Pass artifact_type to load artifact-specific prompts
-                # output_schema removed - use manual parsing instead (see PARSING_FIX_COMPLETE.md)
-                tools=None,  # PT:43: NO tools - reads from A2A notes (Stage 1 stored results)
-                context_profile=shared_context_profile,  # A2A notes already included from Stage 1
-                telemetry_context={
-                    **shared_telemetry_context,
-                    "stage": "artifact_generation"
-                }
-            )
+                executor_used = "placeholder_artifact_executor"
             
             execution_time = (datetime.now() - start_time).total_seconds()
             
