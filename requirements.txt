@@ -40,6 +40,10 @@ google-cloud-storage>=2.10.0
 google-cloud-iam>=2.15.0
 google-cloud-tasks
 
+# Google Maps API (for GoogleMapTools)
+googlemaps>=4.10.0
+google-maps-places>=1.0.0
+
 # Payment & Subscriptions
 stripe>=7.0.0
 

@@ -265,18 +265,9 @@ AGENT_REGISTRY: dict[str, AgentType] = {
         model_settings=AIModelConfig(temperature=0.8),
         tool_choice="auto"
     ),
-    "tool_executor": AgentType(
-        name="tool_executor",
-        prompt_files=["system", "instructions"],
-        platform_prompts=["identity"],
-        writes_a2a_notes=True,
-        reads_a2a_notes=False,
-        requires_tools=True,
-        fallback_chain=GOOGLE_FALLBACKS,
-        model_settings=AIModelConfig(temperature=0.0),
-        tool_choice="auto",
-        post_actions=["StoreToolExecutorA2ANote"]  # PT:50: Store complete output to A2A notes
-    ),
+    # DEPRECATED: tool_executor removed (Phase 7) - replaced by tool_artifact_executor
+    # tool_executor was part of old two-stage pipeline (tool_executor → widget_artifact_executor)
+    # New architecture uses tool_artifact_executor (single-stage: tools + artifacts in one call)
     "widget_artifact_executor": AgentType(
         name="widget_artifact_executor",
         prompt_files=["system", "instructions", "a2a_vector_native"],
@@ -286,6 +277,29 @@ AGENT_REGISTRY: dict[str, AgentType] = {
         requires_tools=False,
         fallback_chain=GOOGLE_FALLBACKS,
         post_actions=["StoreToolResultsA2ANote"]  # PT:50: Store tool results in A2A notes when tools are used
+    ),
+    "tool_artifact_executor": AgentType(
+        name="tool_artifact_executor",
+        prompt_files=["system", "instructions", "a2a_vector_native"],
+        platform_prompts=["identity", "mission", "architecture"],
+        writes_a2a_notes=True,
+        reads_a2a_notes=True,
+        requires_tools=True,  # MANDATORY - must have tools
+        tool_choice="auto",  # Always allow tool calls
+        fallback_chain=GOOGLE_FALLBACKS,
+        model_settings=AIModelConfig(temperature=0.0),  # Deterministic tool execution
+        post_actions=[]  # No separate tool storage - tools available directly
+    ),
+    "placeholder_artifact_executor": AgentType(
+        name="placeholder_artifact_executor",
+        prompt_files=["system", "instructions", "a2a_vector_native"],
+        platform_prompts=["identity", "mission", "architecture"],
+        writes_a2a_notes=True,
+        reads_a2a_notes=True,
+        requires_tools=False,  # NO tools - uses placeholders
+        tools=None,  # Explicitly no tools
+        fallback_chain=GOOGLE_FALLBACKS,
+        post_actions=[]  # No tool storage needed
     ),
 
     # ==========================================================================

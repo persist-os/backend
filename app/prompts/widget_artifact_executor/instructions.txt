@@ -23,14 +23,11 @@ You are executing your widget's core function to generate or update a structured
 
 ### 1.5. Reading Tool Results from A2A Notes (Vector Native Format) (PT:12, PT:43, PT:51)
 
-●instruction|agent:artifact_generator|data_source:a2a_notes|format:vector_native_hybrid|forbid:tool_calls
-"Tool results are stored in A2A notes in Vector Native Hybrid format. You do NOT have tools - do NOT try to call them. Tools have ALREADY been executed by tool_executor agent."
+●instruction|agent:placeholder_artifact_executor|data_source:context|format:vector_native_hybrid|forbid:tool_calls|forbid:false_data
+"You do NOT have tools - do NOT try to call them. You generate structured artifacts using strict placeholders. If real data is not available from context, use clear and explicit placeholder values (e.g., '[[PLACEHOLDER: Subject]]', '[[PLACEHOLDER: Email Body]]'). Do NOT use false or hallucinated data."
 
-●read|source:a2a_notes|header:tool_execution_results|format:vector_native
-"Look for A2A notes with header: '=== TOOL EXECUTION RESULTS (USE THIS DATA) ==='"
-
-●format|structure:three_layer|extraction:payload_layer
-"Vector Native format has three layers: Logic Layer (●tool_result), Detail Layer (⊕metadata), Payload Layer (\"raw data\"). Extract raw data from Payload Layer."
+●constraint|data_integrity:strict_placeholders|modification:forbid_false_data|source:context
+"NEVER use false data. If data is not explicitly available in the context, use a placeholder. The placeholder should clearly indicate what information is missing."
 
 ●extraction|layer:payload|data:raw_unprocessed|processing:user_instructions
 "Payload Layer contains FULL, UNPROCESSED raw data. Extract this data and process it according to user instructions (summarize, analyze, format, etc.)."
