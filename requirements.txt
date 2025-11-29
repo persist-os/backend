@@ -41,8 +41,8 @@ google-cloud-iam>=2.15.0
 google-cloud-tasks
 
 # Google Maps API (for GoogleMapTools)
-googlemaps>=4.10.0
-google-maps-places>=1.0.0
+googlemaps
+google-maps-places
 
 # Payment & Subscriptions
 stripe>=7.0.0
@@ -56,7 +56,7 @@ firebase-admin>=6.0.0
 # Content Processing
 youtube_transcript_api>=0.6.1
 youtube-comment-downloader>=0.1.0
-crawl4ai>=0.1.0
+crawl4ai
 googlesearch-python
 praw>=7.8.0
 
