@@ -1021,6 +1021,25 @@ class OrchestratorAnalysisAction(PostAction):
                 from app.agents.chat_engine.orchestrator_service import get_orchestrator_service
                 orchestrator = get_orchestrator_service()
                 
+                # PT:56 (Early Tool Selection): Extract tool selection from chat metadata
+                # PT:57 (Parallel Tool Execution): Support multiple tools
+                tool_selection = context.get("tool_selection")
+                selected_tool = None
+                selected_tools = []
+                if tool_selection and isinstance(tool_selection, dict):
+                    selected_tool = tool_selection.get("selected_tool")  # Primary tool (backward compatibility)
+                    selected_tools = tool_selection.get("selected_tools", [])  # All tools (Phase 4: parallel execution)
+                    if selected_tools:
+                        logger.info(
+                            f"[OrchestratorAction] 🔧 Using chat-selected tools: {selected_tools} "
+                            f"(confidence: {tool_selection.get('confidence', 0):.2f}, count: {len(selected_tools)})"
+                        )
+                    elif selected_tool:
+                        logger.info(
+                            f"[OrchestratorAction] 🔧 Using chat-selected tool: {selected_tool} "
+                            f"(confidence: {tool_selection.get('confidence', 0):.2f})"
+                        )
+                
                 logger.info(f"[OrchestratorAction] 🤖 Calling analyze_and_orchestrate...")
                 
                 # SAFETY: Add timeout to prevent hanging (orchestrator should never block chat)
@@ -1034,7 +1053,9 @@ class OrchestratorAnalysisAction(PostAction):
                             conversation_id=conversation_id,
                             fingerprint_id=fingerprint_id,
                             cognitive_field_id=cognitive_field_id,
-                            user_input=user_input  # NEW: Pass user input for feedback extraction
+                            user_input=user_input,  # Pass user input for feedback extraction
+                            selected_tool=selected_tool,  # PT:56: Pass chat-selected tool to orchestrator (backward compatibility)
+                            selected_tools=selected_tools  # PT:57: Pass all chat-selected tools (Phase 4: parallel execution)
                         ),
                         timeout=60.0  # 60 second timeout - orchestrator is background
                     )
@@ -1279,7 +1300,7 @@ class StoreToolResultsA2ANoteAction(PostAction):
     Store tool execution results (including complete raw output) in A2A notes.
     
     Pattern: PT:50 (Tool Executor Agent Type)
-    Works for any agent type that uses tools (tool_executor, widget_artifact_executor, etc.)
+    Works for any agent type that uses tools (tool_artifact_executor, widget_artifact_executor, etc.)
     Stores ENTIRE raw output so artifact generator can use it.
     """
     
@@ -1289,7 +1310,7 @@ class StoreToolResultsA2ANoteAction(PostAction):
         events: List[AgnoRunEvent],
         context: Dict[str, Any]
     ) -> None:
-        """Store tool execution results in A2A notes (tool_executor always posts, others only if tools used)."""
+        """Store tool execution results in A2A notes (tool_artifact_executor always posts, others only if tools used)."""
         try:
             from app.convex_toolkit.api.a2a_notes_convex import store_a2a_note
             
@@ -1356,14 +1377,14 @@ class StoreToolResultsA2ANoteAction(PostAction):
                                     logger.info(f"[StoreToolResultsA2ANote] Added tool call: {tool_name} with args: {args}")
             
             # Get agent_id from context (fallback to agent_type or default)
-            agent_id = context.get("agent_id") or context.get("agent_type") or "tool_executor"
+            agent_id = context.get("agent_id") or context.get("agent_type") or "tool_artifact_executor"
             agent_type = context.get("agent_type") or agent_id
             
-            # CRITICAL: tool_executor agents ALWAYS post A2A notes (even if no tool calls detected)
-            # This ensures raw output flows to artifact generator regardless of tool call status
-            # Pattern: PT:50 (Tool Executor Agent Type) - tool_executor must always post for data flow
-            # Why: Conditional blocking breaks two-stage pipeline (PT:51) - artifact generator needs raw output
-            is_tool_executor = agent_type == "tool_executor" or agent_id == "tool_executor"
+            # CRITICAL: tool_artifact_executor agents ALWAYS post A2A notes (even if no tool calls detected)
+            # This ensures raw output flows to other agents regardless of tool call status
+            # Pattern: PT:54 (Dual Executor Architecture) - tool_artifact_executor handles tools + artifacts
+            # DEPRECATED: tool_executor removed (Phase 7) - replaced by tool_artifact_executor
+            is_tool_executor = agent_type == "tool_artifact_executor" or agent_id == "tool_artifact_executor"
             
             if len(tool_calls) == 0:
                 if is_tool_executor:
@@ -1456,7 +1477,8 @@ ACTION_REGISTRY = {
     "OrchestratorAnalysis": OrchestratorAnalysisAction,  # Lyra Track 1: Dual-agent chat orchestration
     "EnqueueContextEnrichmentFeedback": EnqueueContextEnrichmentFeedbackAction,
     "StoreToolResultsA2ANote": StoreToolResultsA2ANoteAction,  # PT:50: Store tool results in A2A notes (any agent type)
-    "StoreToolExecutorA2ANote": StoreToolResultsA2ANoteAction,  # Alias for backward compatibility
+    # DEPRECATED: StoreToolExecutorA2ANote removed (Phase 7) - use StoreToolResultsA2ANote instead
+    # "StoreToolExecutorA2ANote": StoreToolResultsA2ANoteAction,  # Removed - tool_executor deprecated
 }
 
 

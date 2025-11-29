@@ -119,14 +119,30 @@ class ToolRegistry:
         Returns:
             ToolSelectionOutput with selected tools, confidence, and rationale
         """
-        # Build list of available tools with descriptions
+        # Build list of available tools with enhanced descriptions
         available_tools = []
         for tool_name, metadata in self._tools.items():
-            tool_info = f"- {tool_name}: {metadata.description}"
+            # Start with detailed description if available, otherwise use basic description
+            tool_info = f"- {tool_name}: {metadata.detailed_description or metadata.description}"
+            
+            # Add use cases if available
+            if metadata.use_cases:
+                tool_info += f"\n  Use Cases: {', '.join(metadata.use_cases)}"
+            
+            # Add user intent keywords if available
+            if metadata.user_intent_keywords:
+                tool_info += f"\n  User Intent Indicators: {', '.join(metadata.user_intent_keywords)}"
+            
+            # Add example requests if available
+            if metadata.example_requests:
+                tool_info += f"\n  Example Requests: {', '.join(metadata.example_requests[:3])}"  # Limit to 3 examples
+            
+            # Add capabilities and artifact types
             if metadata.capabilities:
-                tool_info += f" (capabilities: {', '.join(metadata.capabilities)})"
+                tool_info += f"\n  Capabilities: {', '.join(metadata.capabilities)}"
             if metadata.artifact_types:
-                tool_info += f" (generates: {', '.join(metadata.artifact_types)})"
+                tool_info += f"\n  Generates: {', '.join(metadata.artifact_types)}"
+            
             available_tools.append(tool_info)
         
         tools_list = "\n".join(available_tools) if available_tools else "No tools available"
@@ -141,17 +157,25 @@ AVAILABLE TOOLS:
 {tools_list}
 
 INSTRUCTIONS:
-1. Analyze the user request to determine what tools (if any) are needed
-2. Select tools that match the user's intent (e.g., email-related requests need GmailTools)
-3. Only select tools that are clearly relevant to the request
-4. If no tools are needed, return an empty list
-5. Provide a confidence score (0.0 to 1.0) based on how certain you are about the selection
-6. Explain your reasoning in the rationale field
+1. **Read the detailed descriptions carefully** - Each tool includes use cases, user intent keywords, and example requests
+2. **Match user intent to tool capabilities** - Look for keywords, phrases, or scenarios that match the tool's use cases
+3. **Consider implicit needs** - Users may not explicitly mention tools, but their request may require tool capabilities:
+   - Location/place requests → GoogleMapsTools
+   - Email-related requests → GmailTools
+   - Website/web content requests → Crawl4AITools
+4. **Check example requests** - If the user's request is similar to any tool's example requests, that tool is likely needed
+5. **Only select tools that are clearly relevant** - Don't select tools if the user's request doesn't match any use cases
+6. **Provide confidence score** (0.0 to 1.0) based on:
+   - How well the request matches use cases and keywords (high confidence)
+   - How similar the request is to example requests (high confidence)
+   - Whether the tool is necessary for completing the task (high confidence)
+   - If the request is vague or doesn't clearly need a tool (low confidence)
+7. **Explain your reasoning** in the rationale field, referencing specific use cases, keywords, or examples that matched
 
 Return your selection as structured output with:
-- selected_tools: List of tool names (e.g., ["GmailTools"] or [])
+- selected_tools: List of tool names (e.g., ["GoogleMapsTools"] or [])
 - confidence: Confidence score from 0.0 to 1.0
-- rationale: Brief explanation of why these tools were selected
+- rationale: Brief explanation referencing which use cases, keywords, or examples matched the user's request
 """
         
         try:
@@ -282,6 +306,94 @@ def get_artifact_types_for_tool(tool_name: str) -> List[str]:
 # TOOL INITIALIZATION WRAPPERS
 # ==============================================================================
 
+async def _initialize_google_maps_tools(user_id: str) -> Any:
+    """
+    Initialize GoogleMapTools for a user.
+    
+    This function is called by ToolInitializationService (Phase 5).
+    It follows the init_function pattern: takes user_id, returns initialized tool.
+    
+    Pattern: PT:5 (Centralized Abstraction), PT:50 (Toolkit Tool Metadata Injection)
+    
+    Args:
+        user_id: User ID (not used for Google Maps, but required for pattern consistency)
+        
+    Returns:
+        Initialized GoogleMapTools instance
+        
+    Raises:
+        ValueError: If API key cannot be obtained or tool cannot be initialized
+    """
+    import os
+    
+    try:
+        # Get API key from environment
+        api_key = os.getenv("GOOGLE_MAPS_API_KEY")
+        if not api_key:
+            raise ValueError("GOOGLE_MAPS_API_KEY environment variable not set")
+        
+        # Import GoogleMapTools from agno library (note: singular "Map", not "Maps")
+        try:
+            from agno.tools.google_maps import GoogleMapTools
+        except ImportError:
+            # Fallback: Try alternative import path
+            try:
+                from agno.tools import GoogleMapTools
+            except ImportError:
+                logger.warning("GoogleMapTools not available from agno.tools, using placeholder")
+                raise ValueError("GoogleMapTools initialization not yet implemented (Phase 5)")
+        
+        # Initialize GoogleMapTools with API key (parameter is 'key', not 'api_key')
+        google_maps_tools = GoogleMapTools(key=api_key)
+        
+        logger.info(f"✅ Successfully initialized GoogleMapTools")
+        return google_maps_tools
+    except Exception as e:
+        logger.error(f"Failed to initialize GoogleMapTools: {e}")
+        raise ValueError(f"Cannot initialize GoogleMapTools: {e}")
+
+
+async def _initialize_crawl4ai_tools(user_id: str) -> Any:
+    """
+    Initialize Crawl4AITools for a user.
+    
+    This function is called by ToolInitializationService (Phase 5).
+    It follows the init_function pattern: takes user_id, returns initialized tool.
+    
+    Pattern: PT:5 (Centralized Abstraction), PT:50 (Toolkit Tool Metadata Injection)
+    
+    Args:
+        user_id: User ID (not used for Crawl4AI, but required for pattern consistency)
+        
+    Returns:
+        Initialized Crawl4AITools instance
+        
+    Raises:
+        ValueError: If tool cannot be initialized
+    """
+    try:
+        # Import Crawl4AITools from agno library
+        try:
+            from agno.tools.crawl4ai import Crawl4AITools
+        except ImportError:
+            # Fallback: Try alternative import path
+            try:
+                from agno.tools import Crawl4AITools
+            except ImportError:
+                logger.warning("Crawl4AITools not available from agno.tools, using placeholder")
+                raise ValueError("Crawl4AITools initialization not yet implemented (Phase 5)")
+        
+        # Initialize Crawl4AITools with default config
+        # Crawl4AI doesn't require API keys - uses default configuration
+        crawl4ai_tools = Crawl4AITools()
+        
+        logger.info(f"✅ Successfully initialized Crawl4AITools")
+        return crawl4ai_tools
+    except Exception as e:
+        logger.error(f"Failed to initialize Crawl4AITools: {e}")
+        raise ValueError(f"Cannot initialize Crawl4AITools: {e}")
+
+
 async def _initialize_gmail_tools(user_id: str) -> Any:
     """
     Initialize GmailTools for a user.
@@ -387,13 +499,130 @@ def register_all_tools():
     gmail_metadata = ToolMetadata(
         name="GmailTools",
         description="Gmail API tools for reading, sending, and searching emails",
-        capabilities=["read_emails", "send_emails", "search_emails"],
+        detailed_description=(
+            "Access and manage Gmail accounts to read, send, search, and organize emails. "
+            "This tool connects to the user's Gmail account (requires OAuth2 authentication) and can "
+            "retrieve real email data, compose and send emails, search through email history, and extract "
+            "information from email threads. Use this when users need to work with their actual email data, "
+            "send emails on their behalf, or analyze their email communications."
+        ),
+        capabilities=["read_emails", "send_emails", "search_emails", "get_email_threads", "compose_emails"],
         artifact_types=["email"],
+        use_cases=[
+            "User wants to send an email or draft an email",
+            "User needs to find specific emails or search email history",
+            "User wants to analyze their email communications or inbox",
+            "User mentions checking emails, reading messages, or email content",
+            "User needs to follow up on emails or respond to messages",
+            "User wants to extract information from their email account"
+        ],
+        user_intent_keywords=[
+            "send email", "compose email", "draft email", "email someone", "reach out via email",
+            "check my emails", "read my emails", "find email", "search emails", "email from",
+            "reply to email", "respond to", "follow up email", "email thread", "inbox",
+            "my gmail", "my emails", "email account", "email history", "recent emails"
+        ],
+        example_requests=[
+            "Send an email to john@example.com about the project update",
+            "Find all emails from last week about the meeting",
+            "Check my inbox for any urgent messages",
+            "Draft an email to follow up on the proposal",
+            "What emails did I receive about the conference?",
+            "Search for emails containing 'invoice' from the last month"
+        ],
         init_function=_initialize_gmail_tools,
         requires_auth=True,
         auth_type="oauth2"
     )
     
     registry.register_tool(gmail_metadata)
+    
+    # Register GoogleMapsTools (Phase 5)
+    google_maps_metadata = ToolMetadata(
+        name="GoogleMapsTools",
+        description="Google Maps API tools for location search, directions, geocoding",
+        detailed_description=(
+            "Search for places, get directions, find locations, and work with geographic data using Google Maps. "
+            "This tool can find businesses, restaurants, services, and points of interest by name or category. "
+            "It can calculate routes and travel times between locations, convert addresses to coordinates (geocoding), "
+            "and convert coordinates back to addresses (reverse geocoding). Use this when users mention locations, "
+            "places, addresses, directions, travel, or need to find businesses or services in a specific area. "
+            "Perfect for creating location-based lists, finding nearby options, or planning routes."
+        ),
+        capabilities=["search_places", "get_directions", "geocode_address", "reverse_geocode", "get_distance_matrix", "validate_address"],
+        artifact_types=["structured_list", "report"],
+        use_cases=[
+            "User wants to find places, businesses, or services (e.g., 'find coffee shops', 'restaurants near me')",
+            "User mentions locations, addresses, or geographic areas",
+            "User needs directions or route planning between locations",
+            "User wants to compare options in different locations",
+            "User asks about 'nearby', 'close to', 'in [city/area]', or 'around [location]'",
+            "User needs location data for a list or report (e.g., 'best restaurants in SF')",
+            "User mentions travel, visiting places, or going somewhere"
+        ],
+        user_intent_keywords=[
+            "find", "search for", "look for", "places", "restaurants", "coffee shops", "hotels", "stores",
+            "near me", "nearby", "close to", "in [city]", "around [location]", "at [address]",
+            "directions", "how to get to", "route", "travel time", "distance", "how far",
+            "location", "address", "where is", "where to find", "best [places] in [city]",
+            "top [places]", "recommended [places]", "list of [places] in [area]"
+        ],
+        example_requests=[
+            "Find coffee shops in San Francisco",
+            "What are the best restaurants near downtown?",
+            "I need directions from the airport to downtown",
+            "Find hotels close to the convention center",
+            "Search for gyms in my area",
+            "What are the top-rated restaurants in New York?",
+            "Find all the coffee shops near 123 Main St",
+            "I'm looking for places to visit in Paris"
+        ],
+        init_function=_initialize_google_maps_tools,
+        requires_auth=False,  # API key from environment
+        auth_type="api_key"
+    )
+    registry.register_tool(google_maps_metadata)
+    
+    # Register Crawl4AITools (Phase 5)
+    crawl4ai_metadata = ToolMetadata(
+        name="Crawl4AITools",
+        description="Web crawling and scraping tools for extracting content from websites",
+        detailed_description=(
+            "Extract and analyze content from websites by crawling web pages and scraping information. "
+            "This tool can visit URLs, extract text, images, links, and structured data from web pages, "
+            "follow links to crawl entire websites, and extract specific information from HTML. "
+            "Use this when users mention websites, URLs, web pages, online content, or need to gather "
+            "information from the internet. Perfect for research, data collection, competitive analysis, "
+            "or extracting information from multiple web sources."
+        ),
+        capabilities=["web_crawler", "extract_content", "scrape_website", "extract_text", "follow_links"],
+        artifact_types=["report", "structured_list"],
+        use_cases=[
+            "User mentions a website, URL, or web page they want information from",
+            "User wants to extract data or content from online sources",
+            "User needs to research information from multiple websites",
+            "User mentions 'scrape', 'crawl', 'extract from website', or 'get data from URL'",
+            "User wants to analyze or compare information from different websites",
+            "User needs to gather information from the internet or online sources"
+        ],
+        user_intent_keywords=[
+            "website", "url", "web page", "scrape", "crawl", "extract from", "get data from",
+            "information from", "content from", "read from", "analyze website", "check website",
+            "visit website", "online", "internet", "web", "from [url]", "from [website]"
+        ],
+        example_requests=[
+            "Extract information from https://example.com",
+            "Scrape data from this website",
+            "Get the content from this URL",
+            "Crawl this website and extract all the product information",
+            "Analyze the content from these web pages",
+            "Extract text and links from this website"
+        ],
+        init_function=_initialize_crawl4ai_tools,
+        requires_auth=False,  # No auth needed
+        auth_type=None
+    )
+    registry.register_tool(crawl4ai_metadata)
+    
     logger.info("All tools registered successfully")
 

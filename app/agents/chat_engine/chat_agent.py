@@ -238,6 +238,38 @@ class ChatAgent:
                     f"[ChatAgent] ⚠️ Model selection returned no decision_id - model_config keys: {list(model_config.keys())}"
                 )
             
+            # PT:56 (Early Tool Selection): Select tools at chat level before orchestrator
+            # Chat selects tools early so it can ask clarifying questions and guide conversation
+            selected_tool = None
+            tool_selection_metadata = None
+            try:
+                from app.services.tool_registry import select_tools_for_request
+                
+                logger.info(f"[ChatAgent] 🔍 Selecting tools for user request: {input_text[:100]}...")
+                tool_selection = await select_tools_for_request(input_text, safe_user_id)
+                
+                if tool_selection.selected_tools and tool_selection.confidence > 0.6:
+                    # PT:57 (Parallel Tool Execution): Support multiple tools
+                    selected_tool = tool_selection.selected_tools[0]  # Primary tool (for backward compatibility)
+                    tool_selection_metadata = {
+                        "selected_tool": selected_tool,  # Primary tool (backward compatibility)
+                        "selected_tools": tool_selection.selected_tools,  # All selected tools (Phase 4: parallel execution)
+                        "confidence": tool_selection.confidence,
+                        "rationale": tool_selection.rationale
+                    }
+                    logger.info(
+                        f"[ChatAgent] ✅ Selected tool: {selected_tool} "
+                        f"(confidence: {tool_selection.confidence:.2f}, rationale: {tool_selection.rationale})"
+                    )
+                else:
+                    logger.info(
+                        f"[ChatAgent] No tools selected "
+                        f"(confidence: {tool_selection.confidence:.2f}, rationale: {tool_selection.rationale})"
+                    )
+            except Exception as e:
+                logger.warning(f"[ChatAgent] Tool selection failed: {e}", exc_info=True)
+                # Continue without tool selection (graceful degradation)
+            
             # Prepare the full context for the agent
             agent_input = prepare_agent_input(
                 input_text, conversation_history, user_info, notepad_context, file_attachments
@@ -273,7 +305,8 @@ class ChatAgent:
                 "widget_output_id": self.widget_output_id,
                 "conversation_type": self.conversation_type,
                 "file_attachments": file_attachments,
-                "output_type": "chat"
+                "output_type": "chat",
+                "tool_selection": tool_selection_metadata  # PT:56: Pass tool selection to orchestrator
             }
             
             # Use run_agent() with stream=False for non-streaming response
