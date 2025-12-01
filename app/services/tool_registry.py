@@ -105,16 +105,18 @@ class ToolRegistry:
     async def select_tools_for_request(
         self,
         user_request: str,
-        user_id: str
+        user_id: str,
+        conversation_summary: Optional[str] = None
     ) -> ToolSelectionOutput:
         """
         Intelligently select tools for a user request using LLM.
         
-        Pattern: PT:42 (Intelligent Tool Selection), L:X (Structured Output)
+        Pattern: PT:42 (Intelligent Tool Selection), PT:12 (Context Enrichment), L:X (Structured Output)
         
         Args:
             user_request: The user's request text
             user_id: User ID for context
+            conversation_summary: Optional conversation summary or recent messages for context-aware tool selection
             
         Returns:
             ToolSelectionOutput with selected tools, confidence, and rationale
@@ -147,10 +149,18 @@ class ToolRegistry:
         
         tools_list = "\n".join(available_tools) if available_tools else "No tools available"
         
+        # Build conversation context section if available
+        conversation_context_section = ""
+        if conversation_summary:
+            conversation_context_section = f"""
+CONVERSATION CONTEXT:
+{conversation_summary}
+
+"""
+        
         # Build selection prompt
         selection_prompt = f"""Analyze the user request and select appropriate tools from the available tools list.
-
-USER REQUEST:
+{conversation_context_section}USER REQUEST:
 {user_request}
 
 AVAILABLE TOOLS:
@@ -164,13 +174,14 @@ INSTRUCTIONS:
    - Email-related requests → GmailTools
    - Website/web content requests → Crawl4AITools
 4. **Check example requests** - If the user's request is similar to any tool's example requests, that tool is likely needed
-5. **Only select tools that are clearly relevant** - Don't select tools if the user's request doesn't match any use cases
-6. **Provide confidence score** (0.0 to 1.0) based on:
+5. **Consider tools mentioned in previous messages** - If conversation context is provided, check if tools were already mentioned or selected in earlier messages to avoid redundant analysis
+6. **Only select tools that are clearly relevant** - Don't select tools if the user's request doesn't match any use cases
+7. **Provide confidence score** (0.0 to 1.0) based on:
    - How well the request matches use cases and keywords (high confidence)
    - How similar the request is to example requests (high confidence)
    - Whether the tool is necessary for completing the task (high confidence)
    - If the request is vague or doesn't clearly need a tool (low confidence)
-7. **Explain your reasoning** in the rationale field, referencing specific use cases, keywords, or examples that matched
+8. **Explain your reasoning** in the rationale field, referencing specific use cases, keywords, or examples that matched
 
 Return your selection as structured output with:
 - selected_tools: List of tool names (e.g., ["GoogleMapsTools"] or [])
@@ -269,7 +280,11 @@ def list_available_tools() -> List[str]:
     return registry.list_available_tools()
 
 
-async def select_tools_for_request(user_request: str, user_id: str) -> ToolSelectionOutput:
+async def select_tools_for_request(
+    user_request: str, 
+    user_id: str, 
+    conversation_summary: Optional[str] = None
+) -> ToolSelectionOutput:
     """
     Intelligently select tools for a user request.
     
@@ -278,12 +293,13 @@ async def select_tools_for_request(user_request: str, user_id: str) -> ToolSelec
     Args:
         user_request: The user's request text
         user_id: User ID for context
+        conversation_summary: Optional conversation summary or recent messages for context-aware tool selection
         
     Returns:
         ToolSelectionOutput with selected tools, confidence, and rationale
     """
     registry = get_tool_registry()
-    return await registry.select_tools_for_request(user_request, user_id)
+    return await registry.select_tools_for_request(user_request, user_id, conversation_summary)
 
 
 def get_artifact_types_for_tool(tool_name: str) -> List[str]:

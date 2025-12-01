@@ -265,6 +265,17 @@ AGENT_REGISTRY: dict[str, AgentType] = {
         model_settings=AIModelConfig(temperature=0.8),
         tool_choice="auto"
     ),
+    "team_leader": AgentType(
+        name="team_leader",
+        prompt_files=["system", "instructions", "description"],
+        platform_prompts=["identity", "mission", "architecture"],
+        writes_a2a_notes=True,
+        reads_a2a_notes=True,
+        requires_tools=False,
+        fallback_chain=GOOGLE_FALLBACKS,
+        model_settings=AIModelConfig(temperature=0.7),
+        tool_choice="none"
+    ),
     # DEPRECATED: tool_executor removed (Phase 7) - replaced by tool_artifact_executor
     # tool_executor was part of old two-stage pipeline (tool_executor → widget_artifact_executor)
     # New architecture uses tool_artifact_executor (single-stage: tools + artifacts in one call)

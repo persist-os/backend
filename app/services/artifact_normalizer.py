@@ -97,7 +97,9 @@ class ArtifactNormalizer:
                         layout = extracted_data_model.get("layout")
                         if layout:
                             # Validate layout matches artifact type (using centralized service)
-                            artifact_type_for_layout = normalized_data.get("type", "structured_list")
+                            # CRITICAL: Use artifact_type parameter (from step config) instead of extracted type
+                            # Step config is authoritative - LLM output type might be wrong if output is malformed
+                            artifact_type_for_layout = artifact_type if (artifact_type and artifact_type in VALID_ARTIFACT_TYPES) else normalized_data.get("type", "structured_list")
                             allowed_layouts = validator.get_allowed_layouts(artifact_type_for_layout)
                             if layout not in allowed_layouts:
                                 # Invalid layout - fix it
@@ -116,7 +118,10 @@ class ArtifactNormalizer:
                     # No dataModel found - use empty dict with default layout (will be fixed by runtime validation below)
                     logger.warning(f"[NORMALIZER] No 'dataModel' key found in output_data. Using empty dict with default layout.")
                     # Set default layout based on artifact type (using centralized service)
-                    default_layout = validator.get_default_layout(normalized_data.get("type", "structured_list"))
+                    # CRITICAL: Use artifact_type parameter (from step config) instead of extracted type
+                    # Step config is authoritative - LLM output type might be wrong if output is malformed
+                    artifact_type_for_default = artifact_type if (artifact_type and artifact_type in VALID_ARTIFACT_TYPES) else normalized_data.get("type", "structured_list")
+                    default_layout = validator.get_default_layout(artifact_type_for_default)
                     normalized_data["dataModel"] = {"layout": default_layout}
                 
                 # Extract data (try multiple possible keys/locations)
