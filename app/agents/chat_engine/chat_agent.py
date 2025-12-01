@@ -46,6 +46,35 @@ class ChatAgent:
         self.widget_output_id = widget_output_id
         self.conversation_type = conversation_type
     
+    def _extract_conversation_summary(self, conversation_history: Optional[str]) -> Optional[str]:
+        """
+        Extract conversation summary from conversation history for context-aware tool selection.
+        
+        Pattern: PT:12 (Context Enrichment), PT:42 (Intelligent Tool Selection)
+        
+        Args:
+            conversation_history: Full conversation transcript (format: "User: ...\nAssistant: ...")
+            
+        Returns:
+            Conversation summary string (last 3-5 messages) or None if no history
+        """
+        if not conversation_history:
+            return None
+        
+        # Extract last 3-5 messages from transcript
+        # Transcript format: "User: ...\nAssistant: ...\nUser: ..."
+        lines = conversation_history.strip().split('\n')
+        messages = [line for line in lines if line.startswith("User:") or line.startswith("Assistant:")]
+        
+        # Take last 5 messages (or all if fewer than 5)
+        recent_messages = messages[-5:] if len(messages) > 5 else messages
+        
+        if not recent_messages:
+            return None
+        
+        # Format as summary string
+        summary = "\n".join(recent_messages)
+        return summary
     
     async def process_message(
         self,
@@ -245,8 +274,15 @@ class ChatAgent:
             try:
                 from app.services.tool_registry import select_tools_for_request
                 
+                # Extract conversation summary for context-aware tool selection
+                conversation_summary = self._extract_conversation_summary(conversation_history)
+                
                 logger.info(f"[ChatAgent] 🔍 Selecting tools for user request: {input_text[:100]}...")
-                tool_selection = await select_tools_for_request(input_text, safe_user_id)
+                tool_selection = await select_tools_for_request(
+                    input_text, 
+                    safe_user_id, 
+                    conversation_summary=conversation_summary
+                )
                 
                 if tool_selection.selected_tools and tool_selection.confidence > 0.6:
                     # PT:57 (Parallel Tool Execution): Support multiple tools

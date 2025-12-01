@@ -296,13 +296,15 @@ async def _save_single_widget(
         
         # ✅ CRITICAL: Remove null values for optional fields (Convex v.optional() expects undefined, not null)
         # Convex validators reject null for optional fields - they must be omitted if not set
-        # Filter out null values for toolName and artifactType (they should be omitted if not set, not sent as null)
-        if agent.get('toolName') is None:
-            agent.pop('toolName', None)
-            logger.debug(f"[SingleWidget] Removed null toolName from agent {agent.get('agentId')}")
+        # Filter out null values for artifactType and toolName (they should be omitted if not set, not sent as null)
         if agent.get('artifactType') is None:
             agent.pop('artifactType', None)
             logger.debug(f"[SingleWidget] Removed null artifactType from agent {agent.get('agentId')}")
+        
+        if agent.get('toolName') is None or agent.get('tool_name') is None:
+            agent.pop('toolName', None)
+            agent.pop('tool_name', None)
+            logger.debug(f"[SingleWidget] Removed null toolName from agent {agent.get('agentId')}")
     
     # ✅ CRITICAL: Remove null assignedTool (Convex v.optional() expects undefined, not null)
     # Convex validators reject null for optional fields - they must be omitted if not set
