@@ -31,7 +31,7 @@ from app.agents.widget_agents.widget_operation_helpers import (
 from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
 from app.agents.widget_agents.artifact_generator import generate_artifacts_from_plan
 from app.services.agent_execution_planner import get_agent_execution_planner
-from app.services.agent_coordinator import get_agent_coordinator
+from app.services.team_leader_coordinator import TeamLeaderCoordinator
 from app.services.widget_context_coordinator import get_widget_context_coordinator
 from app.convex_toolkit.api.actions_convex import create_action
 
@@ -192,6 +192,63 @@ async def execute_widget(
         # Check if widget has multi-agent roster
         agent_roster = widget_config.get("agentRoster", [])
         
+        # ====================================================================
+        # PHASE 2: Extract agent-level tools from roster
+        # ====================================================================
+        agent_tool_map: Dict[str, str] = {}  # agent_id → tool_name
+        
+        if agent_roster:
+            for agent in agent_roster:
+                agent_id = agent.get("agentId")
+                tool_name = agent.get("toolName")  # Agent-level tool override
+                
+                if agent_id and tool_name:
+                    agent_tool_map[agent_id] = tool_name
+                    logger.info(
+                        f"[WIDGET_EXEC] Agent {agent_id} has agent-level tool: {tool_name}"
+                    )
+        
+        # Fallback to family-level tool if no agent-level tools
+        if not agent_tool_map:
+            assigned_tool = widget_config.get("assignedTool") or widget_config.get("assigned_tool")
+            if assigned_tool and agent_roster:
+                # Assign family tool to all agents in roster
+                for agent in agent_roster:
+                    agent_id = agent.get("agentId")
+                    if agent_id:
+                        agent_tool_map[agent_id] = assigned_tool
+                logger.info(
+                    f"[WIDGET_EXEC] Fallback: Using family-level tool '{assigned_tool}' "
+                    f"for all {len(agent_tool_map)} agents"
+                )
+        
+        # Initialize tools for each agent
+        tool_instances: Dict[str, Any] = {}  # agent_id → tool_instance
+        
+        if agent_tool_map:
+            from app.services.tool_initialization_service import initialize_tool
+            
+            for agent_id, tool_name in agent_tool_map.items():
+                try:
+                    tool_instance = await initialize_tool(tool_name, user_id)
+                    if tool_instance:
+                        tool_instances[agent_id] = tool_instance
+                        logger.info(
+                            f"[WIDGET_EXEC] ✅ Initialized tool '{tool_name}' for agent {agent_id}"
+                        )
+                    else:
+                        logger.warning(
+                            f"[WIDGET_EXEC] ❌ Failed to initialize tool '{tool_name}' "
+                            f"for agent {agent_id} (returned None)"
+                        )
+                except Exception as e:
+                    logger.error(
+                        f"[WIDGET_EXEC] ❌ Tool initialization failed for agent {agent_id}: "
+                        f"tool={tool_name}, error={e}",
+                        exc_info=True
+                    )
+                    # Continue without tool for this agent (graceful degradation)
+        
         if agent_roster and len(agent_roster) > 1:
             # ================================================================
             # MULTI-AGENT EXECUTION PATH
@@ -201,6 +258,8 @@ async def execute_widget(
             )
             
             # Step 1: Plan multi-agent execution
+            # TODO: Replace with team leader agent delegation (Phase 1 team_leader agent)
+            # For now, use AgentExecutionPlanner for backward compatibility
             # Get artifacts from coordinator for planning
             context = await coordinator.get_context_for_agent(
                 agent_id="planner",
@@ -225,10 +284,10 @@ async def execute_widget(
                 f"{execution_plan.core_agents} core, {execution_plan.specialist_agents} specialists"
             )
             
-            # Step 2: Execute multi-agent plan (agents coordinate with dependencies)
-            # Coordinator is already initialized above, execute_plan will use it internally
-            agent_coordinator = get_agent_coordinator()
-            coordination_result = await agent_coordinator.execute_plan(
+            # Step 2: Execute multi-agent plan using TeamLeaderCoordinator
+            # TeamLeaderCoordinator handles concurrent execution, shared state, and incremental building
+            team_leader_coordinator = TeamLeaderCoordinator()
+            coordination_result = await team_leader_coordinator.coordinate_team(
                 plan=execution_plan,
                 widget_config=widget_config,
                 existing_artifacts=[],  # Empty list, coordinator will fetch internally
@@ -237,25 +296,28 @@ async def execute_widget(
                 user_id=user_id,
                 conversation_id=conversation_id,  # REQUIRED: Chat always provides conversation_id
                 execution_prompt=execution_prompt,
-                session_id=execution_id  # Pass execution_id as session_id
+                session_id=execution_id,  # Pass execution_id as session_id
+                tool_instances=tool_instances if tool_instances else None
             )
             
-            if not coordination_result.get("success"):
-                logger.error(
-                    f"[WIDGET_EXEC] Multi-agent coordination failed: "
-                    f"{coordination_result.get('error')}"
-                )
-                raise Exception(f"Multi-agent execution failed: {coordination_result.get('error')}")
+            # TeamLeaderCoordinator returns different structure than AgentCoordinator
+            # Extract results (artifacts already saved by coordinator)
+            final_output = coordination_result.get("final_output")
+            agent_outputs = coordination_result.get("agent_outputs", {})
             
-            # Phase 4: Coordinator handles artifact persistence internally
-            # Extract artifact IDs from coordination result (artifacts already saved)
-            artifact_ids = coordination_result.get("artifact_ids", [])
+            # Extract artifact IDs from agent outputs
+            artifact_ids = []
+            for output in agent_outputs.values():
+                if hasattr(output, 'artifact_id') and output.artifact_id:
+                    artifact_ids.append(output.artifact_id)
+            
+            execution_time = coordination_result.get("execution_time_seconds", 0)
             
             logger.info(
                 f"[WIDGET_EXEC] Multi-agent execution complete: "
-                f"{coordination_result.get('agents_executed')} agents, "
+                f"{len(agent_outputs)} agents, "
                 f"{len(artifact_ids)} artifacts created, "
-                f"{coordination_result.get('execution_time_seconds'):.2f}s"
+                f"{execution_time:.2f}s"
             )
             
             # Store A2A note for multi-agent path (Pattern B: A2A Posting)

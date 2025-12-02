@@ -264,7 +264,8 @@ class AsyncWorker:
                 
                 if jobs_response.get("success") and jobs_response.get("data"):
                     jobs = jobs_response["data"]
-                    updated_job = next((j for j in jobs if j.get("jobId") == job_id), None)
+                    # Handle case where jobs contains strings (job IDs) instead of dicts
+                    updated_job = next((j for j in jobs if isinstance(j, dict) and j.get("jobId") == job_id), None)
                     
                     if updated_job:
                         attempts = updated_job.get("attempts", 0)
@@ -365,7 +366,8 @@ class AsyncWorker:
                 
                 if jobs_response.get("success") and jobs_response.get("data"):
                     jobs = jobs_response["data"]
-                    updated_job = next((j for j in jobs if j.get("jobId") == job_id), None)
+                    # Handle case where jobs contains strings (job IDs) instead of dicts
+                    updated_job = next((j for j in jobs if isinstance(j, dict) and j.get("jobId") == job_id), None)
                     
                     if updated_job:
                         attempts = updated_job.get("attempts", 0)

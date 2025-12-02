@@ -1,0 +1,2 @@
+Coordinates team members via LLM-based delegation. Analyzes task, selects appropriate members, delegates tasks, coordinates concurrent/sequential execution, maintains shared artifact state, merges outputs incrementally. Replaces manual dependency management with intelligent delegation.
+
