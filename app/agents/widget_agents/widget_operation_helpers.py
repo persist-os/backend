@@ -245,154 +245,16 @@ async def check_information_completeness(
 
 
 # ============================================================================
-# ARTIFACT PLANNING (what artifacts to create/update/skip?)
+# ARTIFACT PLANNING (DELETED - replaced by UnifiedArtifactOrchestrator)
 # ============================================================================
-
-async def plan_artifact_actions(
-    widget_config: Dict[str, Any],
-    existing_artifacts: List[Dict[str, Any]],
-    sibling_families: List[Dict[str, Any]],
-    project_id: str,
-    user_id: str
-) -> ArtifactActionPlan:
-    """
-    Widget decides what artifacts to create/update/skip.
-    
-    Uses Universal Prompt System with dynamic block composition.
-    
-    Returns:
-        ArtifactActionPlan with list of actions to take
-    """
-    try:
-        from app.services.prompt_formatters import PromptFormatters
-        
-        # Execute planning using Universal Prompt System with Convex prompts
-        result = await run_agent(
-            user_id=user_id,
-            input="",  # Prompt composed from Convex blocks
-            agent_type="artifact_planner",
-            provider="azure",  # Azure Llama 4 Scout
-            model_id="llama-4-scout-17b-16e",
-            project_id=project_id,
-            widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
-            widget_config=widget_config,
-            operation="artifact_planning",
-            template_context={
-                "artifacts": PromptFormatters.format_artifacts_detail(existing_artifacts),
-                "siblings": PromptFormatters.format_siblings(sibling_families)
-            },
-            output_schema=ArtifactActionPlan
-        )
-        
-        # Extract structured output
-        action_plan = result.output_data
-        
-        if not action_plan:
-            logger.error("[ARTIFACT_PLAN] No output_data in result")
-            # PHASE 2: Default to UPDATE existing artifacts if they exist, CREATE otherwise
-            default_type = get_default_artifact_type(widget_config.get("widget_type", "unknown"))
-            
-            # Check if artifact of this type already exists
-            existing_artifact = _find_artifact_by_type(existing_artifacts, default_type)
-            
-            if existing_artifact:
-                # UPDATE existing artifact
-                artifact_id = existing_artifact.get("_id") or existing_artifact.get("artifact_id")
-                logger.info(
-                    f"[ARTIFACT_PLAN] Existing artifact found: {artifact_id}, "
-                    f"setting action='update' (collaboration_mode will be set to 'update' during artifact generation)"
-                )
-                return ArtifactActionPlan(
-                    actions=[
-                        ArtifactAction(
-                            action="update",
-                            artifact_type=default_type,
-                            artifact_id=artifact_id,
-                            reason="Existing artifact found, updating"
-                        )
-                    ],
-                    announcement="Updating existing artifact."
-                )
-            else:
-                # CREATE new artifact (should be rare - artifacts created upfront)
-                logger.warning(
-                    f"[ARTIFACT_PLAN] No existing artifact of type {default_type} found. "
-                    f"This should be rare as artifacts are created upfront."
-                )
-                return ArtifactActionPlan(
-                    actions=[
-                        ArtifactAction(
-                            action="create",
-                            artifact_type=default_type,
-                            reason="Planning failed, defaulting to create (no existing artifact found)"
-                        )
-                    ],
-                    announcement="Planning failed - defaulting to create single artifact."
-                )
-        
-        logger.info(f"[ARTIFACT_PLAN] Planned {len(action_plan.actions)} actions")
-        
-        # Post announcement to conversation if available
-        conversation_id = widget_config.get("conversation_id")
-        if conversation_id and action_plan.announcement:
-            try:
-                from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
-                family_name = widget_config.get("familyIdentity", {}).get("familyName", "Widget")
-                factory = get_conversational_factory()
-                result = await factory.post_widget_agent_announcement(
-                    project_id=project_id,
-                    user_id=user_id,
-                    widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
-                    family_name=family_name,
-                    agent_name="Artifact Planner",
-                    announcement=action_plan.announcement,
-                    conversation_id=conversation_id
-                )
-                if result.success:
-                    logger.info(f"[ARTIFACT_PLAN] ✅ Posted announcement to conversation")
-            except Exception as e:
-                logger.warning(f"[ARTIFACT_PLAN] Failed to post announcement: {e}")
-        
-        return action_plan
-        
-    except Exception as e:
-        logger.error(f"[ARTIFACT_PLAN] Error: {e}", exc_info=True)
-        # PHASE 2: Default to UPDATE existing artifacts if they exist, CREATE otherwise
-        default_type = get_default_artifact_type(widget_config.get("widget_type", "unknown"))
-        
-        # Check if artifact of this type already exists
-        existing_artifact = _find_artifact_by_type(existing_artifacts, default_type)
-        
-        if existing_artifact:
-            # UPDATE existing artifact
-            artifact_id = existing_artifact.get("_id") or existing_artifact.get("artifact_id")
-            return ArtifactActionPlan(
-                actions=[
-                    ArtifactAction(
-                        action="update",
-                        artifact_type=default_type,
-                        artifact_id=artifact_id,
-                        reason="Error during planning, defaulting to update existing artifact"
-                    )
-                ],
-                announcement="Error during planning - defaulting to update existing artifact."
-            )
-        else:
-            # CREATE new artifact (should be rare - artifacts created upfront)
-            logger.warning(
-                f"[ARTIFACT_PLAN] No existing artifact of type {default_type} found. "
-                f"This should be rare as artifacts are created upfront."
-            )
-            return ArtifactActionPlan(
-                actions=[
-                    ArtifactAction(
-                        action="create",
-                        artifact_type=default_type,
-                        reason="Error during planning, defaulting to create (no existing artifact found)"
-                    )
-                ],
-                announcement="Error during planning - defaulting to create single artifact."
-            )
+# 
+# DELETED: plan_artifact_actions() function
+# REPLACED BY: UnifiedArtifactOrchestrator.orchestrate_artifact_generation()
+# 
+# This function was removed in Phase 6 of Unified Quality-Aware Artifact Orchestration.
+# All artifact planning now happens via the unified orchestrator which plans artifacts
+# AND agents together in one LLM call with quality awareness.
+#
 
 
 # ============================================================================

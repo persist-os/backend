@@ -71,3 +71,4 @@ class ToolExecutorRetrievalStrategy(RetrievalStrategy):
             "metadata": enrichment_result.get("enrichment_metadata", {}),
         }
 
+

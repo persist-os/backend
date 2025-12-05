@@ -73,3 +73,4 @@ class AmbientInsightsRetrievalStrategy(RetrievalStrategy):
             "metadata": enrichment_result.get("enrichment_metadata", {}),
         }
 
+

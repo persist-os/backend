@@ -23,14 +23,14 @@ from datetime import datetime
 
 from app.agents.widget_agents.widget_operation_helpers import (
     discover_sibling_families,
-    plan_artifact_actions,
     track_prompt_effectiveness,
     extract_family_info,
     extract_artifact_title
 )
+from app.services.unified_artifact_orchestrator import get_unified_artifact_orchestrator
 from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
 from app.agents.widget_agents.artifact_generator import generate_artifacts_from_plan
-from app.services.agent_execution_planner import get_agent_execution_planner
+# Removed: AgentExecutionPlanner replaced by UnifiedArtifactOrchestrator
 from app.services.team_leader_coordinator import TeamLeaderCoordinator
 from app.services.widget_context_coordinator import get_widget_context_coordinator
 from app.services.tool_assignment_service import get_tool_assignment_service
@@ -216,6 +216,39 @@ async def execute_widget(
                     if tool_instance:
                         tool_instances[agent_id] = tool_instance
         
+        # ====================================================================
+        # UNIFIED PLANNING (replaces plan_artifact_actions + AgentExecutionPlanner)
+        # ====================================================================
+        # Get artifacts from coordinator for unified planning
+        context = await coordinator.get_context_for_agent(
+            agent_id="planner",
+            step="planning",
+            dependencies=[],
+            project_id=project_id,
+            user_id=user_id,
+            execution_id=execution_id
+        )
+        existing_artifacts = context.get("existing_artifacts", [])
+        
+        # Use unified orchestrator (replaces fragmented planning)
+        unified_orchestrator = get_unified_artifact_orchestrator()
+        unified_plan = await unified_orchestrator.orchestrate_artifact_generation(
+            widget_config=widget_config_with_conversation,
+            existing_artifacts=existing_artifacts,
+            sibling_families=sibling_families,
+            project_id=project_id,
+            user_id=user_id,
+            execution_prompt=execution_prompt
+        )
+        
+        logger.info(
+            f"[WIDGET_EXEC] Unified plan: {len(unified_plan.artifacts)} artifacts, "
+            f"{len(unified_plan.agents)} agents"
+        )
+        
+        if unified_plan.collaboration_notes:
+            logger.info(f"[WIDGET_EXEC] Collaboration: {unified_plan.collaboration_notes}")
+        
         if agent_roster and len(agent_roster) > 1:
             # ================================================================
             # MULTI-AGENT EXECUTION PATH
@@ -224,26 +257,36 @@ async def execute_widget(
                 f"[WIDGET_EXEC] Multi-agent execution: {len(agent_roster)} agents in roster"
             )
             
-            # Step 1: Plan multi-agent execution
-            # TODO: Replace with team leader agent delegation (Phase 1 team_leader agent)
-            # For now, use AgentExecutionPlanner for backward compatibility
-            # Get artifacts from coordinator for planning
-            context = await coordinator.get_context_for_agent(
-                agent_id="planner",
-                step="planning",
-                dependencies=[],
-                project_id=project_id,
-                user_id=user_id,
-                execution_id=execution_id
-            )
-            existing_artifacts = context.get("existing_artifacts", [])
+            # Convert unified plan to AgentExecutionPlan for TeamLeaderCoordinator
+            from app.models.agent_coordination import AgentExecutionPlan, AgentExecutionStep
+            execution_steps = []
+            for agent_step in unified_plan.agents:
+                # Provide required fields that UnifiedAgentStep doesn't have
+                # (these were previously set by AgentExecutionPlanner)
+                execution_step = AgentExecutionStep(
+                    agent_id=agent_step.agent_id,
+                    role_name=agent_step.role_name,
+                    artifact_type=agent_step.artifact_type,
+                    assigned_artifact_id=agent_step.assigned_artifact_id,
+                    dependencies=agent_step.dependencies,
+                    execution_order=agent_step.execution_order,
+                    # Required fields with defaults (unified plan already decided to include these agents)
+                    spawn_condition="always",  # Unified plan already decided which agents to include
+                    should_spawn=True,  # Agents in unified plan should spawn
+                    output_key=agent_step.agent_id,  # Use agent_id as output key
+                    responsibilities=[f"Execute {agent_step.role_name} role"]  # Default responsibility
+                )
+                execution_steps.append(execution_step)
             
-            planner = get_agent_execution_planner()
-            execution_plan = await planner.plan_execution(
-                widget_config=widget_config,
-                existing_artifacts=existing_artifacts,
-                project_id=project_id,
-                user_id=user_id
+            execution_plan = AgentExecutionPlan(
+                widget_id=widget_config.get("_id") or widget_config.get("widget_id") or widget_id,
+                family_name=family_name,
+                steps=execution_steps,
+                total_agents=len(execution_steps),
+                core_agents=len(execution_steps),  # All agents in unified plan are core
+                specialist_agents=0,  # Unified plan doesn't distinguish core vs specialist
+                has_dependencies=any(step.dependencies for step in execution_steps),
+                max_depth=max([len(step.dependencies) for step in execution_steps], default=0)
             )
             
             logger.info(
@@ -335,17 +378,23 @@ async def execute_widget(
             )
             existing_artifacts = context.get("existing_artifacts", [])
             
-            # Plan actions first
-            action_plan = await plan_artifact_actions(
-                widget_config=widget_config_with_conversation,
-                existing_artifacts=existing_artifacts,
-                sibling_families=sibling_families,
-                project_id=project_id,
-                user_id=user_id
-            )
+            # Convert unified plan to ArtifactActionPlan for generate_artifacts_from_plan
+            from app.agents.widget_agents.widget_operation_helpers import ArtifactActionPlan, ArtifactAction
+            artifact_actions = []
+            for unified_action in unified_plan.artifacts:
+                artifact_action = ArtifactAction(
+                    action=unified_action.action,
+                    artifact_type=unified_action.artifact_type,
+                    artifact_id=unified_action.artifact_id,
+                    reason=unified_action.reason
+                )
+                artifact_actions.append(artifact_action)
             
-            if action_plan.collaboration_notes:
-                logger.info(f"[WIDGET_EXEC] Collaboration: {action_plan.collaboration_notes}")
+            action_plan = ArtifactActionPlan(
+                actions=artifact_actions,
+                collaboration_notes=unified_plan.collaboration_notes,
+                announcement=unified_plan.announcement
+            )
             
             # Execute plan (create/update artifacts with proper locking)
             # Note: Chat handles user questions via orchestrator structured output - widgets don't collect user input

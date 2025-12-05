@@ -57,6 +57,7 @@ firebase-admin>=6.0.0
 youtube_transcript_api>=0.6.1
 youtube-comment-downloader>=0.1.0
 crawl4ai
+playwright>=1.40.0  # Required for Crawl4AI web crawling
 googlesearch-python
 praw>=7.8.0
 beautifulsoup4>=4.12.0
