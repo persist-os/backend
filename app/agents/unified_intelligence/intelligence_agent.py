@@ -24,7 +24,7 @@ from typing import Dict, List, Any, Optional
 from dataclasses import dataclass
 
 from app.agents.agent_factory import run_agent
-from app.models.agent_invocation_models import ContextProfile
+from app.agents.shared.precision_context_system import PrecisionContextSystem
 from app.agents.agent_registry import get_agent_type_config
 from app.agents.unified_intelligence.intelligence_configs import INTELLIGENCE_CONFIGS, get_intelligence_config
 from app.services.agent_output_parser import get_agent_output_parser
@@ -156,10 +156,9 @@ class IntelligenceAgent:
                 temperature=temperature,
                 max_tokens=max_tokens,
                 output_schema=response_model,
-                context_profile=ContextProfile(
-                    include_user_info=entity_type == "cognitive_field",
-                    include_shards=entity_type == "cognitive_field",
-                    include_project_items=False
+                context_profile=PrecisionContextSystem.get_default_context_profile(
+                    agent_type=f"cognitive_field_{entity_type}",
+                    project_id=None  # Intelligence agents don't use project_id
                 ) if entity_type == "cognitive_field" else None,
                 post_actions=post_actions
             )

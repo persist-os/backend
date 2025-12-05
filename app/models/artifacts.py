@@ -66,7 +66,7 @@ class BaseArtifactAIGenerated(BaseModel):
     type: str = Field(default="structured_list", description="Artifact type: structured_list, report, analysis, summary, tracker, timeline, email")
     title: Optional[str] = Field(default=None, description="Human-readable artifact title (3-10 words)")
     data_model: Dict[str, Any] = Field(default_factory=dict, alias="dataModel", description="Any structure defining artifact schema")
-    data: Any = Field(default_factory=dict, description="Any structure with artifact data (list, dict, whatever)")
+    data: Any = Field(default_factory=dict, description="Any structure with artifact data (list, dict, whatever). For interactive artifacts, data items may include 'actions' (array of {type, url, label}) and 'links' (array of {type, url, label}) fields.")
     tags: Optional[List[str]] = Field(default=None, description="Optional tags")
     
     @field_validator('data_model')

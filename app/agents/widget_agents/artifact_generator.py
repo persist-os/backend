@@ -10,8 +10,8 @@ from typing import Dict, Any, Optional, List, Tuple
 from datetime import datetime
 
 from app.agents.agent_factory import run_agent
-from app.models.agent_invocation_models import ContextProfile
 from app.models.artifact_registry import ArtifactRegistry
+from app.agents.shared.precision_context_system import PrecisionContextSystem
 from app.services.artifact_lock_service import get_artifact_lock_service
 from app.agents.widget_agents.widget_operation_helpers import ArtifactActionPlan, extract_artifact_title
 
@@ -456,17 +456,11 @@ async def generate_single_artifact(
                 "action": "update" if existing_artifact_id else "create",
                 "existing_artifacts": PromptFormatters.format_artifacts_summary(existing_artifacts)
             },
-            context_profile=ContextProfile(
-                include_user_info=True,
-                include_shards=True,
-                include_project_items=True,
-                include_a2a_notes=True,  # Still used for agent announcements, not tool results
-                manual_overrides={
-                    "project_id": project_id,
-                    "conversation_id": conversation_id,
-                    "content_types": ["message", "note", "shard"],
-                    "vector_search_limit": 10
-                }
+            context_profile=PrecisionContextSystem.get_default_context_profile(
+                agent_type="widget_artifact_executor",
+                project_id=project_id,
+                conversation_id=conversation_id,
+                vector_search_limit=10
             ),
             tools=tools,  # Phase 2: Direct tool injection (no A2A notes workaround)
             extract_feedback=True,  # NEW: Extract feedback signals from artifact generation
@@ -573,6 +567,136 @@ async def generate_single_artifact(
                     logger.info(f"[SINGLE_ARTIFACT] 🔍 Parsed artifact keys: {list(artifact_data.keys()) if isinstance(artifact_data, dict) else 'N/A'}")
                     logger.info(f"[SINGLE_ARTIFACT] 🔍 Parsed artifact['data'] type: {type(artifact_data.get('data'))}, value preview: {str(artifact_data.get('data'))[:200] if artifact_data.get('data') else 'None'}")
                     logger.info(f"[SINGLE_ARTIFACT] 🔍 Parsed artifact['dataModel'] type: {type(artifact_data.get('dataModel'))}, value preview: {str(artifact_data.get('dataModel'))[:200] if artifact_data.get('dataModel') else 'None'}")
+                    
+                    # Phase 5: Enrich artifact data with actions/links (if tool was used)
+                    if tools and hasattr(result, 'run_output'):
+                        # CRITICAL: Tool calls are in messages[].tool_calls, NOT run_output.tool_calls
+                        tool_calls = []
+                        tool_results = []
+                        primary_tool_name = None
+                        
+                        # Extract tool calls from messages (where agno stores them)
+                        if hasattr(result.run_output, 'messages'):
+                            for msg in result.run_output.messages:
+                                if hasattr(msg, 'tool_calls') and msg.tool_calls:
+                                    for tc in msg.tool_calls:
+                                        # Handle both dict and object formats
+                                        if isinstance(tc, dict):
+                                            func = tc.get('function', {})
+                                            tool_name = func.get('name', 'unknown') if isinstance(func, dict) else 'unknown'
+                                            tool_id = tc.get('id', None)
+                                        else:
+                                            func = getattr(tc, 'function', None)
+                                            if func:
+                                                tool_name = getattr(func, 'name', 'unknown')
+                                                tool_id = getattr(tc, 'id', None)
+                                            else:
+                                                tool_name = getattr(tc, 'name', 'unknown')
+                                                tool_id = getattr(tc, 'id', None)
+                                        
+                                        if tool_name and tool_name != 'unknown':
+                                            tool_calls.append({
+                                                'name': tool_name,
+                                                'id': tool_id,
+                                                'raw': tc
+                                            })
+                                            if not primary_tool_name:
+                                                primary_tool_name = tool_name
+                                
+                                # Extract tool results from subsequent messages (after tool calls)
+                                if hasattr(msg, 'role') and msg.role == 'tool' and hasattr(msg, 'content'):
+                                    # Tool result message - content contains the result
+                                    tool_result_content = msg.content
+                                    if tool_result_content:
+                                        try:
+                                            import json
+                                            # Try to parse as JSON
+                                            if isinstance(tool_result_content, str):
+                                                tool_result = json.loads(tool_result_content)
+                                            else:
+                                                tool_result = tool_result_content
+                                            
+                                            if isinstance(tool_result, (dict, list)):
+                                                tool_results.append(tool_result)
+                                        except:
+                                            # If not JSON, treat as raw result
+                                            if isinstance(tool_result_content, str):
+                                                tool_results.append({"raw_result": tool_result_content})
+                        
+                        # Fallback: Check run_output.tool_calls (some formats)
+                        if not tool_calls and hasattr(result.run_output, 'tool_calls') and result.run_output.tool_calls:
+                            for tc in result.run_output.tool_calls:
+                                tool_name = getattr(tc, 'name', None)
+                                tool_result = getattr(tc, 'result', None)
+                                if tool_name:
+                                    tool_calls.append({
+                                        'name': tool_name,
+                                        'id': None,
+                                        'raw': tc
+                                    })
+                                    if not primary_tool_name:
+                                        primary_tool_name = tool_name
+                                if tool_result:
+                                    if isinstance(tool_result, (dict, list)):
+                                        tool_results.append(tool_result)
+                        
+                        # Enrich if we found tool calls
+                        if tool_calls and tool_results:
+                            try:
+                                from app.services.tool_enrichment_service import get_tool_enrichment_service
+                                enrichment_service = get_tool_enrichment_service()
+                                
+                                # Flatten tool results if list of lists
+                                flat_results = []
+                                for tr in tool_results:
+                                    if isinstance(tr, list):
+                                        flat_results.extend(tr)
+                                    elif isinstance(tr, dict):
+                                        flat_results.append(tr)
+                                
+                                if flat_results:
+                                    # Enrich tool results with actions/links
+                                    enriched_tool_results = await enrichment_service.add_actions_and_links(
+                                        data_items=flat_results,
+                                        tool_name=primary_tool_name,
+                                        user_id=user_id
+                                    )
+                                    
+                                    # Merge enriched tool results into artifact data
+                                    artifact_data_value = artifact_data.get('data', [])
+                                    if isinstance(artifact_data_value, list):
+                                        # Match enriched results to artifact data items by name/address
+                                        for artifact_item in artifact_data_value:
+                                            if isinstance(artifact_item, dict):
+                                                # Find matching enriched result
+                                                for enriched_item in enriched_tool_results:
+                                                    if isinstance(enriched_item, dict):
+                                                        # Match by name or address
+                                                        artifact_name = artifact_item.get('name', '').lower()
+                                                        enriched_name = enriched_item.get('name', '').lower()
+                                                        artifact_address = artifact_item.get('address', '').lower()
+                                                        enriched_address = enriched_item.get('address', '').lower()
+                                                        
+                                                        if (artifact_name and enriched_name and artifact_name == enriched_name) or \
+                                                           (artifact_address and enriched_address and artifact_address == enriched_address):
+                                                            # Merge actions/links from enriched item
+                                                            if 'actions' in enriched_item:
+                                                                artifact_item['actions'] = enriched_item['actions']
+                                                            if 'links' in enriched_item:
+                                                                artifact_item['links'] = enriched_item['links']
+                                                            break
+                                        
+                                        artifact_data['data'] = artifact_data_value
+                                        logger.info(f"[SINGLE_ARTIFACT] ✅ Enriched artifact data with actions/links for tool: {primary_tool_name} | {len(enriched_tool_results)} items enriched | {len(tool_calls)} tool calls")
+                                    else:
+                                        logger.warning(f"[SINGLE_ARTIFACT] ⚠️ Artifact data is not a list, cannot merge actions/links | type: {type(artifact_data_value)}")
+                                else:
+                                    logger.warning(f"[SINGLE_ARTIFACT] ⚠️ No tool results to enrich after flattening | tool_calls: {len(tool_calls)}, tool_results: {len(tool_results)}")
+                            except Exception as e:
+                                logger.warning(f"[SINGLE_ARTIFACT] ⚠️ Enrichment failed (non-fatal): {e}", exc_info=True)
+                                # Continue without enrichment (graceful degradation)
+                        elif tools:
+                            logger.warning(f"[SINGLE_ARTIFACT] ⚠️ Tools available but no tool calls found | tools: {[getattr(t, '__name__', str(type(t).__name__)) for t in tools]}")
                 else:
                     logger.warning("[SINGLE_ARTIFACT] ❌ Failed to parse artifact output - will use raw output with lenient validation")
                     logger.warning(f"[SINGLE_ARTIFACT] 🔍 Parse failure - raw_output length: {len(raw_output)}, preview: {raw_output[:300]}")

@@ -155,7 +155,7 @@ class OrchestratorService:
             
             # Import structured output model
             from app.models.orchestrator_models import OrchestratorDecision
-            from app.models.agent_invocation_models import ContextProfile
+            from app.agents.shared.precision_context_system import PrecisionContextSystem
             
             # Run orchestrator with structured output (NO TOOLS) - with exception handling
             # CRITICAL: Include full context profile for orchestrator (vector search, project items, A2A notes)
@@ -170,17 +170,11 @@ class OrchestratorService:
                     project_id=project_id,
                     session_id=conversation_id,
                     stream=False,
-                    context_profile=ContextProfile(
-                        include_user_info=True,
-                        include_shards=True,  # Vector search enabled
-                        include_project_items=True,  # Project items prioritized
-                        include_a2a_notes=True,  # Always include A2A notes
-                        manual_overrides={
-                            "project_id": project_id,
-                            "conversation_id": conversation_id,
-                            "content_types": ["message", "note", "shard"],
-                            "vector_search_limit": 10
-                        }
+                    context_profile=PrecisionContextSystem.get_default_context_profile(
+                        agent_type="orchestrator",
+                        project_id=project_id,
+                        conversation_id=conversation_id,
+                        vector_search_limit=10
                     )
                 )
             except Exception as e:

@@ -17,13 +17,14 @@ from typing import Dict, Any, List, Optional
 from datetime import datetime
 
 from app.agents.agent_factory import run_agent
+from app.services.tool_assignment_service import get_tool_assignment_service
 from app.models.agent_coordination import (
     AgentExecutionPlan,
     AgentExecutionStep,
     AgentOutput
 )
-from app.models.agent_invocation_models import ContextProfile
 from app.models.artifact_registry import ArtifactRegistry
+from app.agents.shared.precision_context_system import PrecisionContextSystem
 from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
 from app.services.widget_prompt_generator import get_widget_prompt_generator
 from app.services.widget_context_coordinator import get_widget_context_coordinator
@@ -110,78 +111,48 @@ class AgentCoordinator:
             f"{plan.total_agents} agents, {plan.max_depth} depth, session={session_id}, execution={execution_id}"
         )
         
-        # Phase 3 & 4: Extract and initialize tools (if widget has assigned tools)
-        # PT:57 (Parallel Tool Execution): Support multiple tools
-        assigned_tools = widget_config.get("assignedTools") or widget_config.get("assigned_tools")
-        assigned_tool = widget_config.get("assignedTool") or widget_config.get("assigned_tool")  # Backward compatibility
+        # Phase 3 & 4: Create tool assignment plan (centralized service)
+        # Note: Legacy path - execute_plan() is not currently used (multi-agent uses TeamLeaderCoordinator)
+        # Keeping for backward compatibility, but using centralized service for consistency
+        service = get_tool_assignment_service()
+        assignment_plan = await service.create_assignment_plan(
+            widget_config=widget_config,
+            agent_roster=[],  # Empty roster for legacy path (no agent-level tools)
+            user_id=user_id,
+            conversation_id=conversation_id
+        )
         
-        # Normalize to list: Use assigned_tools if available, else fallback to assigned_tool (single tool)
-        tool_names = []
-        if assigned_tools:
-            tool_names = assigned_tools if isinstance(assigned_tools, list) else [assigned_tools]
-        elif assigned_tool:
-            tool_names = [assigned_tool]
-        
+        # Extract tool instances from plan (list format for legacy compatibility)
+        # For legacy path: If no agent_tool_map (empty roster), check for assignedTool directly
         tool_instances = []
-        
-        if tool_names:
-            if len(tool_names) > 1:
-                # PT:57: Multiple tools - use tool_coordinator for parallel execution
-                logger.info(
-                    f"[AGENT_COORD] 🔧 Widget has {len(tool_names)} assigned tools: {tool_names} | "
-                    f"Family: {plan.family_name} | Using parallel execution"
-                )
+        if assignment_plan.agent_tool_map:
+            # Extract tools from plan (plan has agent_id → tool_instance mapping)
+            for agent_id, tool_instance in assignment_plan.tool_instances.items():
+                if tool_instance:
+                    tool_instances.append(tool_instance)
+        else:
+            # Legacy path: Empty roster but might have assignedTool - initialize directly
+            # This handles the case where service doesn't assign tools to empty roster
+            assigned_tool = widget_config.get("assignedTool") or widget_config.get("assigned_tool")
+            if assigned_tool:
+                from app.services.tool_initialization_service import initialize_tool
                 try:
-                    from app.services.tool_coordinator import execute_tools_parallel
-                    
-                    # Initialize tools in parallel with dependency management
-                    initialized_tools_dict = await execute_tools_parallel(tool_names, user_id)
-                    tool_instances = list(initialized_tools_dict.values())
-                    
-                    if tool_instances:
-                        logger.info(
-                            f"[AGENT_COORD] ✅ Initialized {len(tool_instances)}/{len(tool_names)} tools in parallel | "
-                            f"Tools: {list(initialized_tools_dict.keys())} | "
-                            f"Passing to {plan.total_agents} agents"
-                        )
-                    else:
-                        logger.warning(f"[AGENT_COORD] ❌ Failed to initialize any tools: {tool_names}")
-                except Exception as e:
-                    logger.error(
-                        f"[AGENT_COORD] ❌ Parallel tool initialization failed: {tool_names} | "
-                        f"Error: {e} | Family: {plan.family_name}",
-                        exc_info=True
-                    )
-                    # Continue without tools (graceful degradation)
-            else:
-                # Single tool - direct initialization (backward compatibility)
-                tool_name = tool_names[0]
-                logger.info(f"[AGENT_COORD] 🔧 Widget has assigned tool: {tool_name} | Family: {plan.family_name}")
-                try:
-                    from app.services.tool_initialization_service import initialize_tool
-                    
-                    # Initialize tool for user (passed directly to agents)
-                    tool_instance = await initialize_tool(tool_name, user_id)
-                    
+                    tool_instance = await initialize_tool(assigned_tool, user_id)
                     if tool_instance:
                         tool_instances = [tool_instance]
-                        tool_type = type(tool_instance).__name__
-                        tool_methods = [m for m in dir(tool_instance) if not m.startswith('_') and callable(getattr(tool_instance, m))]
-                        logger.info(
-                            f"[AGENT_COORD] ✅ Initialized tool: {tool_name} | "
-                            f"Type: {tool_type} | "
-                            f"Methods: {tool_methods[:5]} | "
-                            f"Passing to {plan.total_agents} agents"
-                        )
-                    else:
-                        logger.warning(f"[AGENT_COORD] ❌ Failed to initialize tool: {tool_name} | Returned None")
                 except Exception as e:
-                    logger.error(
-                        f"[AGENT_COORD] ❌ Tool initialization failed: {tool_name} | "
-                        f"Error: {e} | Family: {plan.family_name}",
+                    logger.warning(
+                        f"[AGENT_COORD] ❌ Legacy tool initialization failed: {assigned_tool} | "
+                        f"Error: {e}",
                         exc_info=True
                     )
-                    # Continue without tool (graceful degradation)
+        
+        if tool_instances:
+            logger.info(
+                f"[AGENT_COORD] ✅ Initialized {len(tool_instances)} tools via service | "
+                f"Family: {plan.family_name} | "
+                f"Passing to {plan.total_agents} agents"
+            )
         
         # Storage for agent outputs (keyed by output_key)
         agent_outputs: Dict[str, AgentOutput] = {}
@@ -383,19 +354,14 @@ class AgentCoordinator:
                 widget_id=widget_config.get("_id") or widget_config.get("widget_id"),
                 session_id=session_id,  # Pass session ID for continuity
                 tools=None,  # Phase 3: Tools passed via execute_agent_with_artifact_persistence (legacy method not used in multi-agent path)
-                context_profile=ContextProfile(
-                    include_user_info=True,
-                    include_shards=True,  # Vector search enabled
-                    include_project_items=True,  # Project items prioritized
-                    include_a2a_notes=True,  # Still used for agent announcements, not tool results
-                    manual_overrides={
-                        "project_id": project_id,
-                        "conversation_id": widget_config.get("conversation_id"),  # Get from widget_config
-                        "content_types": ["message", "note", "shard"],
-                        "vector_search_limit": 10
-                    }
+                context_profile=PrecisionContextSystem.get_default_context_profile(
+                    agent_type="widget_artifact_executor",
+                    project_id=project_id,
+                    conversation_id=widget_config.get("conversation_id"),
+                    vector_search_limit=10
                 ),
-                extract_feedback=True  # NEW: Extract feedback signals from widget execution
+                extract_feedback=True,  # NEW: Extract feedback signals from widget execution
+                agent_id=step.agent_id  # ✅ Pass agent_id for agent-specific prompts
             )
             
             execution_time = (datetime.now() - start_time).total_seconds()
@@ -536,11 +502,12 @@ class AgentCoordinator:
                 operation = "validation"
             
             try:
-                # Try to generate prompt using widget prompt generator
+                # ✅ FIX: Generate prompt per agent (not per operation) - pass agent_id
                 generated_prompt_id = await prompt_generator.generate_widget_prompt(
                     widget_config=widget_config,
                     operation=operation,
-                    user_id=user_id
+                    user_id=user_id,
+                    agent_id=step.agent_id  # ✅ ADD: Pass agent_id for agent-specific prompts
                 )
                 
                 if generated_prompt_id:
@@ -601,18 +568,12 @@ class AgentCoordinator:
             # Select executor based on tool availability (tools → tool_artifact_executor, no tools → placeholder_artifact_executor)
             # Automatic fallback: tool_artifact_executor → placeholder_artifact_executor on failure
             
-            # Shared context profile
-            shared_context_profile = ContextProfile(
-                include_user_info=True,
-                include_shards=True,
-                include_project_items=True,
-                include_a2a_notes=True,  # A2A notes for agent coordination
-                manual_overrides={
-                    "project_id": project_id,
-                    "conversation_id": conversation_id,
-                    "content_types": ["message", "note", "shard"],
-                    "vector_search_limit": 10
-                }
+            # ✅ PT:60: Use PrecisionContextSystem for centralized defaults (CEO vision compliant)
+            shared_context_profile = PrecisionContextSystem.get_default_context_profile(
+                agent_type="widget_artifact_executor",
+                project_id=project_id,
+                conversation_id=conversation_id,
+                vector_search_limit=10
             )
             
             # Shared telemetry context
@@ -650,7 +611,8 @@ class AgentCoordinator:
                         telemetry_context={
                             **shared_telemetry_context,
                             "executor": "tool_artifact_executor"
-                        }
+                        },
+                        agent_id=step.agent_id  # ✅ Pass agent_id for agent-specific prompts
                     )
                     executor_used = "tool_artifact_executor"
                     logger.info(
@@ -679,7 +641,8 @@ class AgentCoordinator:
                             **shared_telemetry_context,
                             "executor": "placeholder_artifact_executor",
                             "fallback_reason": str(e)
-                        }
+                        },
+                        agent_id=step.agent_id  # ✅ Pass agent_id for agent-specific prompts
                     )
                     executor_used = "placeholder_artifact_executor"
             else:
@@ -705,7 +668,8 @@ class AgentCoordinator:
                     telemetry_context={
                         **shared_telemetry_context,
                         "executor": "placeholder_artifact_executor"
-                    }
+                    },
+                    agent_id=step.agent_id  # ✅ Pass agent_id for agent-specific prompts
                 )
                 executor_used = "placeholder_artifact_executor"
             

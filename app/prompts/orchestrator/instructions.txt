@@ -249,6 +249,15 @@ The system parses your output directly as JSON via `output_schema` validation. I
 
 ---
 
+## Interactive Artifact Support (Actions/Links)
+
+**ALL artifact types support optional `actions` and `links` arrays:**
+- **Actions**: Clickable buttons (get_directions, call, email, open_url, copy_to_clipboard)
+- **Links**: Clickable links (website, phone, email, directions, menu)
+- **Placement**: Artifact-level OR item-level (in individual items like insights[], events[], entries[], sections[])
+- **When to include**: Location data, contact info, website URLs, phone numbers, email addresses
+- **Example**: Restaurant list → Add "get_directions" action, "menu" link, "call" action per restaurant
+
 ## Artifact Type Reference
 
 Available capabilities (for widget creation):

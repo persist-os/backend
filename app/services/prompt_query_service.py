@@ -87,6 +87,7 @@ class PromptQueryContext(BaseModel):
     widget_id: Optional[str] = None
     operation: Optional[str] = None
     artifact_type: Optional[str] = None  # e.g., "structured_list", "report" - loads artifact-specific instructions
+    agent_id: Optional[str] = None  # ✅ ADD: Agent ID for agent-specific prompts
     
     # Widget-specific context (NEW - for lazy generation)
     widget_config: Optional[Dict[str, Any]] = None  # Widget familyIdentity and agentRoster
@@ -361,6 +362,7 @@ class PromptQueryService:
                     widget_blocks = await self._query_widget_prompts_from_convex(
                         widget_id=context.widget_id,
                         operation=context.operation,
+                        agent_id=context.agent_id,  # ✅ ADD: Pass agent_id for agent-specific prompts
                         widget_config=context.widget_config
                     )
                     
@@ -387,6 +389,7 @@ class PromptQueryService:
                                 widget_blocks = await self._query_widget_prompts_from_convex(
                                     widget_id=context.widget_id,
                                     operation=context.operation,
+                                    agent_id=context.agent_id,  # ✅ ADD: Pass agent_id
                                     widget_config=context.widget_config
                                 )
                                 
@@ -404,6 +407,7 @@ class PromptQueryService:
                                         widget_blocks = await self._query_widget_prompts_from_convex(
                                             widget_id=context.widget_id,
                                             operation=context.operation,
+                                            agent_id=context.agent_id,  # ✅ ADD: Pass agent_id
                                             widget_config=context.widget_config
                                         )
                                     else:
@@ -430,6 +434,7 @@ class PromptQueryService:
                             widget_blocks = await self._query_widget_prompts_from_convex(
                                 widget_id=context.widget_id,
                                 operation=context.operation,
+                                agent_id=context.agent_id,  # ✅ ADD: Pass agent_id
                                 widget_config=context.widget_config
                             )
                     
@@ -568,16 +573,18 @@ class PromptQueryService:
         self,
         widget_id: str,
         operation: str,
+        agent_id: Optional[str] = None,  # ✅ ADD: Agent ID for agent-specific prompts
         widget_config: Optional[Dict[str, Any]] = None
     ) -> ConvexResponse[List[PromptBlock]]:
         """
         Query widget-specific prompts from Convex.
         
-        Specialized method for widget prompts with operation filtering.
+        Specialized method for widget prompts with operation and agent_id filtering.
         
         Args:
             widget_id: Widget ID (scopeId)
             operation: Operation type (e.g., "information_check")
+            agent_id: Optional agent ID for agent-specific prompts (filters by "agent:{agent_id}" tag)
             widget_config: Widget config (for fallback context)
         
         Returns:
@@ -586,7 +593,10 @@ class PromptQueryService:
         try:
             from app.convex_toolkit.api.prompts_convex import query_widget_prompts
             
-            logger.info(f"[PromptQuery] Querying widget prompts for widget_id={widget_id}, operation={operation}")
+            logger.info(
+                f"[PromptQuery] Querying widget prompts for widget_id={widget_id}, "
+                f"operation={operation}, agent_id={agent_id or 'all agents'}"
+            )
             
             response = await query_widget_prompts(
                 widget_id=widget_id,
@@ -601,10 +611,18 @@ class PromptQueryService:
                 logger.info(f"[PromptQuery] No widget prompts found for {widget_id} - {operation}")
                 return ConvexResponse(success=True, data=[])
             
-            # Parse into PromptBlock objects
+            # Parse into PromptBlock objects and filter by agent_id if provided
             blocks = []
             for prompt_data in response.data:
                 try:
+                    # ✅ Filter by agent_id tag if provided
+                    if agent_id:
+                        tags = prompt_data.get("tags", [])
+                        agent_tag = f"agent:{agent_id}"
+                        if agent_tag not in tags:
+                            # Skip prompts that don't match this agent_id
+                            continue
+                    
                     # Ensure _id field is present
                     if "_id" not in prompt_data:
                         prompt_data["_id"] = prompt_data.get("id", "unknown")
@@ -616,7 +634,10 @@ class PromptQueryService:
                 except Exception as e:
                     logger.warning(f"[PromptQuery] Failed to parse prompt block: {e}")
             
-            logger.info(f"[PromptQuery] ✅ Found {len(blocks)} widget prompts from Convex")
+            logger.info(
+                f"[PromptQuery] ✅ Found {len(blocks)} widget prompts from Convex "
+                f"(filtered by agent_id={agent_id or 'none'})"
+            )
             return ConvexResponse(success=True, data=blocks)
             
         except Exception as e:
@@ -672,7 +693,8 @@ class PromptQueryService:
             prompt_id = await generator.generate_widget_prompt(
                 widget_config=context.widget_config,
                 operation=context.operation,
-                user_id=context.user_id
+                user_id=context.user_id,
+                agent_id=context.agent_id  # ✅ ADD: Pass agent_id for agent-specific prompts (if available)
             )
             
             if prompt_id:

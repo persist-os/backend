@@ -17,11 +17,13 @@ class ContextProfile(BaseModel):
 
     include_user_info: bool = False
     include_shards: bool = False
+    include_stardust: bool = False
     include_project_items: bool = False
     include_notepad: bool = False
     include_files: bool = False
     include_artifacts: bool = False
     manual_overrides: Dict[str, Any] = Field(default_factory=dict)
+    retrieval_strategy: Optional[str] = None  # Agent type for strategy-based retrieval (e.g., "chat", "orchestrator")
 
 
 class AgentInvocationConfig(BaseModel):
@@ -45,6 +47,7 @@ class AgentInvocationConfig(BaseModel):
     operation: Optional[str] = None  # Operation type (e.g., "information_check", "artifact_generation")
     template_context: Optional[Dict[str, Any]] = None  # Variables for prompt substitution
     artifact_type: Optional[str] = None  # Artifact type for loading artifact-specific prompts (e.g., "report", "structured_list")
+    agent_id: Optional[str] = None  # Agent ID for agent-specific prompts (filters prompts by agent_id tag)
 
 
 class AgentInvocationResult(BaseModel):

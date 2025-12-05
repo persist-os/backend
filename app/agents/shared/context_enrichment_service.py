@@ -50,7 +50,8 @@ class ContextEnrichmentService:
         include_artifacts: bool = False,
         include_cognitive_field: bool = False,
         include_a2a_notes: bool = True,
-        a2a_notes_limit: int = 5
+        a2a_notes_limit: int = 5,
+        agent_type: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Enrich conversation context with user information and relevant content.
@@ -86,7 +87,45 @@ class ContextEnrichmentService:
             - existing_artifacts: List of artifacts (empty list if not requested)
             - user_data_raw: Raw user data for custom formatting
             - enrichment_metadata: Metadata about what was fetched (includes strategy params)
+            - agent_type: Optional agent type for strategy-based retrieval (if provided, uses strategy system)
         """
+        # If agent_type provided, use strategy-based retrieval system
+        if agent_type:
+            from app.agents.shared.retrieval_strategy import get_retrieval_strategy
+            
+            strategy = get_retrieval_strategy(agent_type)
+            strategy_result = await strategy.retrieve_context(
+                query=user_message,
+                user_id=user_id,
+                agent_type=agent_type,
+                project_id=project_id,
+                conversation_id=conversation_id,
+                vector_search_limit=vector_search_limit,
+                vector_search_threshold=vector_search_threshold,
+                content_types=content_types,
+                include_widgets=include_widgets,
+                include_artifacts=include_artifacts,
+                include_cognitive_field=include_cognitive_field,
+                a2a_notes_limit=a2a_notes_limit
+            )
+            
+            # Transform strategy result to old format (backward compatibility)
+            return {
+                "user_info_formatted": strategy_result.get("user_info", ""),
+                "vector_search_results": strategy_result.get("vector_results", []),
+                "a2a_notes": strategy_result.get("a2a_notes", []),
+                "shard_results": [],  # Extracted from user_info if needed
+                "cognitive_field_results": [],  # Extracted from user_info if needed
+                "project_items": [],  # Not in strategy result format
+                "assignment_fingerprint": strategy_result.get("project_data", {}).get("fingerprint"),
+                "project_cognitive_field": strategy_result.get("project_data", {}).get("cognitive_field"),
+                "existing_widgets": strategy_result.get("project_data", {}).get("widgets", []),
+                "existing_artifacts": strategy_result.get("project_data", {}).get("artifacts", []),
+                "user_data_raw": None,  # Not in strategy result format
+                "enrichment_metadata": strategy_result.get("metadata", {}),
+            }
+        
+        # Fallback to old monolithic logic (backward compatibility)
         result = {
             "user_info_formatted": "",
             "vector_search_results": [],
@@ -120,7 +159,7 @@ class ContextEnrichmentService:
                 "strategy_params": {
                     "threshold": vector_search_threshold,
                     "limit": vector_search_limit,
-                    "content_types": content_types or ["note", "cognitive_field", "conversation", "shard", "stardust"],
+                    "content_types": content_types or ["message", "note", "shard", "stardust"],
                     "project_id": project_id
                 }
             }
@@ -172,8 +211,8 @@ class ContextEnrichmentService:
             try:
                 logger.debug(f"[ContextEnrichment] Fetching vector search - user: {sanitize_user_id_for_log(user_id)}")
                 
-                # Use provided content types or default to all searchable types including shards and stardust
-                search_content_types = content_types or ["note", "cognitive_field", "conversation", "shard", "stardust"]
+                # Use provided content types or default to CEO vision compliant types (no "conversation", no "cognitive_field" by default)
+                search_content_types = content_types or ["message", "note", "shard", "stardust"]
                 
                 # Add "message" to content types if conversation_id provided (for semantic message search)
                 if conversation_id and "message" not in search_content_types:

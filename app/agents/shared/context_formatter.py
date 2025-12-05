@@ -210,8 +210,9 @@ class ContextFormatter:
         effective_max_items = max_items if max_items is not None else len(shard_results)
         effective_max_length = max_length_per_item if max_length_per_item is not None else 8000
         
-        context_parts = ["=== ✨ RECENT SHARDS (Fresh Insights) ==="]
-        context_parts.append("These are recent observations with raw user quotes and rich context:\n")
+        context_parts = ["=== GLOBAL SHARDS (Psychological Insights) ==="]
+        context_parts.append("These are global shards - psychological insights that apply everywhere.")
+        context_parts.append("Use these to understand the user's psychological patterns and thinking style.\n")
         
         for idx, shard in enumerate(shard_results[:effective_max_items], 1):
             # Header with dimension
@@ -810,9 +811,9 @@ class ContextFormatter:
         # Add assignment fingerprint first (if available)
         if enrichment_result.get("assignment_fingerprint"):
             logger.debug("[ContextFormatter] 🎯 Including project fingerprint (project goals, constraints, insights)")
-            priority_3_parts.append("=== 🎯 PROJECT FINGERPRINT (Project goals, constraints, insights) ===")
-            priority_3_parts.append("This section contains the project's goals, constraints, and key insights.")
-            priority_3_parts.append("Use this to understand what the project is trying to accomplish.\n")
+            priority_3_parts.append("=== 🎯 ASSIGNMENT FINGERPRINT (Project Context) ===")
+            priority_3_parts.append("This section contains the project's goals, constraints, blockers, and key insights.")
+            priority_3_parts.append("Use this to understand what the project is trying to accomplish and what's blocking progress.\n")
             fingerprint_context = ContextFormatter.format_assignment_fingerprint_context(
                 enrichment_result["assignment_fingerprint"]
             )
@@ -827,9 +828,9 @@ class ContextFormatter:
         if include_shard_context and enrichment_result.get("shard_results"):
             shard_count = len(enrichment_result.get("shard_results", []))
             logger.debug(f"[ContextFormatter] 💎 Including {shard_count} shards (fresh insights with raw quotes)")
-            priority_4_parts.append("=== 💎 SHARDS (Fresh insights with raw quotes) ===")
-            priority_4_parts.append("These are shards - fresh insights extracted from user interactions.")
-            priority_4_parts.append("Use these to understand recent patterns and user behavior.\n")
+            priority_4_parts.append("=== GLOBAL SHARDS (Psychological Insights) ===")
+            priority_4_parts.append("These are global shards - psychological insights that apply everywhere.")
+            priority_4_parts.append("Use these to understand the user's psychological patterns and thinking style.\n")
             shard_context = ContextFormatter.format_shard_context(
                 enrichment_result["shard_results"]
             )
@@ -871,18 +872,18 @@ class ContextFormatter:
             # Priority 5: Shards and Stardust from vector search (HIGH priority - fresh insights)
             if shards_from_search:
                 priority_5_parts = []
-                priority_5_parts.append("=== 🔍 SEMANTIC SEARCH: SHARDS (Relevant shards from user's history) ===")
-                priority_5_parts.append("These are shards found via semantic search across the user's history.")
-                priority_5_parts.append("Use these to find relevant patterns and insights.\n")
+                priority_5_parts.append("=== 🔍 SEMANTIC SEARCH: GLOBAL SHARDS (Psychological Insights) ===")
+                priority_5_parts.append("These are global shards found via semantic search - psychological insights that apply everywhere.")
+                priority_5_parts.append("Use these to understand the user's psychological patterns and thinking style.\n")
                 shard_context = ContextFormatter.format_vector_search_context(shards_from_search)
                 priority_5_parts.append(shard_context)
                 formatted_parts.append(("shard", "\n\n".join(priority_5_parts)))
             
             if stardust_from_search:
                 priority_5_parts = []
-                priority_5_parts.append("=== 🔍 SEMANTIC SEARCH: STARDUST (Relevant stardust from user's history) ===")
-                priority_5_parts.append("These are stardust items found via semantic search.")
-                priority_5_parts.append("Use these to find relevant insights.\n")
+                priority_5_parts.append("=== PROJECT STARDUST (What You Do) ===")
+                priority_5_parts.append("These are project-specific stardust items - project opportunities and potentials scoped to this project.")
+                priority_5_parts.append("Use these to understand what the user does in this specific project context.\n")
                 stardust_context = ContextFormatter.format_vector_search_context(stardust_from_search)
                 priority_5_parts.append(stardust_context)
                 formatted_parts.append(("stardust", "\n\n".join(priority_5_parts)))

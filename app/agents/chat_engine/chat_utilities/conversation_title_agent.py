@@ -8,7 +8,7 @@ import logging
 from typing import Optional
 
 from app.agents.agent_factory import run_agent
-from app.models.agent_invocation_models import ContextProfile
+from app.agents.shared.precision_context_system import PrecisionContextSystem
 
 logger = logging.getLogger(__name__)
 
@@ -58,21 +58,13 @@ class ConversationTitleAgent:
             raise ValueError("user_id is required - cannot use 'system' fallback")
         
         try:
-            # ✅ PATTERN 12: Context Enrichment via ContextProfile
-            # Create context profile to enable conversation history, project context, user info, and related content
-            context_profile = ContextProfile(
-                include_user_info=True,
-                include_shards=True,
-                include_project_items=bool(project_id),
-                include_notepad=False,
-                include_files=False,
-                manual_overrides={
-                    "conversation_id": conversation_id,
-                    "project_id": project_id,
-                    "vector_search_limit": 5,
-                    "vector_search_threshold": 0.35,
-                    "content_types": ["cognitive_field", "note", "conversation", "shard", "stardust", "message"]
-                }
+            # ✅ PT:60: Use PrecisionContextSystem for centralized defaults (CEO vision compliant)
+            context_profile = PrecisionContextSystem.get_default_context_profile(
+                agent_type="conversation_title",
+                project_id=project_id,
+                conversation_id=conversation_id,
+                vector_search_limit=5,
+                vector_search_threshold=0.35
             )
             
             # Use unified run_agent() pattern with Universal Prompt System

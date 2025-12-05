@@ -141,7 +141,7 @@ async def enrich_chat_context(
             use_vector_search=True,
             vector_search_limit=strategy.get("limit", 5),
             vector_search_threshold=strategy.get("threshold", 0.35),
-            content_types=strategy.get("content_types", ["cognitive_field", "note", "conversation", "shard", "stardust"]),
+            content_types=strategy.get("content_types", ["message", "note", "shard", "stardust", "cognitive_field"]),  # ✅ PT:60: CEO vision compliant (no "conversation")
             include_user_info=True,
             conversation_id=conversation_id  # Enable semantic message search
         )

@@ -22,8 +22,8 @@ from app.agents.chat_engine.core.message_processor import prepare_agent_input
 from app.agents.chat_engine.core.context_preparation import enrich_chat_context
 from app.agents.chat_engine.persistence.conversation_manager import persist_conversation
 from app.agents.shared.context_formatter import context_formatter
-from app.models.agent_invocation_models import ContextProfile
 from app.models.chat_models import ChatResponse
+from app.agents.shared.precision_context_system import PrecisionContextSystem
 from app.services.adaptive_model_selector import adaptive_model_selector
 from app.utility.log_sanitizer import sanitize_user_id_for_log
 
@@ -315,20 +315,15 @@ class ChatAgent:
             logger.debug(f"[ChatAgent] Starting non-streaming with run_agent() - user: {sanitize_user_id_for_log(safe_user_id)}")
             
             # ✅ CONTEXT ENRICHMENT NOW HANDLED BY run_agent() via context_profile
-            # Define what context to include (agent_invocation.py handles the enrichment)
-            context_profile = ContextProfile(
-                include_user_info=True,
-                include_shards=True,
-                include_project_items=bool(self.project_id),
+            # ✅ PT:60: Use PrecisionContextSystem for centralized defaults (CEO vision compliant)
+            context_profile = PrecisionContextSystem.get_default_context_profile(
+                agent_type="chat",
+                project_id=self.project_id,
+                conversation_id=safe_session_id,
                 include_notepad=bool(notepad_context),
                 include_files=bool(file_attachments),
-                manual_overrides={
-                    "project_id": self.project_id,
-                    "conversation_id": safe_session_id,
-                    "vector_search_limit": 5,
-                    "vector_search_threshold": 0.35,
-                    "content_types": ["cognitive_field", "note", "conversation", "shard", "stardust", "message"]
-                }
+                vector_search_limit=5,
+                vector_search_threshold=0.35
             )
             
             # Build context for post-actions via telemetry_context
@@ -710,20 +705,15 @@ class ChatAgent:
             
             # ✨ USE NEW run_agent() API - Everything in one call
             # ✅ CONTEXT ENRICHMENT NOW HANDLED BY run_agent() via context_profile
-            # Define what context to include (agent_invocation.py handles the enrichment)
-            context_profile = ContextProfile(
-                include_user_info=True,
-                include_shards=True,
-                include_project_items=bool(self.project_id),
+            # ✅ PT:60: Use PrecisionContextSystem for centralized defaults (CEO vision compliant)
+            context_profile = PrecisionContextSystem.get_default_context_profile(
+                agent_type="chat",
+                project_id=self.project_id,
+                conversation_id=safe_session_id,
                 include_notepad=bool(notepad_context),
                 include_files=bool(file_attachments),
-                manual_overrides={
-                    "project_id": self.project_id,
-                    "conversation_id": safe_session_id,
-                    "vector_search_limit": 5,
-                    "vector_search_threshold": 0.35,
-                    "content_types": ["cognitive_field", "note", "conversation", "shard", "stardust", "message"]
-                }
+                vector_search_limit=5,
+                vector_search_threshold=0.35
             )
             
             # Build context for post-actions via telemetry_context

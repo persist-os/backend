@@ -65,22 +65,24 @@ class WidgetPromptGenerator:
         self,
         widget_config: Dict[str, Any],
         operation: str,
-        user_id: str
+        user_id: str,
+        agent_id: Optional[str] = None  # ✅ ADD: Agent ID for agent-specific prompts
     ) -> Optional[str]:
         """
         Generate prompt for widget operation using LLM.
         
         Steps:
         1. Extract family identity and agent roster
-        2. Select appropriate agent for operation
-        3. Build generation prompt
+        2. Find specific agent by agent_id (or select by operation if agent_id not provided)
+        3. Build generation prompt using agent's description (roleName, personality, responsibilities)
         4. Use LLM to generate widget-specific prompt
-        5. Save to Convex with proper tags
+        5. Save to Convex with proper tags (including agent_id)
         6. Return prompt ID
         
         Args:
             widget_config: Full widget configuration (including familyIdentity, agentRoster)
             operation: Operation type (e.g., "information_check", "planning")
+            agent_id: Optional agent ID for agent-specific prompts (if None, selects by operation)
             user_id: User ID
         
         Returns:
@@ -143,24 +145,45 @@ class WidgetPromptGenerator:
                 operation=operation
             )
             
-            # Select agent for operation
-            selected_agent = self.select_agent_for_operation(agent_roster, operation)
-            
-            if not selected_agent:
-                logger.warning(f"[PromptGen] No agent selected, using generic prompt for {operation}")
-                selected_agent = {
-                    "roleName": "Generic Agent",
-                    "personality": "Professional",
-                    "responsibilities": ["Execute tasks"]
-                }
+            # Find specific agent by agent_id (or select by operation if agent_id not provided)
+            if agent_id:
+                # ✅ FIX: Find agent by agent_id for agent-specific prompts
+                selected_agent = next(
+                    (a for a in agent_roster if a.get("agentId") == agent_id),
+                    None
+                )
+                if not selected_agent:
+                    logger.error(
+                        f"[PromptGen] Agent {agent_id} not found in roster - "
+                        f"widget_id={widget_id}, operation={operation}, user_id={user_id}"
+                    )
+                    return None
+                logger.info(
+                    f"[PromptGen] Found agent {agent_id} ({selected_agent.get('roleName')}) "
+                    f"for operation {operation}"
+                )
+            else:
+                # Fallback: Select agent by operation (backward compatibility)
+                selected_agent = self.select_agent_for_operation(agent_roster, operation)
+                if not selected_agent:
+                    logger.warning(f"[PromptGen] No agent selected, using generic prompt for {operation}")
+                    selected_agent = {
+                        "roleName": "Generic Agent",
+                        "personality": "Professional",
+                        "responsibilities": ["Execute tasks"]
+                    }
             
             agent_role = selected_agent.get("roleName", "Agent")
             agent_personality = selected_agent.get("personality", "Professional")
             agent_responsibilities = selected_agent.get("responsibilities", [])
             
+            # ✅ Use agent description: Combine roleName, personality, and responsibilities
+            # User mentioned: "Each agent has a description for it, we can use that to generate it's prompts"
+            agent_description = f"{agent_role} ({agent_personality}): {', '.join(agent_responsibilities)}"
+            
             logger.info(
                 f"[PromptGen] Generating prompt for {family_name} - "
-                f"Operation: {operation}, Agent: {agent_role}"
+                f"Operation: {operation}, Agent: {agent_role} (ID: {agent_id or 'auto-selected'})"
             )
             
             # Build learning context from feedback signals
@@ -199,7 +222,7 @@ LEARNING FROM PREVIOUS EXECUTIONS:
 
 Generate a prompt that AVOIDS previous failures and LEVERAGES what worked."""
             
-            # Build generation prompt
+            # Build generation prompt (using agent description)
             generation_prompt = f"""Generate a specialized prompt for this widget family agent:
 
 FAMILY IDENTITY:
@@ -209,6 +232,7 @@ FAMILY IDENTITY:
 - Quality Standard: {quality_standard}
 
 SELECTED AGENT:
+- Agent Description: {agent_description}
 - Role: {agent_role}
 - Personality: {agent_personality}
 - Responsibilities: {', '.join(agent_responsibilities)}
@@ -324,13 +348,16 @@ Return ONLY the prompt text, no explanation.{learning_context}"""
                 )
                 return None
             
-            # Build tags for discovery
+            # Build tags for discovery (including agent_id if provided)
             tags = [
                 "widget",
                 family_name.lower().replace(" ", "_"),
                 operation,
                 agent_role.lower().replace(" ", "_")
             ]
+            # ✅ ADD: Agent ID tag for agent-specific prompt discovery
+            if agent_id:
+                tags.append(f"agent:{agent_id}")
             
             prompt_id_response = await create_widget_prompt(
                 widget_id=widget_id,

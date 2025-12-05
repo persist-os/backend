@@ -33,6 +33,7 @@ from app.agents.widget_agents.artifact_generator import generate_artifacts_from_
 from app.services.agent_execution_planner import get_agent_execution_planner
 from app.services.team_leader_coordinator import TeamLeaderCoordinator
 from app.services.widget_context_coordinator import get_widget_context_coordinator
+from app.services.tool_assignment_service import get_tool_assignment_service
 from app.convex_toolkit.api.actions_convex import create_action
 
 logger = logging.getLogger(__name__)
@@ -193,61 +194,27 @@ async def execute_widget(
         agent_roster = widget_config.get("agentRoster", [])
         
         # ====================================================================
-        # PHASE 2: Extract agent-level tools from roster
+        # PHASE 2: Create tool assignment plan (centralized service)
         # ====================================================================
-        agent_tool_map: Dict[str, str] = {}  # agent_id → tool_name
+        service = get_tool_assignment_service()
+        assignment_plan = await service.create_assignment_plan(
+            widget_config=widget_config,
+            agent_roster=agent_roster,
+            user_id=user_id,
+            conversation_id=conversation_id
+        )
         
+        # Extract tool_instances from plan for backward compatibility
+        # Note: Coordinator now uses assignment_plan internally, but tool_instances
+        # kept for backward compatibility (can be removed in future cleanup)
+        tool_instances: Dict[str, Any] = {}
         if agent_roster:
             for agent in agent_roster:
                 agent_id = agent.get("agentId")
-                tool_name = agent.get("toolName")  # Agent-level tool override
-                
-                if agent_id and tool_name:
-                    agent_tool_map[agent_id] = tool_name
-                    logger.info(
-                        f"[WIDGET_EXEC] Agent {agent_id} has agent-level tool: {tool_name}"
-                    )
-        
-        # Fallback to family-level tool if no agent-level tools
-        if not agent_tool_map:
-            assigned_tool = widget_config.get("assignedTool") or widget_config.get("assigned_tool")
-            if assigned_tool and agent_roster:
-                # Assign family tool to all agents in roster
-                for agent in agent_roster:
-                    agent_id = agent.get("agentId")
-                    if agent_id:
-                        agent_tool_map[agent_id] = assigned_tool
-                logger.info(
-                    f"[WIDGET_EXEC] Fallback: Using family-level tool '{assigned_tool}' "
-                    f"for all {len(agent_tool_map)} agents"
-                )
-        
-        # Initialize tools for each agent
-        tool_instances: Dict[str, Any] = {}  # agent_id → tool_instance
-        
-        if agent_tool_map:
-            from app.services.tool_initialization_service import initialize_tool
-            
-            for agent_id, tool_name in agent_tool_map.items():
-                try:
-                    tool_instance = await initialize_tool(tool_name, user_id)
+                if agent_id:
+                    tool_instance = assignment_plan.get_tool_for_agent(agent_id)
                     if tool_instance:
                         tool_instances[agent_id] = tool_instance
-                        logger.info(
-                            f"[WIDGET_EXEC] ✅ Initialized tool '{tool_name}' for agent {agent_id}"
-                        )
-                    else:
-                        logger.warning(
-                            f"[WIDGET_EXEC] ❌ Failed to initialize tool '{tool_name}' "
-                            f"for agent {agent_id} (returned None)"
-                        )
-                except Exception as e:
-                    logger.error(
-                        f"[WIDGET_EXEC] ❌ Tool initialization failed for agent {agent_id}: "
-                        f"tool={tool_name}, error={e}",
-                        exc_info=True
-                    )
-                    # Continue without tool for this agent (graceful degradation)
         
         if agent_roster and len(agent_roster) > 1:
             # ================================================================

@@ -88,7 +88,22 @@
     ]
   },
   "data": [
-    {"field_name": "value1", "other_field": "value2"},
+    {
+      "field_name": "value1",
+      "other_field": "value2",
+      // Optional: Interactive artifact support (actions/links)
+      "actions": [
+        {"type": "get_directions", "url": "https://maps.google.com/...", "label": "Get Directions"},
+        {"type": "call", "url": "tel:+15551234", "label": "Call"},
+        {"type": "email", "url": "mailto:contact@example.com", "label": "Email"},
+        {"type": "open_url", "url": "https://example.com", "label": "View Website"}
+      ],
+      "links": [
+        {"type": "website", "url": "https://example.com", "label": "Website"},
+        {"type": "phone", "url": "tel:+15551234", "label": "Phone"},
+        {"type": "email", "url": "mailto:contact@example.com", "label": "Email"}
+      ]
+    },
     {"field_name": "value3", "other_field": "value4"}
   ],
   "tags": ["optional", "categorization", "tags"]
@@ -153,6 +168,51 @@ Before generating, verify:
   - **NEVER include the user themselves** in contact lists
 - Inventory: item (text), category (select), quantity (number), status (badge)
 
+## Interactive Artifact Support (Actions/Links)
+
+**When to include actions/links:**
+- Location data (addresses) → Add "get_directions" action with Google Maps URL
+- Phone numbers → Add "call" action with tel: link
+- Email addresses → Add "email" action with mailto: link
+- Website URLs → Add "open_url" action or "website" link
+- Contact information → Add relevant actions/links for easy access
+
+**Action types:**
+- `get_directions`: Google Maps directions link (for addresses)
+- `call`: Phone call link (tel: URL)
+- `email`: Email link (mailto: URL)
+- `open_url`: Open any URL in new tab
+- `copy_to_clipboard`: Copy text to clipboard
+
+**Link types:**
+- `website`: Website link
+- `phone`: Phone link
+- `email`: Email link
+- `directions`: Directions link
+- `menu`: Menu link (for restaurants, etc.)
+
+**Example with actions/links:**
+```json
+{
+  "data": [
+    {
+      "name": "Coffee Shop",
+      "address": "123 Main St, City, State",
+      "phone": "+1-555-1234",
+      "actions": [
+        {"type": "get_directions", "url": "https://maps.google.com/dir/?api=1&destination=123+Main+St", "label": "Get Directions"},
+        {"type": "call", "url": "tel:+15551234", "label": "Call"}
+      ],
+      "links": [
+        {"type": "website", "url": "https://coffeeshop.com", "label": "Website"}
+      ]
+    }
+  ]
+}
+```
+
+**CRITICAL:** Actions/links are OPTIONAL - only include when relevant data is available (addresses, phones, emails, URLs).
+
 ## CRITICAL NOTES
 
 - DO NOT include "metadata" field - backend adds this automatically
@@ -161,4 +221,5 @@ Before generating, verify:
 - "fields" array MUST have at least 3 field definitions
 - "data" array MUST match the field keys defined in "dataModel.fields"
 - **CRITICAL: FLAT STRUCTURE ONLY** - "data" MUST be a flat array of objects, NO nested structures
+- Actions/links are OPTIONAL - include when relevant (addresses, phones, emails, URLs)
 
