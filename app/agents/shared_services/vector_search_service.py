@@ -109,7 +109,7 @@ class VectorSearchService:
                 convex_search_similar_content(
                     user_id=request.user_id,
                     query=request.query,
-                    content_types=request.content_types or ["note", "cognitive_field", "conversation", "shard", "stardust"],
+                    content_types=request.content_types or ["message", "note", "shard", "stardust"],  # ✅ PT:60: CEO vision compliant (no "conversation")
                     limit=request.limit or self.default_limit,
                     threshold=request.threshold or self.default_threshold,
                     include_metadata=request.include_metadata
@@ -302,7 +302,7 @@ class VectorSearchService:
             convex_response = await convex_search_with_context_grading(
                 user_id=request.user_id,
                 query=grading_query,
-                content_types=request.content_types or ["note", "cognitive_field", "conversation", "shard", "stardust"],
+                content_types=request.content_types or ["message", "note", "shard", "stardust"],  # ✅ PT:60: CEO vision compliant (no "conversation")
                 limit=request.limit or self.default_limit,
                 threshold=request.threshold or self.default_threshold
             )

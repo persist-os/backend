@@ -388,26 +388,26 @@ async def _initialize_crawl4ai_tools(user_id: str) -> Any:
         ValueError: If tool cannot be initialized
     """
     try:
-        # Import Crawl4AITools from agno library
+        # Import Crawl4aiTools from agno library (note: lowercase 'ai' in class name)
         try:
-            from agno.tools.crawl4ai import Crawl4AITools
+            from agno.tools.crawl4ai import Crawl4aiTools
         except ImportError:
             # Fallback: Try alternative import path
             try:
-                from agno.tools import Crawl4AITools
+                from agno.tools import Crawl4aiTools
             except ImportError:
-                logger.warning("Crawl4AITools not available from agno.tools, using placeholder")
-                raise ValueError("Crawl4AITools initialization not yet implemented (Phase 5)")
+                logger.warning("Crawl4aiTools not available from agno.tools, using placeholder")
+                raise ValueError("Crawl4aiTools initialization not yet implemented (Phase 5)")
         
-        # Initialize Crawl4AITools with default config
+        # Initialize Crawl4aiTools with default config
         # Crawl4AI doesn't require API keys - uses default configuration
-        crawl4ai_tools = Crawl4AITools()
+        crawl4ai_tools = Crawl4aiTools()
         
-        logger.info(f"✅ Successfully initialized Crawl4AITools")
+        logger.info(f"✅ Successfully initialized Crawl4aiTools")
         return crawl4ai_tools
     except Exception as e:
-        logger.error(f"Failed to initialize Crawl4AITools: {e}")
-        raise ValueError(f"Cannot initialize Crawl4AITools: {e}")
+        logger.error(f"Failed to initialize Crawl4aiTools: {e}")
+        raise ValueError(f"Cannot initialize Crawl4aiTools: {e}")
 
 
 async def _initialize_gmail_tools(user_id: str) -> Any:

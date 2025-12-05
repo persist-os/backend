@@ -31,6 +31,7 @@ from app.convex_toolkit.api.artifacts_convex import (
     get_artifact_by_id
 )
 from app.services.artifact_lock_service import get_artifact_lock_service
+from app.services.artifact_quality_gate import get_artifact_quality_gate
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,7 @@ class UnifiedArtifactService:
     
     def __init__(self):
         self._lock_service = get_artifact_lock_service()
+        self._quality_gate = get_artifact_quality_gate()
     
     def _create_error_context(
         self,
@@ -197,7 +199,9 @@ class UnifiedArtifactService:
         self,
         existing_data: Any,
         new_data: Any,
-        merge_strategy: str
+        merge_strategy: str,
+        artifact_type: Optional[str] = None,
+        data_model: Optional[Any] = None
     ) -> Any:
         """
         Merge existing data with new data based on strategy.
@@ -205,11 +209,27 @@ class UnifiedArtifactService:
         Args:
             existing_data: Current artifact data
             new_data: New data to merge
-            merge_strategy: "overwrite", "merge", or "user_precedence"
+            merge_strategy: "overwrite", "merge", "user_precedence", or "quality_aware"
+            artifact_type: Artifact type (optional, required for quality_aware)
+            data_model: Artifact dataModel (optional, required for quality_aware)
         
         Returns:
             Merged data
         """
+        if merge_strategy == "quality_aware":
+            # PHASE 4: Quality-aware merging (preserve good fields, replace bad fields)
+            if artifact_type:
+                return self._quality_gate._merge_with_quality_check(
+                    existing_data=existing_data,
+                    new_data=new_data,
+                    artifact_type=artifact_type,
+                    data_model=data_model
+                )
+            else:
+                # Fallback to overwrite if artifact_type not provided
+                logger.warning("[UNIFIED_ARTIFACT] quality_aware merge requires artifact_type, falling back to overwrite")
+                return new_data
+        
         if merge_strategy == "overwrite":
             # Simply replace existing data with new data
             return new_data
@@ -222,7 +242,7 @@ class UnifiedArtifactService:
                 for key, value in new_data.items():
                     if key in merged and isinstance(merged[key], dict) and isinstance(value, dict):
                         # Recursively merge nested dicts
-                        merged[key] = self._merge_data(merged[key], value, "merge")
+                        merged[key] = self._merge_data(merged[key], value, "merge", artifact_type, data_model)
                     else:
                         # Overwrite or add new key
                         merged[key] = value
@@ -498,6 +518,8 @@ class UnifiedArtifactService:
                 current_version = current_artifact.get("metadata", {}).get("version", 1)
                 current_edit_source = current_artifact.get("metadata", {}).get("editSource", "widget")
                 current_data = current_artifact.get("data", {})
+                current_artifact_type = current_artifact.get("type")
+                current_data_model = current_artifact.get("dataModel") or current_artifact.get("data_model")
                 
                 # Check for version conflict if expected_version is provided
                 if expected_version is not None and current_version != expected_version:
@@ -563,10 +585,28 @@ class UnifiedArtifactService:
                                 "user_precedence_applied": False,
                                 "precedence_reason": "same_edit_source"
                             })
-                            merged_data = self._merge_data(current_data, data, "merge") if data is not None else current_data
+                            merged_data = self._merge_data(
+                                current_data, data, "merge",
+                                artifact_type=current_artifact_type,
+                                data_model=current_data_model
+                            ) if data is not None else current_data
                     else:
                         # Apply merge strategy (overwrite or merge)
-                        merged_data = self._merge_data(current_data, data, merge_strategy) if data is not None else current_data
+                        # PHASE 4: Use quality-aware merging for widget edits with overwrite strategy
+                        effective_strategy = merge_strategy
+                        if merge_strategy == "overwrite" and edit_source == "widget" and current_artifact_type:
+                            # Use quality-aware merging to prevent data loss
+                            effective_strategy = "quality_aware"
+                            logger.info(
+                                f"[UNIFIED_ARTIFACT] Using quality-aware merging for widget edit "
+                                f"(artifact_type: {current_artifact_type})"
+                            )
+                        
+                        merged_data = self._merge_data(
+                            current_data, data, effective_strategy,
+                            artifact_type=current_artifact_type,
+                            data_model=current_data_model or data_model
+                        ) if data is not None else current_data
                     
                     # Merge tags if provided
                     merged_tags = tags
@@ -640,9 +680,26 @@ class UnifiedArtifactService:
                 else:
                     # No version conflict or no expected_version: proceed with normal update
                     # Apply merge strategy if data is provided and merge_strategy is "merge"
+                    # PHASE 4: Use quality-aware merging for widget edits with overwrite strategy
                     final_data = data
-                    if data is not None and merge_strategy == "merge":
-                        final_data = self._merge_data(current_data, data, "merge")
+                    if data is not None:
+                        if merge_strategy == "merge":
+                            final_data = self._merge_data(
+                                current_data, data, "merge",
+                                artifact_type=current_artifact_type,
+                                data_model=current_data_model or data_model
+                            )
+                        elif merge_strategy == "overwrite" and edit_source == "widget" and current_artifact_type:
+                            # Use quality-aware merging to prevent data loss
+                            final_data = self._merge_data(
+                                current_data, data, "quality_aware",
+                                artifact_type=current_artifact_type,
+                                data_model=current_data_model or data_model
+                            )
+                            logger.info(
+                                f"[UNIFIED_ARTIFACT] Using quality-aware merging for widget edit "
+                                f"(artifact_type: {current_artifact_type})"
+                            )
                     
                     final_tags = tags
                     if tags is not None and merge_strategy == "merge":

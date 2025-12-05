@@ -20,6 +20,56 @@ from typing import Any, Optional, Dict, Tuple
 logger = logging.getLogger(__name__)
 
 
+def _escape_control_characters(json_str: str) -> str:
+    """
+    Escape control characters in JSON string values.
+    
+    Handles unescaped newlines, tabs, and other control characters
+    that LLMs sometimes generate in string values (e.g., URLs with newlines).
+    
+    Args:
+        json_str: JSON string that may contain unescaped control characters
+        
+    Returns:
+        JSON string with control characters properly escaped
+    """
+    result = []
+    i = 0
+    in_string = False
+    escape_next = False
+    
+    while i < len(json_str):
+        char = json_str[i]
+        
+        if escape_next:
+            result.append(char)
+            escape_next = False
+        elif char == '\\':
+            result.append(char)
+            escape_next = True
+        elif char == '"' and (i == 0 or json_str[i-1] != '\\'):
+            in_string = not in_string
+            result.append(char)
+        elif in_string:
+            # Inside a string value - escape control characters
+            if char == '\n':
+                result.append('\\n')
+            elif char == '\r':
+                result.append('\\r')
+            elif char == '\t':
+                result.append('\\t')
+            elif ord(char) < 32:  # Other control characters (0x00-0x1F)
+                result.append(f'\\u{ord(char):04x}')
+            else:
+                result.append(char)
+        else:
+            result.append(char)
+        
+        i += 1
+    
+    return ''.join(result)
+
+
 def repair_and_parse_json(
     content: str,
     context: str = "unknown",
@@ -65,6 +115,14 @@ def repair_and_parse_json(
             cleaned = re.sub(r'//.*$', '', cleaned, flags=re.MULTILINE)
             # Remove multi-line comments
             cleaned = re.sub(r'/\*.*?\*/', '', cleaned, flags=re.DOTALL)
+        
+        # Step 2.5: Escape control characters in string values
+        # This handles unescaped newlines, tabs, and other control characters
+        # that LLMs sometimes generate in string values (e.g., URLs with newlines)
+        cleaned_before_escape = cleaned
+        cleaned = _escape_control_characters(cleaned)
+        if cleaned != cleaned_before_escape:
+            repairs_applied.append("escaped_control_characters")
         
         # Step 3: Try parsing as-is first
         try:
