@@ -15,6 +15,7 @@ from fastapi import Request, Depends, HTTPException, status
 from app.routes import chat, smart_note, api_keys, ambient_insights, feedback, markdown
 from app.routes import smart_notes_inline, user
 from app.routes import admin_emails
+from app.routes import lattice_monitoring
 from app.routes.text_refinement import router as text_refinement_router
 from app.routes.file_upload import router as file_upload_router
 from app.routes.embeddings import router as embeddings_router
@@ -635,6 +636,8 @@ app.include_router(gmail_router, tags=["Gmail"])
 
 # Admin email routes
 app.include_router(admin_emails.router, prefix="/api/v1", tags=["Admin Emails"])
+# Lattice monitoring routes
+app.include_router(lattice_monitoring.router, prefix="/api/v1", tags=["Lattice Monitoring"])
 app.include_router(gmail_oauth_callback_router, tags=["Gmail"])
 app.include_router(email_artifacts_router, tags=["Email Artifacts"])
 app.include_router(artifact_export_router, tags=["Artifact Export"])

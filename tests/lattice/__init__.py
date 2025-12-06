@@ -1,0 +1,2 @@
+"""Lattice coordination system tests."""
+
