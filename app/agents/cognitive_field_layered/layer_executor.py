@@ -171,8 +171,8 @@ class LayerExecutor:
             
             # Retrieve agent configuration from registry
             agent_cfg = get_agent_type_config(layer_config.agent_type)
-            provider = agent_cfg.provider
-            model_id = agent_cfg.model_id
+            provider = agent_cfg.default_provider
+            model_id = agent_cfg.default_model
             model_settings = agent_cfg.model_settings
             output_schema = agent_cfg.output_schema
             

@@ -348,7 +348,42 @@ async def lifespan(app: FastAPI):
         logger.error(f"[STARTUP] ❌ Failed to configure Adaptive Model Selector: {e}", exc_info=True)
         # Continue startup even if model selector fails (graceful degradation)
     
+    # === LATTICE AGENTS STARTUP (Phase 1 + Phase 2) ===
+    try:
+        from app.lattice.agents.implementations.orchestrator_agent import OrchestratorAgent
+        from app.lattice.agents.implementations.widget_agent import WidgetAgent
+        
+        # Start OrchestratorAgent (Phase 1)
+        orchestrator_agent = OrchestratorAgent()
+        await orchestrator_agent.start()
+        app.state.orchestrator_agent = orchestrator_agent
+        logger.info("[STARTUP] ✅ OrchestratorAgent started")
+        
+        # Start WidgetAgent (Phase 2)
+        widget_agent = WidgetAgent()
+        await widget_agent.start()
+        app.state.widget_agent = widget_agent
+        logger.info("[STARTUP] ✅ WidgetAgent started")
+    except Exception as e:
+        logger.error(f"[STARTUP] ❌ Failed to start lattice agents: {e}", exc_info=True)
+        # Continue startup even if lattice agents fail (graceful degradation)
+    
     yield
+    
+    # === LATTICE AGENTS SHUTDOWN (Phase 1 + Phase 2) ===
+    try:
+        if hasattr(app.state, 'orchestrator_agent') and app.state.orchestrator_agent:
+            await app.state.orchestrator_agent.stop()
+            logger.info("[SHUTDOWN] ✅ OrchestratorAgent stopped")
+    except Exception as e:
+        logger.error(f"[SHUTDOWN] Error stopping OrchestratorAgent: {e}")
+    
+    try:
+        if hasattr(app.state, 'widget_agent') and app.state.widget_agent:
+            await app.state.widget_agent.stop()
+            logger.info("[SHUTDOWN] ✅ WidgetAgent stopped")
+    except Exception as e:
+        logger.error(f"[SHUTDOWN] Error stopping WidgetAgent: {e}")
     
     # === BACKGROUND JOB SYSTEM SHUTDOWN ===
     logger.info("[SHUTDOWN] Stopping background job system")

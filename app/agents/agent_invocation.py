@@ -11,6 +11,7 @@ from typing import Optional, Dict, Any, List, Union, AsyncGenerator, TYPE_CHECKI
 import logging
 import json
 import time
+import asyncio
 from datetime import datetime
 
 from agno.agent import Agent
@@ -230,11 +231,26 @@ class AgentInvocation:
             # Call agent.arun() directly for async tool support
             # NOTE: This bypasses run_agent_with_events() which only supports sync execution
             try:
-                run_output = await self._agent.arun(
-                    enriched_input,
-                    stream=False,
-                    **run_kwargs
+                # ✅ FIX: Add timeout to prevent indefinite hangs (L:VII compliance)
+                # CRITICAL: LLM calls can hang indefinitely without timeout protection
+                logger.info(
+                    f"[AgentInvocation] 🚀 Calling agent.arun() - "
+                    f"input_length={len(str(enriched_input))}, "
+                    f"provider={getattr(self._agent, 'provider', 'unknown')}, "
+                    f"model={getattr(self._agent.model, 'name', 'unknown') if hasattr(self._agent, 'model') else 'unknown'}"
                 )
+                
+                # 60 second timeout for LLM calls (prevents indefinite hangs)
+                run_output = await asyncio.wait_for(
+                    self._agent.arun(
+                        enriched_input,
+                        stream=False,
+                        **run_kwargs
+                    ),
+                    timeout=60.0
+                )
+                
+                logger.info(f"[AgentInvocation] ✅ agent.arun() completed successfully")
                 
                 # DEBUG: Inspect raw run_output structure
                 logger.info("=" * 80)
@@ -271,6 +287,19 @@ class AgentInvocation:
                     logger.info(f"   ✅ Has response: {type(run_output.response)}")
                 
                 logger.info("=" * 80)
+            except asyncio.TimeoutError:
+                logger.error(
+                    f"[AgentInvocation] ❌ LLM call timed out after 60s | "
+                    f"Tools: {tool_names} | "
+                    f"Provider: {getattr(self._agent, 'provider', 'unknown')} | "
+                    f"Model: {getattr(self._agent.model, 'name', 'unknown') if hasattr(self._agent, 'model') else 'unknown'}"
+                )
+                # Raise HTTPException-compatible error for FastAPI
+                from fastapi import HTTPException
+                raise HTTPException(
+                    status_code=504,
+                    detail="LLM request timed out after 60 seconds. Please try again."
+                )
             except Exception as e:
                 logger.error(
                     f"[AgentInvocation] ❌ Tool execution failed: {e} | Tools: {tool_names}",

@@ -138,8 +138,8 @@ class IntelligenceAgent:
             # Resolve defaults from registry if not provided
             if provider is None:
                 agent_cfg = get_agent_type_config(entity_type)
-                provider = agent_cfg.provider
-                model_id = model_id or agent_cfg.model_id
+                provider = agent_cfg.default_provider
+                model_id = model_id or agent_cfg.default_model
                 # Use provided model_settings or fallback to registry settings
                 if model_settings is None:
                     model_settings = agent_cfg.model_settings

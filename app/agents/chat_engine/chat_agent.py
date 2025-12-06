@@ -26,6 +26,8 @@ from app.models.chat_models import ChatResponse
 from app.agents.shared.precision_context_system import PrecisionContextSystem
 from app.services.adaptive_model_selector import adaptive_model_selector
 from app.utility.log_sanitizer import sanitize_user_id_for_log
+from app.lattice.models.measurement import Measurement
+from app.lattice.core.state_manager import get_state_manager
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +47,84 @@ class ChatAgent:
         self.widget_id = widget_id
         self.widget_output_id = widget_output_id
         self.conversation_type = conversation_type
+    
+    async def _emit_orchestrator_measurement(
+        self,
+        user_id: str,
+        conversation_id: Optional[str],
+        project_id: Optional[str],
+        chat_output: str,
+        user_input: str,
+        telemetry_context: Optional[Dict[str, Any]] = None
+    ) -> None:
+        """
+        Emit lattice measurement for orchestrator coordination (Phase 1).
+        
+        Replaces OrchestratorAnalysis post-action with event-driven lattice coordination.
+        """
+        # Only emit if we have required context (project_id and conversation_id)
+        if not project_id or not conversation_id:
+            logger.debug(
+                f"[ChatAgent] Skipping measurement emission - "
+                f"project_id: {bool(project_id)}, conversation_id: {bool(conversation_id)}"
+            )
+            return
+        
+        try:
+            # Extract selected tools from telemetry context
+            selected_tool = None
+            selected_tools = None
+            if telemetry_context:
+                tool_selection = telemetry_context.get("tool_selection", {})
+                selected_tool = tool_selection.get("selected_tool")
+                selected_tools = tool_selection.get("selected_tools")
+            
+            # Create measurement payload
+            payload = {
+                "user_id": user_id,
+                "chat_output": chat_output,
+                "user_input": user_input,
+                "conversation_id": conversation_id,
+                "project_id": project_id,
+                "selected_tool": selected_tool,
+                "selected_tools": selected_tools,
+            }
+            
+            # Create measurement
+            measurement = Measurement(
+                source_agent="chat",
+                target_agents=["orchestrator"],
+                payload=payload,
+                ttl=60,  # 60 seconds TTL
+                conversation_id=conversation_id,
+                project_id=project_id,
+            )
+            
+            # Emit measurement via state manager
+            state_manager = await get_state_manager()
+            emitted = await state_manager.emit_measurement(
+                agent_type="chat",
+                measurement=measurement,
+                conversation_id=conversation_id
+            )
+            
+            if emitted:
+                logger.info(
+                    f"[ChatAgent] ✅ Emitted orchestrator measurement - "
+                    f"conversation: {conversation_id}, project: {project_id}"
+                )
+            else:
+                logger.warning(
+                    f"[ChatAgent] ⚠️ Failed to emit measurement - "
+                    f"no listeners registered for 'chat' agent"
+                )
+                
+        except Exception as e:
+            # Don't block chat response on measurement emission failure
+            logger.error(
+                f"[ChatAgent] Error emitting measurement: {e}",
+                exc_info=True
+            )
     
     def _extract_conversation_summary(self, conversation_history: Optional[str]) -> Optional[str]:
         """
@@ -361,13 +441,13 @@ class ChatAgent:
                 output_schema=ChatResponse,  # ✅ Structured output for reliable question detection and A2A notes
                 extract_feedback=True,  # NEW: Extract feedback signals from interaction
                 # ✨ CONSOLIDATED POST-ACTIONS: All actions in one place
+                # NOTE: OrchestratorAnalysis removed - replaced by lattice coordination (Phase 1)
                 post_actions=[
                     "PersistConversation",       # Persist messages FIRST (required for title generation)
                     "EmbedMessages",              # Auto-embed messages for semantic search
                     "AddToCrystalDam",           # Add to crystal dam for processing
                     "TrackContextUsage",         # Track context usage for analytics
                     "GenerateConversationTitle",  # Generate title after first exchange (messageCount == 2)
-                    "OrchestratorAnalysis",      # Lyra Track 1: Analyze chat + create/trigger widgets
                     "UpdateAssignmentFingerprint",   # Extract structured insights from conversation (runs on every message)
                 ],
                 # Pass chat-specific context to post-actions
@@ -494,6 +574,19 @@ class ChatAgent:
                 if not hasattr(response, 'output_data') or not response.output_data:
                     # Fallback: ensure output_data is available for post-actions
                     response.output_data = chat_response
+            
+            # Emit measurement with actual chat output (after extraction)
+            # Non-blocking: Errors don't block chat response
+            asyncio.create_task(
+                self._emit_orchestrator_measurement(
+                    user_id=safe_user_id,
+                    conversation_id=safe_session_id,
+                    project_id=self.project_id,
+                    chat_output=response_content,
+                    user_input=input_text,
+                    telemetry_context=telemetry_context
+                )
+            )
             
             logger.info(
                 f"[ChatAgent] ⚡ RESPONSE SENT (post-actions executing in background) - user: {safe_user_id} | "
@@ -731,36 +824,60 @@ class ChatAgent:
             
             # ✅ STRUCTURED OUTPUT: Wait for full response, parse, then stream only content
             # CRITICAL: Must use stream=False to get structured output, then stream parsed content
-            response = await run_agent(
-                user_id=safe_user_id,
-                input=agent_input,
-                agent_type="chat",
-                session_id=safe_session_id,
-                stream=False,  # ✅ Non-streaming to get structured output
-                provider=model_config.get("provider") or "azure",
-                model_id=model_config.get("model_id") or "gpt-4.1",
-                context_profile=context_profile,  # ✅ Context enrichment handled by agent_factory
-                user_info=user_info,
-                notepad_context=notepad_context,
-                temperature=0.7,
-                max_tokens=2048,
-                project_id=self.project_id,
-                widget_id=self.widget_id,
-                output_schema=ChatResponse,  # ✅ Structured output for reliable question detection and A2A notes
-                extract_feedback=True,
-                # ✨ CONSOLIDATED POST-ACTIONS: All actions in one place
-                post_actions=[
-                    "PersistConversation",       # Persist messages FIRST (required for title generation)
-                    "EmbedMessages",              # Auto-embed messages for semantic search
-                    "AddToCrystalDam",           # Add to crystal dam for processing
-                    "TrackContextUsage",         # Track context usage for analytics
-                    "GenerateConversationTitle",  # Generate title after first exchange (messageCount == 2)
-                    "OrchestratorAnalysis",      # Lyra Track 1: Analyze chat + create/trigger widgets
-                    "UpdateAssignmentFingerprint",   # Extract structured insights from conversation (runs on every message)
-                ],
-                # Pass chat-specific context to post-actions
-                telemetry_context=telemetry_context
-            )
+            # ✅ FIX: Add error handling to prevent silent hangs (PT:1 compliance)
+            try:
+                logger.info(
+                    f"[ChatAgent:Stream] 🚀 Calling run_agent() - "
+                    f"user: {sanitize_user_id_for_log(safe_user_id)}, "
+                    f"input_length: {len(agent_input)}, "
+                    f"provider: {model_config.get('provider') or 'azure'}, "
+                    f"model: {model_config.get('model_id') or 'gpt-4.1'}"
+                )
+                
+                response = await run_agent(
+                    user_id=safe_user_id,
+                    input=agent_input,
+                    agent_type="chat",
+                    session_id=safe_session_id,
+                    stream=False,  # ✅ Non-streaming to get structured output
+                    provider=model_config.get("provider") or "azure",
+                    model_id=model_config.get("model_id") or "gpt-4.1",
+                    context_profile=context_profile,  # ✅ Context enrichment handled by agent_factory
+                    user_info=user_info,
+                    notepad_context=notepad_context,
+                    temperature=0.7,
+                    max_tokens=2048,
+                    project_id=self.project_id,
+                    widget_id=self.widget_id,
+                    output_schema=ChatResponse,  # ✅ Structured output for reliable question detection and A2A notes
+                    extract_feedback=True,
+                    # ✨ CONSOLIDATED POST-ACTIONS: All actions in one place
+                    # NOTE: OrchestratorAnalysis removed - replaced by lattice coordination (Phase 1)
+                    post_actions=[
+                        "PersistConversation",       # Persist messages FIRST (required for title generation)
+                        "EmbedMessages",              # Auto-embed messages for semantic search
+                        "AddToCrystalDam",           # Add to crystal dam for processing
+                        "TrackContextUsage",         # Track context usage for analytics
+                        "GenerateConversationTitle",  # Generate title after first exchange (messageCount == 2)
+                        "UpdateAssignmentFingerprint",   # Extract structured insights from conversation (runs on every message)
+                    ],
+                    # Pass chat-specific context to post-actions
+                    telemetry_context=telemetry_context
+                )
+                
+                logger.info(f"[ChatAgent:Stream] ✅ run_agent() completed successfully")
+            except Exception as e:
+                logger.error(
+                    f"[ChatAgent:Stream] ❌ run_agent() failed: {e}",
+                    exc_info=True
+                )
+                # Yield error event to frontend (don't silently fail)
+                error_data = json.dumps({
+                    "type": "error",
+                    "data": f"Failed to generate response: {str(e)}"
+                })
+                yield f"data: {error_data}\n\n"
+                return  # Stop streaming on error
             
             # Extract structured response - same logic as non-streaming path
             chat_response = None
@@ -832,6 +949,19 @@ class ChatAgent:
             logger.info(
                 f"[ChatAgent:Stream] ✅ Streaming complete - user: {safe_user_id} | "
                 f"response_length: {len(response_content)} chars"
+            )
+            
+            # Emit lattice measurement for orchestrator coordination (Phase 1)
+            # Non-blocking: Errors don't block chat response
+            asyncio.create_task(
+                self._emit_orchestrator_measurement(
+                    user_id=safe_user_id,
+                    conversation_id=safe_session_id,
+                    project_id=self.project_id,
+                    chat_output=response_content,
+                    user_input=input_text,
+                    telemetry_context=telemetry_context
+                )
             )
             
             # Add AI response to memory

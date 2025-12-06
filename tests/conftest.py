@@ -9,6 +9,7 @@ Provides:
 - Service availability checks
 """
 import pytest
+import pytest_asyncio
 import asyncio
 import sys
 import os
@@ -294,7 +295,7 @@ def cleanup_tracker():
     if any(resources.values()):
         logger.info(f"Test cleanup: {sum(len(v) for v in resources.values())} resources tracked")
 
-@pytest.fixture(autouse=True)
+@pytest_asyncio.fixture(autouse=True)
 async def cleanup_after_test():
     """Automatic cleanup after each test."""
     yield
