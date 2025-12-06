@@ -14,7 +14,7 @@ import logging
 from typing import List, Dict, Any, Optional
 from app.models.artifacts import ArtifactGenerationConfig, ArtifactGenerationItem, ArtifactCreate, ArtifactMetadataCreate
 from app.agents.agent_factory import run_agent
-from app.models.agent_invocation_models import ContextProfile
+from app.agents.shared.precision_context_system import PrecisionContextSystem
 from app.services.unified_artifact_service import get_unified_artifact_service
 
 logger = logging.getLogger(__name__)
@@ -63,16 +63,9 @@ async def generate_project_artifacts(
                 "project_description": project_description or "",
                 "fingerprint": json.dumps(project_fingerprint, indent=2) if project_fingerprint else "{}",
             },
-            context_profile=ContextProfile(
-                include_user_info=True,
-                include_shards=False,  # No shards during project creation
-                include_project_items=False,  # No project items yet
-                include_a2a_notes=False,  # No notes yet
-                manual_overrides={
-                    "project_id": project_id,
-                    "content_types": [],
-                    "vector_search_limit": 0
-                }
+            context_profile=PrecisionContextSystem.get_default_context_profile(
+                agent_type="artifact_first_generator",
+                project_id=project_id
             ),
             output_schema=ArtifactGenerationConfig
         )
@@ -179,16 +172,9 @@ async def generate_artifact_templates_from_fingerprint(
                 "project_name": project_name or "Project",
                 "fingerprint": json.dumps(project_fingerprint, indent=2) if project_fingerprint else "{}",
             },
-            context_profile=ContextProfile(
-                include_user_info=True,
-                include_shards=False,
-                include_project_items=False,
-                include_a2a_notes=False,
-                manual_overrides={
-                    "project_id": project_id,
-                    "content_types": [],
-                    "vector_search_limit": 0
-                }
+            context_profile=PrecisionContextSystem.get_default_context_profile(
+                agent_type="artifact_first_generator",
+                project_id=project_id
             ),
             output_schema=ArtifactGenerationConfig
         )

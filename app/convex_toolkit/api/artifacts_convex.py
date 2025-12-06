@@ -225,6 +225,45 @@ async def get_artifact_by_id(artifact_id: str, user_id: str) -> ConvexResponse[D
         return ConvexResponse(success=False, error=f"Failed to get artifact: {str(e)}")
 
 
+async def query_artifacts_by_fingerprint(
+    fingerprint: str,
+    artifact_type: str,
+    project_id: str,
+    user_id: str
+) -> ConvexResponse[List[Dict[str, Any]]]:
+    """
+    Query artifacts by fingerprint (PHASE 2: Deduplication).
+    
+    Finds existing artifacts with same content fingerprint for duplicate detection.
+    
+    Args:
+        fingerprint: Content fingerprint (hash of artifact data + type)
+        artifact_type: Artifact type identifier
+        project_id: Project ID for deduplication scope
+        user_id: User ID (required for access control)
+    
+    Returns:
+        ConvexResponse with list of matching artifacts
+    """
+    try:
+        response = await call_convex_api(
+            path="api/artifacts/queryByFingerprint",
+            method="POST",
+            args={
+                "fingerprint": fingerprint,
+                "artifactType": artifact_type,
+                "projectId": project_id,
+                "userId": user_id
+            }
+        )
+        
+        return unwrap_convex_response(response, context="query_artifacts_by_fingerprint")
+        
+    except Exception as e:
+        logger.error(f"query_artifacts_by_fingerprint failed: {e}", exc_info=True)
+        return ConvexResponse(success=False, error=f"Failed to query artifacts by fingerprint: {str(e)}")
+
+
 async def create_artifacts_batch(artifacts: List[ArtifactCreate]) -> ConvexResponse[List[str]]:
     """
     Create multiple artifacts in batch.

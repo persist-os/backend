@@ -34,11 +34,25 @@ ARTIFACT_LAYOUTS = {
 # METADATA
 # ============================================================================
 
+class ArtifactQualityMetrics(BaseModel):
+    """
+    Quality metrics for artifact (PHASE 5: Metrics Tracking).
+    """
+    quality_score: float = Field(..., alias="qualityScore", description="Overall quality score (0-100)")
+    completeness: float = Field(..., description="Completeness metric (0-100)")
+    usefulness: float = Field(..., description="Usefulness metric (0-100)")
+    accuracy: float = Field(..., description="Accuracy metric (0-100)")
+    timestamp: int = Field(..., description="Timestamp when metrics were calculated (milliseconds)")
+    
+    model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
+
+
 class ArtifactMetadataCreate(BaseModel):
     """Metadata for artifact CREATION (backend sets this)."""
     version: int = Field(default=1)
     last_updated_by: str = Field(..., alias="lastUpdatedBy", description="Widget ID or User ID")
     edit_source: Optional[str] = Field(default="widget", alias="editSource", description="Edit source: 'widget' or 'user'")
+    quality_metrics: Optional["ArtifactQualityMetrics"] = Field(None, alias="qualityMetrics", description="Quality metrics (PHASE 5)")
     
     model_config = ConfigDict(populate_by_name=True)
 
@@ -66,7 +80,7 @@ class BaseArtifactAIGenerated(BaseModel):
     type: str = Field(default="structured_list", description="Artifact type: structured_list, report, analysis, summary, tracker, timeline, email")
     title: Optional[str] = Field(default=None, description="Human-readable artifact title (3-10 words)")
     data_model: Dict[str, Any] = Field(default_factory=dict, alias="dataModel", description="Any structure defining artifact schema")
-    data: Any = Field(default_factory=dict, description="Any structure with artifact data (list, dict, whatever)")
+    data: Any = Field(default_factory=dict, description="Any structure with artifact data (list, dict, whatever). For interactive artifacts, data items may include 'actions' (array of {type, url, label}) and 'links' (array of {type, url, label}) fields.")
     tags: Optional[List[str]] = Field(default=None, description="Optional tags")
     
     @field_validator('data_model')
@@ -125,6 +139,7 @@ class BaseArtifactCreate(BaseModel):
     project_id: str = Field(..., alias="projectId")
     widget_id: Optional[str] = Field(None, alias="widgetId")  # Optional: project-level artifacts may not link to a widget
     user_id: str = Field(..., alias="userId")
+    fingerprint: Optional[str] = Field(None, alias="fingerprint", description="Content fingerprint for deduplication (PHASE 2)")
     
     model_config = ConfigDict(populate_by_name=True, use_enum_values=True)
     
@@ -166,6 +181,7 @@ class BaseArtifact(BaseModel):
     project_id: str = Field(..., alias="projectId")
     widget_id: Optional[str] = Field(None, alias="widgetId")  # Optional: project-level artifacts may not link to a widget
     user_id: str = Field(..., alias="userId")
+    fingerprint: Optional[str] = Field(None, alias="fingerprint", description="Content fingerprint for deduplication (PHASE 2)")
     
     # Convex auto-generated:
     created_at: int = Field(..., alias="createdAt")

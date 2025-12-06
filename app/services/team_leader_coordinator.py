@@ -16,6 +16,8 @@ from app.models.agent_coordination import AgentExecutionPlan, AgentExecutionStep
 from app.services.agent_coordinator import AgentCoordinator
 from app.services.shared_artifact_state import SharedArtifactState, create_shared_artifact_state
 from app.services.artifact_merge_service import ArtifactMergeService, get_artifact_merge_service
+from app.services.tool_assignment_service import get_tool_assignment_service
+from app.models.tool_assignment import ToolAssignmentPlan
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +36,6 @@ class TeamLeaderCoordinator:
         """Initialize team leader coordinator."""
         self.agent_coordinator = AgentCoordinator()
         self.merge_service = get_artifact_merge_service()
-        # Track which tools have been called in current execution (for deduplication)
-        self._called_tools: Dict[str, str] = {}  # tool_name → agent_id that called it
     
     def _build_dependency_graph(self, steps: List[AgentExecutionStep]) -> Dict[str, List[str]]:
         """
@@ -63,124 +63,6 @@ class TeamLeaderCoordinator:
             graph[step.agent_id] = dependencies
         
         return graph
-    
-    async def _get_existing_tool_results(
-        self,
-        tool_name: str,
-        conversation_id: str,
-        limit: int = 10
-    ) -> Optional[Dict[str, Any]]:
-        """
-        Get existing tool results from A2A notes for a specific tool.
-        
-        Pattern: PT:51 (Dynamic Tool-to-Artifact Pipeline), PT:53 (A2A Note Formatting)
-        
-        Args:
-            tool_name: Tool identifier (e.g., "GmailTools")
-            conversation_id: Conversation ID to filter A2A notes
-            limit: Maximum number of A2A notes to check
-            
-        Returns:
-            Dictionary with tool results if found, None otherwise
-            Format: {
-                "raw_tool_data": {...},
-                "agent_id": "...",
-                "tool_calls": [...]
-            }
-        """
-        try:
-            from app.convex_toolkit.api.a2a_notes_convex import get_latest_a2a_notes
-            
-            # Query A2A notes for this conversation
-            a2a_response = await get_latest_a2a_notes(
-                conversation_id=conversation_id,
-                limit=limit
-            )
-            
-            if not a2a_response.success or not a2a_response.data:
-                return None
-            
-            notes = a2a_response.data if isinstance(a2a_response.data, list) else []
-            
-            # Find A2A note with tool results matching this tool_name
-            for note in notes:
-                report = note.get("report", {})
-                raw_tool_data = report.get("raw_tool_data")
-                
-                if not raw_tool_data:
-                    continue
-                
-                # Check if any tool calls match this tool_name
-                tool_calls = raw_tool_data.get("tool_calls", [])
-                matching_calls = [
-                    tc for tc in tool_calls
-                    if tc.get("tool_name") == tool_name
-                ]
-                
-                if matching_calls:
-                    # Found existing tool results for this tool
-                    return {
-                        "raw_tool_data": raw_tool_data,
-                        "agent_id": note.get("agentId", "unknown"),
-                        "tool_calls": matching_calls,
-                        "content": raw_tool_data.get("content", "")
-                    }
-            
-            return None
-            
-        except Exception as e:
-            logger.warning(
-                f"[TeamLeaderCoordinator] Failed to get existing tool results for {tool_name}: {e}",
-                exc_info=True
-            )
-            return None
-    
-    def _format_existing_tool_results(self, tool_results: Dict[str, Any]) -> str:
-        """
-        Format existing tool results for agent context.
-        
-        Pattern: PT:53 (A2A Note Formatting for Tool Data)
-        
-        Args:
-            tool_results: Dictionary with raw_tool_data, tool_calls, content
-            
-        Returns:
-            Formatted string for agent prompt
-        """
-        raw_tool_data = tool_results.get("raw_tool_data", {})
-        tool_calls = tool_results.get("tool_calls", [])
-        content = tool_results.get("content", "")
-        agent_id = tool_results.get("agent_id", "unknown")
-        
-        context_parts = []
-        context_parts.append("   ⚠️ === TOOL EXECUTION RESULTS (USE THIS DATA) ===")
-        context_parts.append("   🔧 Tool execution has already completed. The data below is ready to use.")
-        context_parts.append(f"   📊 Tools Called: {len(tool_calls)} (by agent {agent_id})")
-        
-        # Show tool call summary
-        for tc_idx, tc in enumerate(tool_calls[:5], 1):
-            tool_name = tc.get("tool_name", "unknown")
-            args = tc.get("args", {})
-            context_parts.append(f"      {tc_idx}. {tool_name}({args})")
-        
-        # Display raw tool data content prominently
-        if content:
-            context_parts.append("   📦 RAW TOOL DATA CONTENT (Extract from here):")
-            context_parts.append("   ┌─────────────────────────────────────────────────────────┐")
-            # Show up to 200 lines
-            content_lines = content.split('\n')
-            for line in content_lines[:200]:
-                context_parts.append(f"   │ {line}")
-            if len(content_lines) > 200:
-                context_parts.append(f"   │ ... (truncated, total {len(content_lines)} lines) ...")
-            context_parts.append("   └─────────────────────────────────────────────────────────┘")
-            context_parts.append("   ⚠️ IMPORTANT: Use the content above. Do NOT try to call tools.")
-            context_parts.append(f"   📊 Content length: {len(content)} chars")
-        else:
-            context_parts.append("   ⚠️ WARNING: raw_tool_data.content is empty")
-        
-        return "\n".join(context_parts)
-    
     def _topological_sort(self, dependency_graph: Dict[str, List[str]]) -> List[List[str]]:
         """
         Topological sort of agents by dependency level.
@@ -251,7 +133,7 @@ class TeamLeaderCoordinator:
         session_id: Optional[str],
         execution_id: str,
         coordinator: Any,
-        tool_instances: Optional[Dict[str, Any]],
+        assignment_plan: ToolAssignmentPlan,
         current_session_summary: Optional[Any],
         all_steps: List[AgentExecutionStep]
     ) -> Tuple[str, AgentOutput, Optional[str], Optional[str]]:
@@ -285,58 +167,35 @@ class TeamLeaderCoordinator:
         # Use assigned artifact ID from plan (if exists)
         assigned_artifact_id = step.assigned_artifact_id if hasattr(step, 'assigned_artifact_id') else None
         
-        # Extract agent-specific tool from tool_instances dict
-        agent_tool = None
-        tool_name = None
-        existing_tool_results = None
+        # Get tool and cached data from assignment plan (pure router pattern)
+        agent_tool = assignment_plan.get_tool_for_agent(step.agent_id)
+        cached_data = assignment_plan.get_cached_data_for_agent(step.agent_id)
         
-        if tool_instances and isinstance(tool_instances, dict):
-            agent_tool = tool_instances.get(step.agent_id)
-            if agent_tool:
-                # Get tool name from class name (e.g., "GmailTools")
-                tool_name = type(agent_tool).__name__
-                logger.info(
-                    f"[TeamLeaderCoordinator] Agent {step.agent_id} using agent-specific tool: {tool_name}"
-                )
-                
-                # Check for existing tool results (deduplication)
-                # Check if tool was already called by another agent in this execution
-                if tool_name in self._called_tools:
-                    previous_agent_id = self._called_tools[tool_name]
-                    logger.info(
-                        f"[TeamLeaderCoordinator] 🔄 Tool {tool_name} already called by {previous_agent_id}, "
-                        f"checking A2A notes for existing results"
-                    )
-                
-                # Query A2A notes for existing tool results
-                existing_tool_results = await self._get_existing_tool_results(
-                    tool_name=tool_name,
-                    conversation_id=conversation_id,
-                    limit=10
-                )
-                
-                if existing_tool_results:
-                    logger.info(
-                        f"[TeamLeaderCoordinator] ✅ Found existing tool results for {tool_name} "
-                        f"(from agent {existing_tool_results.get('agent_id')}) - using instead of calling tool"
-                    )
-                    # Format tool results for agent context
-                    tool_results_context = self._format_existing_tool_results(existing_tool_results)
-                    # Append to execution_prompt (agent will see tool results in context)
-                    if execution_prompt:
-                        execution_prompt = f"{execution_prompt}\n\n{tool_results_context}"
-                    else:
-                        execution_prompt = tool_results_context
-                    # Don't pass tool to agent (tool already executed)
-                    agent_tool = None
-                else:
-                    # No existing results - agent will call tool (first time)
-                    # Mark tool as called for deduplication
-                    self._called_tools[tool_name] = step.agent_id
-                    logger.info(
-                        f"[TeamLeaderCoordinator] 🔧 Tool {tool_name} not found in A2A notes - "
-                        f"agent {step.agent_id} will call tool (first time)"
-                    )
+        if agent_tool:
+            tool_name = type(agent_tool).__name__
+            logger.info(
+                f"[TeamLeaderCoordinator] Agent {step.agent_id} using agent-specific tool: {tool_name}"
+            )
+        
+        # If cached data exists, inject into prompt (no tool call)
+        if cached_data:
+            logger.info(
+                f"[TeamLeaderCoordinator] ✅ Found cached tool results for agent {step.agent_id} - "
+                f"using cached data instead of calling tool"
+            )
+            # Append cached data to execution_prompt (agent will see tool results in context)
+            if execution_prompt:
+                execution_prompt = f"{execution_prompt}\n\n{cached_data}"
+            else:
+                execution_prompt = cached_data
+            # Don't pass tool to agent (tool already executed)
+            agent_tool = None
+        elif agent_tool:
+            # No cached data - agent will call tool (first time)
+            logger.info(
+                f"[TeamLeaderCoordinator] 🔧 No cached data for agent {step.agent_id} - "
+                f"agent will call tool (first time)"
+            )
         
         # Execute agent with artifact persistence
         execution_result = await self.agent_coordinator.execute_agent_with_artifact_persistence(
@@ -446,8 +305,15 @@ class TeamLeaderCoordinator:
         agent_outputs: Dict[str, AgentOutput] = {}
         current_session_summary = None
         
-        # Reset called_tools tracking for this execution (deduplication)
-        self._called_tools = {}
+        # Create tool assignment plan (replaces tool_instances dict)
+        agent_roster = widget_config.get("agentRoster", [])
+        service = get_tool_assignment_service()
+        assignment_plan = await service.create_assignment_plan(
+            widget_config=widget_config,
+            agent_roster=agent_roster,
+            user_id=user_id,
+            conversation_id=conversation_id
+        )
         
         # Create step lookup
         step_lookup: Dict[str, AgentExecutionStep] = {
@@ -480,7 +346,7 @@ class TeamLeaderCoordinator:
                         session_id=session_id,
                         execution_id=execution_id,
                         coordinator=coordinator,
-                        tool_instances=tool_instances,
+                        assignment_plan=assignment_plan,
                         current_session_summary=current_session_summary,
                         all_steps=plan.steps
                     )

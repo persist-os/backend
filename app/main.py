@@ -629,9 +629,13 @@ app.include_router(widget_scheduling_router, prefix="/api/v1", tags=["Widget Sch
 from app.routes.gmail import router as gmail_router
 from app.routes.gmail_oauth_callback import router as gmail_oauth_callback_router
 from app.routes.email_artifacts import router as email_artifacts_router
+from app.routes.artifact_export import router as artifact_export_router
+from app.routes.link_metadata import router as link_metadata_router
 app.include_router(gmail_router, tags=["Gmail"])
 
 # Admin email routes
 app.include_router(admin_emails.router, prefix="/api/v1", tags=["Admin Emails"])
 app.include_router(gmail_oauth_callback_router, tags=["Gmail"])
 app.include_router(email_artifacts_router, tags=["Email Artifacts"])
+app.include_router(artifact_export_router, tags=["Artifact Export"])
+app.include_router(link_metadata_router, tags=["Link Metadata"])

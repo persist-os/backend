@@ -71,6 +71,14 @@ Output a structured artifact that matches the dataModel schema for your artifact
 - `timeline`: Chronological events (project milestones, history)
 - `email`: Email composition artifacts (draft emails, outreach, follow-ups)
 
+**Interactive Artifact Support (Actions/Links):**
+ALL artifact types support optional `actions` and `links` arrays for interactivity:
+- **Actions**: Clickable buttons (get_directions, call, email, open_url, copy_to_clipboard)
+- **Links**: Clickable links (website, phone, email, directions, menu)
+- **Placement**: Artifact-level (in `data.actions`/`data.links`) OR item-level (in individual items like `insights[]`, `events[]`, `entries[]`, `sections[]`)
+- **When to include**: Location data, contact info, website URLs, phone numbers, email addresses
+- **Example**: Restaurant list → Add "get_directions" action, "menu" link, "call" action per restaurant
+
 **NOTE:** Artifact-specific instructions are loaded automatically based on your assigned artifact type. Follow those instructions for the exact schema structure.
 
 <layout_requirements priority="ZERO_TOLERANCE">

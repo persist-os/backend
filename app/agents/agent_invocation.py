@@ -650,7 +650,13 @@ class AgentInvocation:
             f"include_project_items={profile.include_project_items}, include_a2a_notes=True"
         )
         
+        # Determine agent_type for retrieval strategy
+        # Check ContextProfile.retrieval_strategy first (set by PrecisionContextSystem)
+        # Fall back to agent_config.name if not set (backward compatibility)
+        retrieval_agent_type = profile.retrieval_strategy if profile and profile.retrieval_strategy else self._agent_config.name
+        
         # Call enrichment service with profile settings + manual overrides
+        # Pass agent_type to use strategy-based retrieval system
         enrichment_result = await context_enrichment_service.enrich_context(
             user_id=self._invocation_config.user_id,
             user_message=user_message,
@@ -665,7 +671,8 @@ class AgentInvocation:
             include_artifacts=overrides.get("include_artifacts", False),
             include_cognitive_field=overrides.get("include_cognitive_field", True),
             include_a2a_notes=overrides.get("include_a2a_notes", True),  # A2A notes enabled by default
-            a2a_notes_limit=overrides.get("a2a_notes_limit", 10)  # ✅ Increased to 10 most recent (user requested)
+            a2a_notes_limit=overrides.get("a2a_notes_limit", 10),  # ✅ Increased to 10 most recent (user requested)
+            agent_type=retrieval_agent_type  # Use strategy-based retrieval system (from ContextProfile or agent_config)
         )
         
         # Log what was enriched
