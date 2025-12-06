@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import os
 from typing import AsyncIterator, List, Optional
 import redis.asyncio as redis
 from redis.exceptions import RedisError, ConnectionError, TimeoutError
@@ -11,6 +12,9 @@ from app.lattice.models.measurement import Measurement
 from app.rate_limiter.redis_client import get_redis_client, execute_with_retry
 
 logger = logging.getLogger(__name__)
+
+# Feature flag: VN_ENABLED (default: False - VN encoding disabled)
+VN_ENABLED = os.getenv("VN_ENABLED", "false").lower() == "true"
 
 
 class RedisPubSubWrapper:
@@ -69,9 +73,23 @@ class RedisPubSubWrapper:
             return False
         
         async def _publish_operation(client: redis.Redis) -> int:
-            """Publish measurement as JSON string."""
-            measurement_json = json.dumps(measurement.model_dump())
-            subscribers = await client.publish(channel, measurement_json)
+            """Publish measurement as JSON or VN string."""
+            if VN_ENABLED:
+                # Use VN encoding for phonon communication
+                measurement_vn = measurement.to_vn()
+                subscribers = await client.publish(channel, measurement_vn)
+                logger.debug(
+                    f"[LATTICE_PUBSUB] Published VN measurement {measurement.measurement_id} to {channel} "
+                    f"({subscribers} subscribers)"
+                )
+            else:
+                # Use JSON encoding (backward compatible)
+                measurement_json = json.dumps(measurement.model_dump())
+                subscribers = await client.publish(channel, measurement_json)
+                logger.debug(
+                    f"[LATTICE_PUBSUB] Published JSON measurement {measurement.measurement_id} to {channel} "
+                    f"({subscribers} subscribers)"
+                )
             logger.info(
                 f"[LATTICE_PUBSUB] Published measurement {measurement.measurement_id} to {channel} "
                 f"({subscribers} subscribers)"
@@ -146,9 +164,23 @@ class RedisPubSubWrapper:
                         data = message["data"].decode() if isinstance(message["data"], bytes) else message["data"]
                         
                         try:
-                            # Parse JSON and validate as Measurement
-                            measurement_dict = json.loads(data)
-                            measurement = Measurement.model_validate(measurement_dict)
+                            # Detect format: VN (starts with ●) or JSON (starts with {)
+                            if data.startswith("●"):
+                                # VN-encoded phonon - decode to Measurement
+                                measurement = Measurement.from_vn(data)
+                                logger.debug(
+                                    f"[LATTICE_PUBSUB] Received VN measurement {measurement.measurement_id} "
+                                    f"from '{measurement.source_agent}' via channel '{channel}'"
+                                )
+                            else:
+                                # JSON-encoded measurement (backward compatible)
+                                measurement_dict = json.loads(data)
+                                measurement = Measurement.model_validate(measurement_dict)
+                                logger.debug(
+                                    f"[LATTICE_PUBSUB] Received JSON measurement {measurement.measurement_id} "
+                                    f"from '{measurement.source_agent}' via channel '{channel}'"
+                                )
+                            
                             logger.info(
                                 f"[LATTICE_PUBSUB] Received measurement {measurement.measurement_id} "
                                 f"from '{measurement.source_agent}' via channel '{channel}'"
@@ -156,6 +188,9 @@ class RedisPubSubWrapper:
                             yield measurement
                         except json.JSONDecodeError as e:
                             logger.error(f"[LATTICE_PUBSUB] Invalid JSON in message from {channel}: {e}")
+                            continue
+                        except ValueError as e:
+                            logger.error(f"[LATTICE_PUBSUB] Invalid VN format in message from {channel}: {e}")
                             continue
                         except Exception as e:
                             logger.error(f"[LATTICE_PUBSUB] Failed to parse measurement from {channel}: {e}", exc_info=True)

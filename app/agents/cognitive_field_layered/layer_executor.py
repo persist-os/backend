@@ -170,6 +170,8 @@ class LayerExecutor:
             logger.debug(f"[LAYER{num}] Context: {len(context)} chars")
             
             # Retrieve agent configuration from registry
+            # CRITICAL: Use default_provider/default_model (not provider/model_id) per AgentType dataclass definition
+            # Pattern: PT:11 (Function Signature Verification) - verify attribute names match dataclass fields
             agent_cfg = get_agent_type_config(layer_config.agent_type)
             provider = agent_cfg.default_provider
             model_id = agent_cfg.default_model
