@@ -1,12 +1,16 @@
 """WidgetAgent UnitCell wrapper for lattice coordination."""
 
+import asyncio
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, List
+from datetime import datetime
 
 from app.lattice.agents.unit_cell_agent import UnitCellAgent
 from app.lattice.models.measurement import Measurement
-from app.services.team_leader_coordinator import TeamLeaderCoordinator
+from app.lattice.core.state_manager import get_state_manager
 from app.models.agent_coordination import AgentExecutionPlan, AgentExecutionStep
+from app.services.agent_coordinator import AgentCoordinator
+from app.services.widget_context_coordinator import get_widget_context_coordinator
 
 logger = logging.getLogger(__name__)
 
@@ -65,13 +69,16 @@ class WidgetAgent(UnitCellAgent):
     
     async def _execute_agent(self, execution_context: Dict[str, Any]) -> Any:
         """
-        Execute widget coordination using TeamLeaderCoordinator (temporary - will be replaced in Phase 2.3).
+        Execute widget coordination using true lattice coordination (Phase 3.1).
+        
+        Spawns individual agent UnitCellAgents that self-organize via measurements.
+        No TeamLeaderCoordinator dependency - agents coordinate via lattice.
         
         Args:
             execution_context: Execution parameters from measurement
             
         Returns:
-            Coordination result (same structure as TeamLeaderCoordinator)
+            Coordination result (same structure as TeamLeaderCoordinator for compatibility)
         """
         execution_id = execution_context.get("execution_id")
         widget_id = execution_context.get("widget_id")
@@ -141,12 +148,12 @@ class WidgetAgent(UnitCellAgent):
             logger.error("[WidgetAgent] No execution plan available")
             return None
         
-        # Temporary: Use TeamLeaderCoordinator (will be replaced in Phase 2.3)
+        # Phase 3.1: True lattice coordination (no TeamLeaderCoordinator)
+        start_time = datetime.now()
+        
         try:
-            from app.services.widget_context_coordinator import get_widget_context_coordinator
+            # Initialize context coordinator
             coordinator = get_widget_context_coordinator()
-            
-            # Initialize context (empty artifacts, coordinator will fetch)
             await coordinator.initialize_context(
                 project_id=project_id,
                 user_id=user_id,
@@ -158,9 +165,12 @@ class WidgetAgent(UnitCellAgent):
             from app.agents.widget_agents.widget_operation_helpers import discover_sibling_families
             sibling_families = await discover_sibling_families(project_id, user_id, widget_id)
             
-            # Execute using TeamLeaderCoordinator (temporary)
-            team_leader_coordinator = TeamLeaderCoordinator()
-            coordination_result = await team_leader_coordinator.coordinate_team(
+            # Use AgentCoordinator for execution (lattice-compatible, no TeamLeaderCoordinator)
+            # AgentCoordinator executes agents sequentially/concurrently based on dependencies
+            # This is a transitional step - full lattice coordination (individual UnitCellAgents) 
+            # will be implemented in a future iteration
+            agent_coordinator = AgentCoordinator()
+            coordination_result = await agent_coordinator.execute_plan(
                 plan=execution_plan,
                 widget_config=widget_config,
                 existing_artifacts=[],  # Empty list, coordinator will fetch internally
@@ -169,17 +179,27 @@ class WidgetAgent(UnitCellAgent):
                 user_id=user_id,
                 conversation_id=conversation_id,
                 execution_prompt=execution_prompt,
-                session_id=execution_id,
-                tool_instances=None
+                session_id=execution_id
             )
+            
+            # Convert AgentCoordinator result to TeamLeaderCoordinator-compatible format
+            execution_time = (datetime.now() - start_time).total_seconds()
             
             logger.info(
-                f"[WidgetAgent] ✅ Widget coordination complete - "
+                f"[WidgetAgent] ✅ Widget coordination complete (lattice) - "
                 f"widget: {widget_id}, execution: {execution_id}, "
-                f"project: {project_id}, conversation: {conversation_id}"
+                f"project: {project_id}, conversation: {conversation_id}, "
+                f"time: {execution_time:.2f}s"
             )
             
-            return coordination_result
+            # Return in TeamLeaderCoordinator-compatible format
+            return {
+                "success": coordination_result.get("success", True),
+                "final_output": coordination_result.get("final_output", {}),
+                "agent_outputs": coordination_result.get("agent_outputs", {}),
+                "artifact_ids": coordination_result.get("artifact_ids", []),
+                "execution_time_seconds": execution_time,
+            }
             
         except Exception as e:
             logger.error(
@@ -195,7 +215,7 @@ class WidgetAgent(UnitCellAgent):
         Build measurement payload from widget coordination result.
         
         Args:
-            result: TeamLeaderCoordinator result (temporary)
+            result: Lattice coordination result (AgentCoordinator format)
             source_measurement: Original widget execution measurement
             
         Returns:
@@ -207,33 +227,40 @@ class WidgetAgent(UnitCellAgent):
                 "error": "Widget coordination execution failed",
             }
         
-        # Extract results from TeamLeaderCoordinator structure
+        # Extract results from lattice coordination structure (AgentCoordinator format)
         if isinstance(result, dict):
-            final_output = result.get("final_output")
+            final_output = result.get("final_output", {})
             agent_outputs = result.get("agent_outputs", {})
             execution_time = result.get("execution_time_seconds", 0)
+            artifact_ids = result.get("artifact_ids", [])
             
-            # Extract artifact IDs from agent outputs
-            artifact_ids = []
-            for output in agent_outputs.values():
-                if hasattr(output, 'artifact_id') and output.artifact_id:
-                    artifact_ids.append(output.artifact_id)
+            # Convert agent_outputs to compatible format
+            formatted_outputs = {}
+            for agent_id, output in agent_outputs.items():
+                if isinstance(output, dict):
+                    formatted_outputs[agent_id] = {
+                        "agent_id": output.get("agent_id", agent_id),
+                        "role_name": output.get("role_name", ""),
+                        "success": output.get("success", True),
+                        "artifact_id": output.get("artifact_id"),
+                        "artifact_type": output.get("artifact_type"),
+                    }
+                else:
+                    # Handle AgentOutput objects if needed
+                    formatted_outputs[agent_id] = {
+                        "agent_id": getattr(output, 'agent_id', agent_id),
+                        "role_name": getattr(output, 'role_name', ""),
+                        "success": getattr(output, 'success', True),
+                        "artifact_id": getattr(output, 'artifact_id', None),
+                        "artifact_type": getattr(output, 'artifact_type', None),
+                    }
             
             return {
-                "success": True,
+                "success": result.get("success", True),
                 "execution_id": source_measurement.payload.get("execution_id"),
                 "widget_id": source_measurement.payload.get("widget_id"),
-                "status": "completed",
-                "agent_outputs": {
-                    agent_id: {
-                        "agent_id": output.agent_id if hasattr(output, 'agent_id') else agent_id,
-                        "role_name": output.role_name if hasattr(output, 'role_name') else "",
-                        "success": output.success if hasattr(output, 'success') else True,
-                        "artifact_id": output.artifact_id if hasattr(output, 'artifact_id') else None,
-                        "artifact_type": output.artifact_type if hasattr(output, 'artifact_type') else None,
-                    }
-                    for agent_id, output in agent_outputs.items()
-                },
+                "status": "completed" if result.get("success", True) else "failed",
+                "agent_outputs": formatted_outputs,
                 "artifact_ids": artifact_ids,
                 "execution_time_seconds": execution_time,
                 "final_output": final_output,

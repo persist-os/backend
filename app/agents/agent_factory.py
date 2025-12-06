@@ -224,7 +224,6 @@ async def run_agent(
     max_tokens: Optional[int] = None,
     output_schema: Optional[type[BaseModel]] = None,
     context_profile: Optional[ContextProfile] = None,
-    post_actions: Optional[list[str]] = None,
     tools: Optional[list] = None,
     extract_feedback: bool = False,  # NEW: Extract feedback signals from interaction
     **kwargs: Any,
@@ -367,19 +366,8 @@ async def run_agent(
     # Extract telemetry_context from kwargs if provided
     telemetry_context = kwargs.pop('telemetry_context', None)
     
-    # CRITICAL: Use post_actions from registry if not explicitly provided (PT:52)
-    # This ensures registry-defined post-actions (e.g., StoreToolExecutorA2ANote) are always used
-    # Pattern: Registry is SSOT for agent configuration - never default to empty list
-    # Wall of Shame: 2025-01-27 - Defaulted to [] instead of registry post_actions → tool_artifact_executor post-actions never executed
-    effective_post_actions = post_actions if post_actions is not None else (registry_config.post_actions or [])
-    
-    logger.info(
-        f"[AgentFactory] 🔍 Post-actions resolution | "
-        f"agent_type={agent_type} | "
-        f"post_actions param={post_actions} | "
-        f"registry_config.post_actions={registry_config.post_actions} | "
-        f"effective_post_actions={effective_post_actions}"
-    )
+    # ✅ POST-ACTIONS REMOVED (Phase 3.4)
+    # Post-actions replaced by lattice coordination - agents subscribe to measurements and execute reactively
     
     invocation_config = AgentInvocationConfig(
         user_id=user_id,
@@ -390,8 +378,8 @@ async def run_agent(
         operation=operation,
         template_context=template_context,
         context_profile=context_profile,
-        post_actions=effective_post_actions,
-        telemetry_context=telemetry_context,  # ✅ Pass telemetry_context for post-actions
+        post_actions=[],  # Empty list - post-actions removed, using lattice coordination
+        telemetry_context=telemetry_context,
         artifact_type=kwargs.pop('artifact_type', None),  # ✅ Pass artifact_type for artifact-specific prompts
         agent_id=kwargs.pop('agent_id', None)  # ✅ Pass agent_id for agent-specific prompts
     )

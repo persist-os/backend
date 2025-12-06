@@ -223,12 +223,21 @@ class AsyncWorker:
             
             # Acquire distributed lock for this user's operations
             # Use job-specific timeout to support long-running AI jobs
-            lock_key = f"job:{job_type}:{user_id}"
+            # For widget execution jobs, use widget-specific lock to enable parallel execution
+            if job_type == JobType.WIDGET_EXECUTION.value:
+                widget_id = payload.get("widget_id")
+                if widget_id:
+                    lock_key = f"job:{job_type}:{widget_id}"  # Widget-level lock (enables parallel execution)
+                else:
+                    lock_key = f"job:{job_type}:{user_id}"  # Fallback to user-level if widget_id missing
+            else:
+                lock_key = f"job:{job_type}:{user_id}"  # Other jobs remain user-level
+            
             lock_timeout = JOB_TIMEOUTS.get(job_type, JOB_TIMEOUTS["default"])
             
             logger.debug(
                 f"[WORKER-{self.worker_id}] Acquiring lock for {job_type} "
-                f"with {lock_timeout}s timeout"
+                f"with {lock_timeout}s timeout (lock_key: {lock_key})"
             )
             
             async with self.lock_manager.lock(lock_key, timeout_seconds=lock_timeout):
@@ -316,7 +325,15 @@ class AsyncWorker:
                 # Acquire lock for post-hook to prevent concurrent execution
                 # This prevents race conditions where multiple jobs complete simultaneously
                 # and trigger duplicate cascade operations (e.g., MAB decisions)
-                hook_lock_key = f"post_hook:{job_type}:{user_id}"
+                # For widget execution jobs, use widget-specific lock to match main execution lock
+                if job_type == JobType.WIDGET_EXECUTION.value:
+                    widget_id = payload.get("widget_id")
+                    if widget_id:
+                        hook_lock_key = f"post_hook:{job_type}:{widget_id}"  # Widget-level lock
+                    else:
+                        hook_lock_key = f"post_hook:{job_type}:{user_id}"  # Fallback to user-level
+                else:
+                    hook_lock_key = f"post_hook:{job_type}:{user_id}"  # Other jobs remain user-level
                 
                 try:
                     # Try to acquire lock with 5s timeout

@@ -236,12 +236,10 @@ class ConditionalAction(PostAction):
             )
             
             if actions_to_run:
-                from app.agents.shared.post_actions import execute_post_actions
-                await execute_post_actions(
-                    action_names=actions_to_run,
-                    run_output=run_output,
-                    events=events,
-                    context=context
+                # ✅ REMOVED: execute_post_actions() (Phase 3.4)
+                # Post-actions replaced by lattice coordination
+                logger.warning(
+                    f"[ConditionalAction] Post-actions removed - actions_to_run ignored: {actions_to_run}"
                 )
                 
         except Exception as e:
@@ -290,58 +288,16 @@ class BatchAction(PostAction):
         context: Dict[str, Any]
     ) -> None:
         """Execute batch of actions."""
-        try:
-            import asyncio
-            from app.agents.shared.post_actions import ACTION_REGISTRY
-            
-            batch_actions = context.get("batch_actions", [])
-            batch_mode = context.get("batch_mode", "parallel")
-            
-            if not batch_actions:
-                return
-            
-            # Create action instances
-            tasks = []
-            for action_config in batch_actions:
-                if isinstance(action_config, str):
-                    action_name = action_config
-                    action_context = context
-                elif isinstance(action_config, dict):
-                    action_name = action_config.get("name")
-                    # Merge contexts
-                    action_context = {**context, **action_config.get("context", {})}
-                else:
-                    continue
-                
-                action_class = ACTION_REGISTRY.get(action_name)
-                if action_class:
-                    action = action_class()
-                    if batch_mode == "parallel":
-                        tasks.append(action.execute(run_output, events, action_context))
-                    else:
-                        # Sequential execution
-                        await action.execute(run_output, events, action_context)
-            
-            # Execute parallel tasks if any
-            if tasks and batch_mode == "parallel":
-                await asyncio.gather(*tasks, return_exceptions=True)
+        # ✅ REMOVED: BatchAction execution (Phase 3.4)
+        # Post-actions replaced by lattice coordination
+        logger.warning(
+            f"[BatchAction] Post-actions removed - batch_actions ignored: {context.get('batch_actions', [])}"
+        )
                 
         except Exception as e:
             logger.error(f"[BatchAction] Error: {str(e)}", exc_info=True)
 
 
-# Register generic actions
-def register_generic_actions():
-    """Register all generic actions with the main registry."""
-    from app.agents.shared.post_actions import ACTION_REGISTRY
-    
-    ACTION_REGISTRY.update({
-        "PersistEntity": PersistEntityAction,
-        "PublishEvent": PublishEventAction,
-        "ConditionalAction": ConditionalAction,
-        "BatchAction": BatchAction,
-    })
-
-
-# Auto-register on import
-register_generic_actions()
+# ✅ REMOVED: register_generic_actions() (Phase 3.4)
+# ACTION_REGISTRY removed - post-actions replaced by lattice coordination
+# PostAction classes remain (used by UnitCellAgents internally)

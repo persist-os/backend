@@ -327,6 +327,22 @@ class UnitCellAgent(ABC):
                 exc_info=True
             )
     
+    def _reconstruct_runoutput(self, run_output_data: Optional[Dict[str, Any]]) -> Any:
+        """
+        Reconstruct RunOutput-like object from serialized dict.
+        
+        Centralized utility for post-action agents that need to reconstruct
+        RunOutput objects from measurement payloads.
+        
+        Args:
+            run_output_data: Serialized RunOutput dict from measurement payload
+            
+        Returns:
+            RunOutput-like object with .content attribute, or None if data is None
+        """
+        from app.utils.runoutput_utils import reconstruct_runoutput_from_dict
+        return reconstruct_runoutput_from_dict(run_output_data)
+    
     @abstractmethod
     def _extract_execution_context(self, measurement: Measurement) -> Dict[str, Any]:
         """

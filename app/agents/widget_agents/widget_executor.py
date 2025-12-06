@@ -31,7 +31,7 @@ from app.services.unified_artifact_orchestrator import get_unified_artifact_orch
 from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
 from app.agents.widget_agents.artifact_generator import generate_artifacts_from_plan
 # Removed: AgentExecutionPlanner replaced by UnifiedArtifactOrchestrator
-# Removed: TeamLeaderCoordinator replaced by lattice coordination (Phase 2.3)
+# ✅ REMOVED: TeamLeaderCoordinator (Phase 3.5) - Replaced by lattice coordination
 from app.services.widget_context_coordinator import get_widget_context_coordinator
 from app.services.tool_assignment_service import get_tool_assignment_service
 from app.convex_toolkit.api.actions_convex import create_action
@@ -259,7 +259,7 @@ async def execute_widget(
                 f"[WIDGET_EXEC] Multi-agent execution: {len(agent_roster)} agents in roster"
             )
             
-            # Convert unified plan to AgentExecutionPlan for TeamLeaderCoordinator
+            # Convert unified plan to AgentExecutionPlan for AgentCoordinator (lattice-compatible)
             from app.models.agent_coordination import AgentExecutionPlan, AgentExecutionStep
             execution_steps = []
             for agent_step in unified_plan.agents:

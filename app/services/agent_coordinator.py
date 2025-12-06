@@ -112,8 +112,7 @@ class AgentCoordinator:
         )
         
         # Phase 3 & 4: Create tool assignment plan (centralized service)
-        # Note: Legacy path - execute_plan() is not currently used (multi-agent uses TeamLeaderCoordinator)
-        # Keeping for backward compatibility, but using centralized service for consistency
+        # ✅ TeamLeaderCoordinator removed (Phase 3.5) - using AgentCoordinator for widget execution
         service = get_tool_assignment_service()
         assignment_plan = await service.create_assignment_plan(
             widget_config=widget_config,
@@ -161,94 +160,240 @@ class AgentCoordinator:
         current_session_summary = None
         
         try:
-            # Execute agents in dependency order
-            for step in plan.steps:
-                logger.info(
-                    f"[AGENT_COORD] Executing agent {step.agent_id} ({step.role_name})"
-                )
+            # Group agents by dependency level for parallel execution
+            # Agents at the same level (same dependencies satisfied) can execute in parallel
+            remaining_steps = list(plan.steps)
+            executed_step_ids = set()
+            
+            while remaining_steps:
+                # Find agents ready to execute (all dependencies satisfied)
+                ready_steps = [
+                    step for step in remaining_steps
+                    if not step.dependencies or all(dep in executed_step_ids for dep in step.dependencies)
+                ]
                 
-                # Get input from dependency (if exists)
-                agent_input = None
-                if step.input_from and step.input_from in agent_outputs:
-                    dep_output = agent_outputs[step.input_from]
-                    agent_input = dep_output.output_data
-                    logger.info(
-                        f"[AGENT_COORD] Agent {step.agent_id} receiving input from {step.input_from}"
-                    )
-                
-                # Collect artifact IDs from dependencies
-                dependency_artifact_ids = []
-                for dep_key in step.dependencies:
-                    if dep_key in agent_outputs:
-                        dep_output = agent_outputs[dep_key]
-                        # Check if dependency produced an artifact
-                        if dep_output.artifact_id:
-                            dependency_artifact_ids.append(dep_output.artifact_id)
-                
-                # CRITICAL: Use assigned artifact ID from plan (if exists)
-                # This ensures agents UPDATE existing artifacts instead of creating duplicates
-                assigned_artifact_id = step.assigned_artifact_id if hasattr(step, 'assigned_artifact_id') else None
-                
-                # Execute agent with artifact persistence (Phase 3: Use coordinator)
-                execution_result = await self.execute_agent_with_artifact_persistence(
-                    step=step,
-                    agent_input=agent_input,
-                    widget_config=widget_config,
-                    coordinator=coordinator,
-                    sibling_families=sibling_families,
-                    project_id=project_id,
-                    user_id=user_id,
-                    conversation_id=conversation_id,  # REQUIRED: Chat always provides conversation_id
-                    execution_prompt=execution_prompt,
-                    session_id=session_id,
-                    execution_id=execution_id,
-                    session_summary=current_session_summary,
-                    dependency_artifact_ids=dependency_artifact_ids,
-                    assigned_artifact_id=assigned_artifact_id,  # NEW: Pass assigned artifact ID from plan
-                    all_steps=plan.steps,  # Pass all steps to check for concurrent artifact edits
-                    tools=tool_instances if tool_instances else None  # PT:57: Multiple tools (parallel execution)
-                )
-                
-                # Extract agent output and artifact info
-                agent_result = execution_result.get("agent_output")
-                artifact_id = execution_result.get("artifact_id")
-                artifact_type = execution_result.get("artifact_type")
-                
-                # Store artifact ID in agent output for dependency tracking (Phase 5)
-                if artifact_id:
-                    agent_result.artifact_id = artifact_id
-                    agent_result.artifact_type = artifact_type
-                
-                # Store output
-                agent_outputs[step.output_key] = agent_result
-                
-                # Update session summary for next agent (if available)
-                if hasattr(agent_result, 'session_summary') and agent_result.session_summary:
-                    current_session_summary = agent_result.session_summary
-                    logger.info(
-                        f"[AGENT_COORD] Updated session summary from {step.agent_id}"
-                    )
-                
-                if not agent_result.success:
+                if not ready_steps:
+                    # No agents ready - check for circular dependencies
                     logger.error(
-                        f"[AGENT_COORD] Agent {step.agent_id} failed: {agent_result.error}"
+                        f"[AGENT_COORD] Circular dependency detected or missing dependencies. "
+                        f"Remaining steps: {[s.agent_id for s in remaining_steps]}"
                     )
-                    # Continue with other agents (graceful degradation)
-                elif artifact_id:
-                    logger.info(
-                        f"[AGENT_COORD] Agent {step.agent_id} completed with artifact {artifact_id} "
-                        f"(type: {artifact_type})"
-                    )
-                    # Register artifact in coordinator
-                    await coordinator.register_artifact(
-                        artifact_id=artifact_id,
-                        artifact_type=artifact_type,
-                        agent_id=step.agent_id,
-                        project_id=project_id,
-                        execution_id=execution_id
-                    )
+                    break
                 
-                # Refresh artifacts after each agent
+                # Execute ready agents in parallel (if multiple) or sequentially (if single)
+                if len(ready_steps) > 1:
+                    logger.info(
+                        f"[AGENT_COORD] Executing {len(ready_steps)} agents in parallel: "
+                        f"{[s.agent_id for s in ready_steps]}"
+                    )
+                    # Execute in parallel using asyncio.gather
+                    async def execute_step(step):
+                        """Helper to execute a single step."""
+                        # Get input from dependency (if exists)
+                        # CRITICAL: input_from contains agent_id, but agent_outputs is keyed by output_key (agent_id_output)
+                        agent_input = None
+                        if step.input_from:
+                            input_output_key = f"{step.input_from}_output"
+                            if input_output_key in agent_outputs:
+                                dep_output = agent_outputs[input_output_key]
+                                agent_input = dep_output.output_data
+                        
+                        # Collect artifact IDs from dependencies
+                        # CRITICAL: dependencies contains agent_ids, but agent_outputs is keyed by output_key (agent_id_output)
+                        dependency_artifact_ids = []
+                        for dep_agent_id in step.dependencies:
+                            dep_output_key = f"{dep_agent_id}_output"
+                            if dep_output_key in agent_outputs:
+                                dep_output = agent_outputs[dep_output_key]
+                                if dep_output.artifact_id:
+                                    dependency_artifact_ids.append(dep_output.artifact_id)
+                        
+                        assigned_artifact_id = step.assigned_artifact_id if hasattr(step, 'assigned_artifact_id') else None
+                        
+                        # Execute agent with artifact persistence
+                        execution_result = await self.execute_agent_with_artifact_persistence(
+                            step=step,
+                            agent_input=agent_input,
+                            widget_config=widget_config,
+                            coordinator=coordinator,
+                            sibling_families=sibling_families,
+                            project_id=project_id,
+                            user_id=user_id,
+                            conversation_id=conversation_id,
+                            execution_prompt=execution_prompt,
+                            session_id=session_id,
+                            execution_id=execution_id,
+                            session_summary=current_session_summary,
+                            dependency_artifact_ids=dependency_artifact_ids,
+                            assigned_artifact_id=assigned_artifact_id,
+                            all_steps=plan.steps,
+                            tools=tool_instances if tool_instances else None
+                        )
+                        
+                        agent_result = execution_result.get("agent_output")
+                        artifact_id = execution_result.get("artifact_id")
+                        artifact_type = execution_result.get("artifact_type")
+                        
+                        if artifact_id:
+                            agent_result.artifact_id = artifact_id
+                            agent_result.artifact_type = artifact_type
+                        
+                        new_session_summary = None
+                        if hasattr(agent_result, 'session_summary') and agent_result.session_summary:
+                            new_session_summary = agent_result.session_summary
+                        
+                        return agent_result, artifact_id, artifact_type, new_session_summary
+                    
+                    execution_tasks = [execute_step(step) for step in ready_steps]
+                    results = await asyncio.gather(*execution_tasks, return_exceptions=True)
+                    
+                    # Process results
+                    for step, result in zip(ready_steps, results):
+                        if isinstance(result, Exception):
+                            logger.error(
+                                f"[AGENT_COORD] Agent {step.agent_id} execution failed with exception: {result}",
+                                exc_info=result
+                            )
+                            # CRITICAL: Create failed output and mark as executed to prevent infinite loop
+                            failed_output = AgentOutput(
+                                agent_id=step.agent_id,
+                                role_name=step.role_name,
+                                output_data={},
+                                execution_time_seconds=0.0,
+                                success=False,
+                                error=str(result)
+                            )
+                            agent_outputs[step.output_key] = failed_output
+                            executed_step_ids.add(step.agent_id)
+                            remaining_steps.remove(step)
+                            continue
+                        
+                        agent_result, artifact_id, artifact_type, new_session_summary = result
+                        
+                        # Store output
+                        agent_outputs[step.output_key] = agent_result
+                        
+                        # Update session summary (use latest from any parallel execution)
+                        if new_session_summary:
+                            current_session_summary = new_session_summary
+                        
+                        if not agent_result.success:
+                            logger.error(
+                                f"[AGENT_COORD] Agent {step.agent_id} failed: {agent_result.error}"
+                            )
+                        elif artifact_id:
+                            logger.info(
+                                f"[AGENT_COORD] Agent {step.agent_id} completed with artifact {artifact_id} "
+                                f"(type: {artifact_type})"
+                            )
+                            # Register artifact in coordinator
+                            await coordinator.register_artifact(
+                                artifact_id=artifact_id,
+                                artifact_type=artifact_type,
+                                agent_id=step.agent_id,
+                                project_id=project_id,
+                                execution_id=execution_id
+                            )
+                        
+                        executed_step_ids.add(step.agent_id)
+                        remaining_steps.remove(step)
+                else:
+                    # Single agent - execute sequentially (original logic)
+                    step = ready_steps[0]
+                    logger.info(
+                        f"[AGENT_COORD] Executing agent {step.agent_id} ({step.role_name})"
+                    )
+                    
+                    # Get input from dependency (if exists)
+                    # CRITICAL: input_from contains agent_id, but agent_outputs is keyed by output_key (agent_id_output)
+                    agent_input = None
+                    if step.input_from:
+                        input_output_key = f"{step.input_from}_output"
+                        if input_output_key in agent_outputs:
+                            dep_output = agent_outputs[input_output_key]
+                            agent_input = dep_output.output_data
+                            logger.info(
+                                f"[AGENT_COORD] Agent {step.agent_id} receiving input from {step.input_from}"
+                            )
+                    
+                    # Collect artifact IDs from dependencies
+                    # CRITICAL: dependencies contains agent_ids, but agent_outputs is keyed by output_key (agent_id_output)
+                    dependency_artifact_ids = []
+                    for dep_agent_id in step.dependencies:
+                        dep_output_key = f"{dep_agent_id}_output"
+                        if dep_output_key in agent_outputs:
+                            dep_output = agent_outputs[dep_output_key]
+                            # Check if dependency produced an artifact
+                            if dep_output.artifact_id:
+                                dependency_artifact_ids.append(dep_output.artifact_id)
+                    
+                    # CRITICAL: Use assigned artifact ID from plan (if exists)
+                    # This ensures agents UPDATE existing artifacts instead of creating duplicates
+                    assigned_artifact_id = step.assigned_artifact_id if hasattr(step, 'assigned_artifact_id') else None
+                    
+                    # Execute agent with artifact persistence (Phase 3: Use coordinator)
+                    execution_result = await self.execute_agent_with_artifact_persistence(
+                        step=step,
+                        agent_input=agent_input,
+                        widget_config=widget_config,
+                        coordinator=coordinator,
+                        sibling_families=sibling_families,
+                        project_id=project_id,
+                        user_id=user_id,
+                        conversation_id=conversation_id,  # REQUIRED: Chat always provides conversation_id
+                        execution_prompt=execution_prompt,
+                        session_id=session_id,
+                        execution_id=execution_id,
+                        session_summary=current_session_summary,
+                        dependency_artifact_ids=dependency_artifact_ids,
+                        assigned_artifact_id=assigned_artifact_id,  # NEW: Pass assigned artifact ID from plan
+                        all_steps=plan.steps,  # Pass all steps to check for concurrent artifact edits
+                        tools=tool_instances if tool_instances else None  # PT:57: Multiple tools (parallel execution)
+                    )
+                    
+                    # Extract agent output and artifact info
+                    agent_result = execution_result.get("agent_output")
+                    artifact_id = execution_result.get("artifact_id")
+                    artifact_type = execution_result.get("artifact_type")
+                    
+                    # Store artifact ID in agent output for dependency tracking (Phase 5)
+                    if artifact_id:
+                        agent_result.artifact_id = artifact_id
+                        agent_result.artifact_type = artifact_type
+                    
+                    # Store output
+                    agent_outputs[step.output_key] = agent_result
+                    
+                    # Update session summary for next agent (if available)
+                    if hasattr(agent_result, 'session_summary') and agent_result.session_summary:
+                        current_session_summary = agent_result.session_summary
+                        logger.info(
+                            f"[AGENT_COORD] Updated session summary from {step.agent_id}"
+                        )
+                    
+                    if not agent_result.success:
+                        logger.error(
+                            f"[AGENT_COORD] Agent {step.agent_id} failed: {agent_result.error}"
+                        )
+                        # Continue with other agents (graceful degradation)
+                    elif artifact_id:
+                        logger.info(
+                            f"[AGENT_COORD] Agent {step.agent_id} completed with artifact {artifact_id} "
+                            f"(type: {artifact_type})"
+                        )
+                        # Register artifact in coordinator
+                        await coordinator.register_artifact(
+                            artifact_id=artifact_id,
+                            artifact_type=artifact_type,
+                            agent_id=step.agent_id,
+                            project_id=project_id,
+                            execution_id=execution_id
+                        )
+                    
+                    executed_step_ids.add(step.agent_id)
+                    remaining_steps.remove(step)
+                
+                # Refresh artifacts after each batch of agents
                 await coordinator.refresh_artifacts(
                     project_id=project_id,
                     user_id=user_id,
