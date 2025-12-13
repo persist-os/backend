@@ -630,6 +630,84 @@ async def submit_chat_message_feedback(
         raise HTTPException(status_code=500, detail=f"Failed to submit feedback: {str(e)}")
 
 
+@router.post("/learn_from_correction")
+async def learn_from_correction(
+    request: Request,
+    result_id: str,
+    correction: dict,
+    agent_type: str = "chat",
+    input_data: Optional[str] = None
+):
+    """
+    Learn from user correction using Crystal OS (Phase 5).
+    
+    Records correction for learning - enables learning from corrections across requests.
+    Feature-flagged: Only works if ENABLE_CRYSTAL_OS=true.
+    
+    Args:
+        result_id: Result ID from previous execution
+        correction: Correction data dict (e.g., {"tone": "empathetic", "accuracy": "high"})
+        agent_type: Agent type identifier (default: "chat")
+        input_data: Original input (optional, extracted from result if not provided)
+    
+    Returns:
+        Success response with learning status
+    """
+    try:
+        # Step 1: Auth (LAW II: API Integration)
+        auth_result = await auth_service.authenticate_request(request)
+        user_id = auth_result.get("user_id") if isinstance(auth_result, dict) else str(auth_result)
+        
+        if not user_id:
+            raise HTTPException(status_code=401, detail="User not authenticated")
+        
+        # Step 2: Check feature flag
+        from app.config import ENABLE_CRYSTAL_OS
+        if not ENABLE_CRYSTAL_OS:
+            raise HTTPException(
+                status_code=503,
+                detail="Crystal OS learning is disabled. Set ENABLE_CRYSTAL_OS=true to enable."
+            )
+        
+        # Step 3: Import Crystal OS (may not be installed)
+        try:
+            from crystal import Crystal
+        except ImportError:
+            raise HTTPException(
+                status_code=503,
+                detail="Crystal OS package not available. Install with: pip install crystal-os"
+            )
+        
+        # Step 4: Call Crystal.learn_from_correction()
+        try:
+            await Crystal.learn_from_correction(
+                user_id=user_id,
+                agent_type=agent_type,
+                result_or_id=result_id,
+                correction=correction,
+                input_data=input_data
+            )
+            
+            return {
+                "success": True,
+                "message": "Correction recorded for learning",
+                "user_id": sanitize_user_id_for_log(user_id),
+                "agent_type": agent_type
+            }
+        except Exception as e:
+            logger.error(f"[CrystalOS] Failed to learn from correction: {e}", exc_info=True)
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to record correction: {str(e)}"
+            )
+            
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[CrystalOS] Error in learn_from_correction: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Failed to learn from correction: {str(e)}")
+
+
 @router.get("/health")
 async def feedback_health_check():
     """

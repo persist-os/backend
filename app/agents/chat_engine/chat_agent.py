@@ -426,9 +426,65 @@ class ChatAgent:
                                 response_content = chat_response.content
                                 logger.info(f"[ChatAgent] ✅ Parsed ChatResponse from JSON string")
                             else:
-                                # Not JSON, use as plain text
-                                response_content = content
-                                logger.info(f"[ChatAgent] ⚠️ Content is not JSON, using as plain text")
+                                # Not JSON - check if it's VN format from Crystal OS
+                                # Extract user-facing content from VN format (supports multiple formats)
+                                extracted_content = None
+                                
+                                # Format 1: →output|type:response|content:CONTENT
+                                if "→output|" in content and "|content:" in content:
+                                    import re
+                                    # Extract content from →output|type:response|content:CONTENT pattern
+                                    match = re.search(r'→output\|[^|]*\|content:(.+?)(?=\n●|\n→|\n○|\n⊕|$)', content, re.DOTALL)
+                                    if match:
+                                        extracted_content = match.group(1).strip()
+                                        logger.info(f"[ChatAgent] ✅ Extracted user-facing content from VN format (→output|content: marker)")
+                                
+                                # Format 2: Ω: CONTENT (fallback)
+                                elif "Ω:" in content:
+                                    omega_marker = "Ω:"
+                                    omega_index = content.find(omega_marker)
+                                    if omega_index >= 0:
+                                        # Extract text after Ω: until next VN marker or end
+                                        extracted = content[omega_index + len(omega_marker):].strip()
+                                        # Remove any trailing VN markers (lines starting with ●, →, ○, ⊕)
+                                        lines = extracted.split('\n')
+                                        user_facing_lines = []
+                                        for line in lines:
+                                            line_stripped = line.strip()
+                                            # Stop at next VN marker (signal, flow, context, merge)
+                                            if line_stripped.startswith(('●', '→', '○', '⊕')):
+                                                break
+                                            if line_stripped:  # Skip empty lines
+                                                user_facing_lines.append(line_stripped)
+                                        extracted_content = '\n'.join(user_facing_lines).strip()
+                                        if extracted_content:
+                                            logger.info(f"[ChatAgent] ✅ Extracted user-facing content from VN format (Ω: marker)")
+                                
+                                # Use extracted content or try to extract any natural language from VN format
+                                if extracted_content:
+                                    response_content = extracted_content
+                                else:
+                                    # No user-facing content found in expected formats
+                                    # Try to extract any natural language text from VN format
+                                    # Look for lines that don't start with VN markers (●, →, ○, ⊕)
+                                    lines = content.split('\n')
+                                    natural_language_lines = []
+                                    for line in lines:
+                                        line_stripped = line.strip()
+                                        # Skip VN markers and empty lines
+                                        if line_stripped and not line_stripped.startswith(('●', '→', '○', '⊕', '≠')):
+                                            # This might be natural language content
+                                            natural_language_lines.append(line_stripped)
+                                    
+                                    if natural_language_lines:
+                                        # Found some natural language text
+                                        response_content = '\n'.join(natural_language_lines).strip()
+                                        logger.info(f"[ChatAgent] ⚠️ Extracted natural language from VN format (no standard markers)")
+                                    else:
+                                        # Pure VN metadata with no user-facing content
+                                        # This is an error case - Crystal OS didn't generate a response
+                                        response_content = "I apologize, but I couldn't generate a proper response. Please try rephrasing your question."
+                                        logger.warning(f"[ChatAgent] ⚠️ No user-facing content found in VN format - Crystal OS returned only metadata. Content length: {len(content)} chars")
                         except (json.JSONDecodeError, ValueError, TypeError) as e:
                             # Not valid JSON, use as plain text
                             response_content = content
@@ -785,9 +841,69 @@ class ChatAgent:
                                 response_content = chat_response.content
                                 logger.info(f"[ChatAgent:Stream] ✅ Parsed ChatResponse from JSON string")
                             else:
-                                response_content = content
+                                # Not JSON - check if it's VN format from Crystal OS
+                                # Extract user-facing content from VN format (supports multiple formats)
+                                extracted_content = None
+                                
+                                # Format 1: →output|type:response|content:CONTENT
+                                if "→output|" in content and "|content:" in content:
+                                    import re
+                                    # Extract content from →output|type:response|content:CONTENT pattern
+                                    match = re.search(r'→output\|[^|]*\|content:(.+?)(?=\n●|\n→|\n○|\n⊕|$)', content, re.DOTALL)
+                                    if match:
+                                        extracted_content = match.group(1).strip()
+                                        logger.info(f"[ChatAgent:Stream] ✅ Extracted user-facing content from VN format (→output|content: marker)")
+                                
+                                # Format 2: Ω: CONTENT (fallback)
+                                elif "Ω:" in content:
+                                    omega_marker = "Ω:"
+                                    omega_index = content.find(omega_marker)
+                                    if omega_index >= 0:
+                                        # Extract text after Ω: until next VN marker or end
+                                        extracted = content[omega_index + len(omega_marker):].strip()
+                                        # Remove any trailing VN markers (lines starting with ●, →, ○, ⊕)
+                                        lines = extracted.split('\n')
+                                        user_facing_lines = []
+                                        for line in lines:
+                                            line_stripped = line.strip()
+                                            # Stop at next VN marker (signal, flow, context, merge)
+                                            if line_stripped.startswith(('●', '→', '○', '⊕')):
+                                                break
+                                            if line_stripped:  # Skip empty lines
+                                                user_facing_lines.append(line_stripped)
+                                        extracted_content = '\n'.join(user_facing_lines).strip()
+                                        if extracted_content:
+                                            logger.info(f"[ChatAgent:Stream] ✅ Extracted user-facing content from VN format (Ω: marker)")
+                                
+                                # Use extracted content or try to extract any natural language from VN format
+                                if extracted_content:
+                                    response_content = extracted_content
+                                else:
+                                    # No user-facing content found in expected formats
+                                    # Try to extract any natural language text from VN format
+                                    # Look for lines that don't start with VN markers (●, →, ○, ⊕)
+                                    lines = content.split('\n')
+                                    natural_language_lines = []
+                                    for line in lines:
+                                        line_stripped = line.strip()
+                                        # Skip VN markers and empty lines
+                                        if line_stripped and not line_stripped.startswith(('●', '→', '○', '⊕', '≠')):
+                                            # This might be natural language content
+                                            natural_language_lines.append(line_stripped)
+                                    
+                                    if natural_language_lines:
+                                        # Found some natural language text
+                                        response_content = '\n'.join(natural_language_lines).strip()
+                                        logger.info(f"[ChatAgent:Stream] ⚠️ Extracted natural language from VN format (no standard markers)")
+                                    else:
+                                        # Pure VN metadata with no user-facing content
+                                        # This is an error case - Crystal OS didn't generate a response
+                                        response_content = "I apologize, but I couldn't generate a proper response. Please try rephrasing your question."
+                                        logger.warning(f"[ChatAgent:Stream] ⚠️ No user-facing content found in VN format - Crystal OS returned only metadata. Content length: {len(content)} chars")
                         except (json.JSONDecodeError, ValueError, TypeError) as e:
+                            # Not valid JSON, use as plain text
                             response_content = content
+                            logger.info(f"[ChatAgent:Stream] ⚠️ Failed to parse JSON, using as plain text: {e}")
                     elif isinstance(content, dict):
                         chat_response = ChatResponse(**content)
                         response_content = chat_response.content
@@ -816,9 +932,21 @@ class ChatAgent:
                     # Not valid JSON or doesn't match structure - use as-is
                     pass
             
+            # CRITICAL: Verify content is not empty before streaming
+            if not response_content or response_content == "I'm here to help! What would you like to discuss?":
+                logger.warning(
+                    f"[ChatAgent:Stream] ⚠️ Empty or fallback content detected - "
+                    f"content_length: {len(response_content) if response_content else 0} chars"
+                )
+                # Log the raw response for debugging
+                if hasattr(response, 'run_output') and response.run_output:
+                    raw_content = response.run_output.content if hasattr(response.run_output, 'content') else None
+                    logger.debug(f"[ChatAgent:Stream] Raw response content preview: {str(raw_content)[:500] if raw_content else 'None'}")
+            
             # Stream only content (not JSON) - simulate streaming by chunking content
             # This provides the streaming UX while using structured output
             chunk_size = 50  # Characters per chunk
+            chunk_count = 0
             for i in range(0, len(response_content), chunk_size):
                 chunk_text = response_content[i:i + chunk_size]
                 chunk_data = json.dumps({
@@ -826,12 +954,13 @@ class ChatAgent:
                     "data": chunk_text
                 })
                 yield f"data: {chunk_data}\n\n"
+                chunk_count += 1
                 # Small delay to simulate real streaming
                 await asyncio.sleep(0.01)
             
             logger.info(
                 f"[ChatAgent:Stream] ✅ Streaming complete - user: {safe_user_id} | "
-                f"response_length: {len(response_content)} chars"
+                f"response_length: {len(response_content)} chars | chunks_yielded: {chunk_count}"
             )
             
             # Add AI response to memory

@@ -117,9 +117,12 @@ async def stream_message(request: ChatRequest, http_request: Request):
     """
     from fastapi.responses import StreamingResponse
     
+    # CRITICAL: Log immediately to verify route is being hit
+    logger.info(f"[ChatRoute:Stream] ⚡ STREAMING ROUTE HIT - Path: {http_request.url.path}, Method: {http_request.method}")
+    
     try:
         user_hash = sanitize_user_id_for_log(request.user_id)
-        logger.info(f"Processing streaming chat request (user_hash: {user_hash}, query_length: {len(request.query)})")
+        logger.info(f"[ChatRoute:Stream] Processing streaming chat request (user_hash: {user_hash}, query_length: {len(request.query)})")
         
         # Convert simple request to comprehensive ChatRequestModel
         comprehensive_request = ChatRequestModel(

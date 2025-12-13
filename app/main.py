@@ -216,6 +216,29 @@ async def lifespan(app: FastAPI):
         logger.error(f"[STARTUP] ❌ Error syncing plans to Convex: {e}")
         # Continue startup even if plan sync fails
     
+    # === CRYSTAL OS REGISTRY INITIALIZATION (Phase 5) ===
+    # NOTE: Only initializes if feature flag enabled and crystal-os package available
+    from app.config import ENABLE_CRYSTAL_OS
+    if ENABLE_CRYSTAL_OS:
+        try:
+            # Import crystal-os package (may not be installed yet)
+            from crystal.registry import configure_registry
+            # Use backend-specific backend that uses backend's Convex toolkit
+            from app.services.crystal_system_backend import BackendConvexSystemBackend
+            
+            # Configure Crystal OS registry with backend Convex backend (3-line setup)
+            # This uses backend's call_convex_api() instead of direct HTTP calls
+            convex_backend = BackendConvexSystemBackend()
+            configure_registry(convex_backend)
+            logger.info("[STARTUP] ✅ Crystal OS registry configured with backend Convex backend")
+        except ImportError as e:
+            logger.warning(f"[STARTUP] ⚠️ Crystal OS enabled but package not available: {e}. Install with: pip install -e crystal-os/")
+        except Exception as e:
+            logger.error(f"[STARTUP] ❌ Failed to initialize Crystal OS registry: {e}", exc_info=True)
+            # Continue startup even if Crystal OS fails (graceful degradation)
+    else:
+        logger.debug("[STARTUP] Crystal OS disabled (ENABLE_CRYSTAL_OS=false)")
+    
     # === BACKGROUND JOB SYSTEM STARTUP ===
     logger.info("[STARTUP] Initializing background job system")
     
@@ -543,7 +566,9 @@ async def health_check():
 
 # --- Routers ---
 # Main 
-app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])
+# NOTE: chat.router already has prefix="/api/v1/chat" defined in chat.py
+# Do NOT add another prefix here - it would create /api/v1/api/v1/chat/stream (double prefix)
+# app.include_router(chat.router, prefix="/api/v1", tags=["Chat"])  # ❌ REMOVED: Duplicate registration with wrong prefix
 app.include_router(smart_note.router, prefix="/api/v1")
 app.include_router(smart_notes_inline.router, prefix="/api/v1")
 app.include_router(text_refinement_router, tags=["Text Refinement"])

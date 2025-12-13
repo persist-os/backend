@@ -90,6 +90,11 @@ def set_up():
     # Lua scripts provide atomic operations but lose blocking benefit
     REDIS_USE_LUA_SCRIPTS = os.getenv("REDIS_USE_LUA_SCRIPTS", "false").lower() == "true"
     
+    # Crystal OS Integration Feature Flag (Phase 5)
+    # NOTE: Disabled by default - requires crystal-os package and gradual rollout
+    # Enables Crystal OS in run_agent() for learning and evolution
+    ENABLE_CRYSTAL_OS = os.getenv("ENABLE_CRYSTAL_OS", "false").lower() == "true"
+    
     # Rate limiting configuration
     RATE_LIMIT_REQUESTS = os.getenv("RATE_LIMIT_REQUESTS", "100")
     RATE_LIMIT_WINDOW_MINUTES = os.getenv("RATE_LIMIT_WINDOW_MINUTES", "15")
@@ -113,6 +118,7 @@ def set_up():
         REDIS_RETRY_LIMIT,
         REDIS_POOL_TIMEOUT,
         REDIS_USE_LUA_SCRIPTS,
+        ENABLE_CRYSTAL_OS,
         RATE_LIMIT_REQUESTS,
         RATE_LIMIT_WINDOW_MINUTES,
         GOOGLE_CLIENT_ID,
@@ -143,6 +149,7 @@ def set_up():
     REDIS_RETRY_LIMIT,
     REDIS_POOL_TIMEOUT,
     REDIS_USE_LUA_SCRIPTS,
+    ENABLE_CRYSTAL_OS,
     RATE_LIMIT_REQUESTS,
     RATE_LIMIT_WINDOW_MINUTES,
     GOOGLE_CLIENT_ID,

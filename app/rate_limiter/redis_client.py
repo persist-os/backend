@@ -148,8 +148,7 @@ async def get_redis_client() -> Optional[redis.Redis]:
             # Create Redis client using global pool
             _redis_client = redis.Redis(
                 connection_pool=_redis_pool,
-                decode_responses=True,
-                auto_close_connection_pool=True
+                decode_responses=True
             )
             
             # Test the connection with timeout

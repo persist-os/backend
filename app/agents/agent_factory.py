@@ -416,7 +416,147 @@ async def run_agent(
         agent_config=updated_config  # Use AgentType directly
     )
     
-    # Attempt primary provider with fallback logic
+    # === CRYSTAL OS INTEGRATION (Phase 5) ===
+    # NOTE: Feature-flagged, only enabled if ENABLE_CRYSTAL_OS=true
+    # Uses Crystal OS for learning and evolution when enabled
+    # Supports both streaming and non-streaming via Crystal.stream() and Crystal.run_once()
+    from app.config import ENABLE_CRYSTAL_OS
+    use_crystal_os = ENABLE_CRYSTAL_OS  # Enable for both streaming and non-streaming
+    
+    if use_crystal_os:
+        try:
+            # Import Crystal OS (may not be installed)
+            from crystal import Crystal, to_result, context_to_list
+            
+            # Convert context if provided
+            crystal_context = None
+            if context_profile:
+                crystal_context = context_to_list(context_profile, format="backend")
+            
+            # Handle streaming vs non-streaming
+            if stream:
+                # STREAMING: Use Crystal OS streaming for real-time responses
+                async def crystal_stream_generator():
+                    """Stream Crystal OS events and convert to backend SSE format."""
+                    import json
+                    
+                    # Get or create Crystal system for this user:agent (same pattern as run_once)
+                    system = await Crystal._get_or_create_system(
+                        user_id=user_id,
+                        agent_type=agent_type
+                    )
+                    
+                    # Stream execution events from Crystal OS system
+                    full_content = ""
+                    async for event in system.stream(task=input, context=crystal_context):
+                        event_type = event.get("type", "unknown")
+                        event_data = event.get("data", {})
+                        
+                        # Convert Crystal OS events to backend SSE format
+                        if event_type == "result":
+                            # Final result - extract content
+                            content = event_data.get("output") or event_data.get("crystallized_solution", "")
+                            if content:
+                                full_content += content
+                                chunk_data = json.dumps({"type": "content", "data": content})
+                                yield f"data: {chunk_data}\n\n"
+                        elif event_type == "quality_update":
+                            # Quality update - forward as metadata (optional, for debugging)
+                            quality_data = json.dumps({
+                                "type": "quality_update",
+                                "data": {
+                                    "quality": event_data.get("quality"),
+                                    "r_factor": event_data.get("r_factor")
+                                }
+                            })
+                            yield f"data: {quality_data}\n\n"
+                        elif event_type in ["chunk", "token", "content"]:
+                            # Content chunks - forward directly
+                            content = event_data.get("data", "") or event_data.get("content", "")
+                            if content:
+                                full_content += content
+                                chunk_data = json.dumps({"type": "content", "data": content})
+                                yield f"data: {chunk_data}\n\n"
+                    
+                    # Save system state after streaming completes (same as run_once)
+                    # This ensures learning and evolution persist
+                    await Crystal._save_system_state(user_id=user_id, agent_type=agent_type, system=system)
+                    
+                    # Send completion
+                    complete_data = json.dumps({
+                        "type": "complete",
+                        "data": {
+                            "response_length": len(full_content)
+                        }
+                    })
+                    yield f"data: {complete_data}\n\n"
+                    yield "data: [DONE]\n\n"
+                
+                logger.info(f"[AgentFactory] ✅ Crystal OS streaming started for user {user_id}, agent_type {agent_type}")
+                return crystal_stream_generator()
+            
+            else:
+                # NON-STREAMING: Use Crystal.run_once() for complete result
+                crystal_result = await Crystal.run_once(
+                    task=input,
+                    user_id=user_id,
+                    agent_type=agent_type,
+                    context=crystal_context,
+                )
+                
+                # Translate result to backend format
+                backend_result = to_result(crystal_result, format="backend")
+                
+                # Convert to AgentInvocationResult-like structure
+                from app.models.agent_invocation_models import AgentInvocationResult
+                from agno.run.agent import RunOutput
+                from app.models.agno_run_event_model import AgnoRunEvent
+                
+                # Build RunOutput from Crystal OS result
+                # Note: RunOutput only accepts 'content' parameter, not 'output_data'
+                # output_data is accessed via AgentInvocationResult.output_data property
+                run_output = RunOutput(
+                    content=backend_result.get("run_output", {}).get("content", "")
+                )
+                
+                # Build events list
+                # Map Crystal OS event format to AgnoRunEvent format:
+                # - "type" → "event_type" (required)
+                # - "timestamp" → "created_at" (optional, convert to int milliseconds)
+                # - "data" → "event" (optional)
+                events = []
+                for event in backend_result.get("events", []):
+                    # Convert timestamp to int milliseconds if present
+                    created_at = None
+                    if event.get("timestamp"):
+                        timestamp = event.get("timestamp")
+                        # If timestamp is already int, use as-is; otherwise convert
+                        if isinstance(timestamp, (int, float)):
+                            created_at = int(timestamp * 1000) if timestamp < 1e10 else int(timestamp)
+                    
+                    events.append(AgnoRunEvent(
+                        event_type=event.get("type", "result"),  # Required field
+                        created_at=created_at,  # Optional, converted to int milliseconds
+                        event=event.get("data", {})  # Optional event payload
+                    ))
+                
+                # Create AgentInvocationResult
+                result = AgentInvocationResult(
+                    run_output=run_output,
+                    events=events
+                )
+                
+                logger.info(f"[AgentFactory] ✅ Crystal OS execution completed for user {user_id}, agent_type {agent_type}")
+                return result
+            
+        except ImportError:
+            # Crystal OS package not available - fall through to normal execution
+            logger.warning("[AgentFactory] ⚠️ Crystal OS enabled but package not available, falling back to normal execution")
+        except Exception as crystal_error:
+            # Crystal OS execution failed - fall through to normal execution
+            logger.error(f"[AgentFactory] ❌ Crystal OS execution failed: {crystal_error}, falling back to normal execution", exc_info=True)
+    
+    # Attempt primary provider with fallback logic (normal execution)
     try:
         result = await invocation.execute(input=input, stream=stream)
         
