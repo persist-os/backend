@@ -1,8 +1,11 @@
 from typing import Dict, Optional, Union, Any
 import json
+import logging
 from dataclasses import dataclass
 
 from agno.tools import Toolkit
+
+logger = logging.getLogger(__name__)
 from .api import (
     create_user,
     update_user,
@@ -144,7 +147,7 @@ class ConvexToolkit(Toolkit):
     def __init__(self):
         super().__init__(name="convex_toolkit")
         if not CONVEX_HTTP_URL:
-            raise ValueError("CONVEX_HTTP_URL environment variable not set")
+            logger.warning("CONVEX_HTTP_URL not set - ConvexToolkit will fail at runtime")
             
         self.response_handler = response_handler
         

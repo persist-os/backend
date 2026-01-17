@@ -20,27 +20,43 @@ class GCPImplementation:
     Handles all GCP-specific operations and implementation details.
     Single Responsibility: Only GCP operations, no business logic.
     """
-    
+
     def __init__(self, bucket_name: Optional[str] = None):
         """
-        Initialize GCP client and bucket.
-        
+        Initialize GCP client and bucket lazily.
+
         Args:
             bucket_name: GCS bucket name. If None, uses environment variable or default.
         """
         self.bucket_name = bucket_name or os.getenv('GCS_BUCKET_NAME', 'content-image-storage')
-        self.client = storage.Client()
-        self.bucket = self.client.bucket(self.bucket_name)
-        self._ensure_bucket_exists()
+        self._client: Optional[storage.Client] = None
+        self._bucket = None
+        self._initialized = False
+
+    @property
+    def client(self) -> storage.Client:
+        """Lazily initialize and return the GCS client."""
+        if self._client is None:
+            self._client = storage.Client()
+        return self._client
+
+    @property
+    def bucket(self):
+        """Lazily initialize and return the GCS bucket."""
+        if not self._initialized:
+            self._bucket = self.client.bucket(self.bucket_name)
+            self._ensure_bucket_exists()
+            self._initialized = True
+        return self._bucket
     
     def _ensure_bucket_exists(self):
         """Ensure the GCS bucket exists, create if it doesn't."""
         try:
-            self.bucket.reload()
+            self._bucket.reload()
             logger.debug(f"[GCPImplementation] Using existing bucket: {self.bucket_name}")
         except NotFound:
             logger.info(f"[GCPImplementation] Creating new bucket: {self.bucket_name}")
-            self.bucket = self.client.create_bucket(self.bucket_name)
+            self._bucket = self.client.create_bucket(self.bucket_name)
             logger.info(f"[GCPImplementation] Bucket created successfully")
     
     def _parse_gcs_url(self, gcs_url: str) -> tuple[str, str]:

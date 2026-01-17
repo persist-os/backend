@@ -60,12 +60,11 @@ class EmbeddingResult:
 
 class EmbeddingService:
     """Unified embedding generation and management service."""
-    
+
     def __init__(self):
         self.api_key = CONFIG_GOOGLE_API_KEY or os.getenv("GOOGLE_API_KEY")
         if not self.api_key:
-            logger.error("GOOGLE_API_KEY not found in environment variables")
-            raise ValueError("GOOGLE_API_KEY environment variable is required")
+            logger.warning("GOOGLE_API_KEY not found - embedding service will fail at runtime")
         
         # Lazy initialization: Create connector only when needed (avoids event loop requirement at import time)
         # This allows the service to be imported in scripts without an event loop running

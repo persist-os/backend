@@ -21,7 +21,14 @@ class MemoryManager:
         # Maps memory keys to convex conversation IDs
         self.convex_conversation_ids: Dict[str, str] = {}
         self.summarize_threshold = summarize_threshold
-        self.client = get_gemini_flash_client()
+        self._client = None  # Lazy initialization
+
+    @property
+    def client(self):
+        """Lazily initialize the Gemini client."""
+        if self._client is None:
+            self._client = get_gemini_flash_client()
+        return self._client
 
     def get_key(self, user_id: str, session_id: str = None) -> str:
         """
