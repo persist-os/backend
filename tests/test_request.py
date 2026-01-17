@@ -49,7 +49,7 @@ def test_get_user_by_id():
 
 def test_get_user_by_email():
     """Test getting a user by email."""
-    test_email = "ariaxhan@gmail.com"
+    test_email = "test@example.com"
     print(f"\nTesting with user email: {test_email}")
     result = get_user_by_email(test_email)
     check_response(result, f"get_user_by_email for {test_email}")

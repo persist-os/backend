@@ -21,7 +21,7 @@ from typing import Dict, Any
 
 # Service URLs
 import os
-CONVEX_URL = "https://combative-lark-727.convex.cloud"
+CONVEX_URL = os.getenv("CONVEX_URL", "https://your-deployment.convex.cloud")
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
 
 # Colors for output

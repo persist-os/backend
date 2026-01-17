@@ -1,4 +1,4 @@
-# HeyContent Convex Toolkit Rules
+# Convex Toolkit Rules
 
 This document outlines the architecture and usage of the `app.convex_toolkit` module, which is the single source of truth for all communication with the Convex backend. Adhering to these rules ensures consistency, maintainability, and predictable behavior.
 

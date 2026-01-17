@@ -11,6 +11,31 @@ from typing import List, Dict
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
+
+def _get_task_url(path: str) -> str:
+    """
+    Build the URL for Cloud Tasks callbacks.
+
+    In Cloud Run (K_SERVICE env var set), uses HTTPS with BACKEND_DOMAIN.
+    In local development, uses BACKEND_URL or defaults to localhost.
+
+    Args:
+        path: The API path (e.g., "/instagram/full-profile-collect")
+
+    Returns:
+        Full URL for the task callback
+    """
+    backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
+
+    if os.environ.get('K_SERVICE'):  # We're in Cloud Run
+        # Use BACKEND_DOMAIN for production Cloud Tasks with OIDC
+        backend_domain = os.environ.get('BACKEND_DOMAIN')
+        if not backend_domain:
+            raise ValueError("BACKEND_DOMAIN environment variable must be set in Cloud Run")
+        return f"https://{backend_domain}{path}"
+    else:  # Local development
+        return f"{backend_url}{path}"
+
 # Module-level cache for service account email
 _cached_service_account_email = None
 
@@ -49,13 +74,8 @@ def enqueue_task(user_id: str, platform: str, token_data: dict = None):
         project = GOOGLE_PROJECT_ID
         location = "us-central1"
         queue = f"{platform}-profile-queue"
-    
-        backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
-        # For Cloud Tasks with OIDC, we must use HTTPS
-        if os.environ.get('K_SERVICE'):  # We're in Cloud Run
-            url = f"https://backend.hicontent.co/{platform}/full-profile-collect"
-        else:  # Local development
-            url = f"{backend_url}/{platform}/full-profile-collect"
+
+        url = _get_task_url(f"/{platform}/full-profile-collect")
 
         logger.info(f"[enqueue_task] Using queue={queue}, url={url}")
 
@@ -126,21 +146,15 @@ def enqueue_batch_analysis_task(
     
     try:
         client = tasks_v2.CloudTasksClient()
-        
+
         # Generate unique task ID for tracking
         task_id = f"{platform}-batch-{user_id}-{uuid.uuid4().hex[:8]}"
-        
+
         project = GOOGLE_PROJECT_ID
         location = "us-central1"
         queue = f"{platform}-batch-analysis-queue"
-    
-        backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
-        
-        # For Cloud Tasks with OIDC, we must use HTTPS
-        if os.environ.get('K_SERVICE'):  # We're in Cloud Run
-            url = f"https://backend.hicontent.co/{platform}/batch-analyze-task"
-        else:  # Local development
-            url = f"{backend_url}/{platform}/batch-analyze-task"
+
+        url = _get_task_url(f"/{platform}/batch-analyze-task")
 
         logger.info(f"[enqueue_batch_analysis_task] Using queue={queue}, url={url}")
 
@@ -225,12 +239,7 @@ def enqueue_gmail_batch_refresh_task(user_id: str) -> dict:
         project = GOOGLE_PROJECT_ID
         location = "us-central1"
         queue = "gmail-batch-refresh-queue"
-        backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
-        # For Cloud Tasks with OIDC, we must use HTTPS
-        if os.environ.get('K_SERVICE'):
-            url = f"https://backend.hicontent.co/api/v1/gmail/smart-refresh"
-        else:
-            url = f"{backend_url}/api/v1/gmail/smart-refresh"
+        url = _get_task_url("/api/v1/gmail/smart-refresh")
         logger.info(f"[enqueue_gmail_batch_refresh_task] Using queue={queue}, url={url}")
         payload = json.dumps({"user_id": user_id, "max_threads": 200})
         logger.info(f"[enqueue_gmail_batch_refresh_task] Payload to send: {payload}")
@@ -288,19 +297,13 @@ def enqueue_welcome_email_task(user_id: str, user_name: str, user_email: str) ->
     
     try:
         client = tasks_v2.CloudTasksClient()
-        
+
         project = GOOGLE_PROJECT_ID
         location = "us-central1"
         queue = "email-campaigns-queue"
-        
-        backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
-        
-        # For Cloud Tasks with OIDC, we must use HTTPS
-        if os.environ.get('K_SERVICE'):  # We're in Cloud Run
-            url = f"https://backend.hicontent.co/email-campaigns/send-welcome-email"
-        else:  # Local development
-            url = f"{backend_url}/email-campaigns/send-welcome-email"
-        
+
+        url = _get_task_url("/email-campaigns/send-welcome-email")
+
         logger.info(f"[enqueue_welcome_email_task] Using queue={queue}, url={url}")
         
         payload = json.dumps({
@@ -395,19 +398,13 @@ def enqueue_persona_welcome_email_task(user_id: str, user_name: str, user_email:
     
     try:
         client = tasks_v2.CloudTasksClient()
-        
+
         project = GOOGLE_PROJECT_ID
         location = "us-central1"
         queue = "email-campaigns-queue"
-        
-        backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
-        
-        # For Cloud Tasks with OIDC, we must use HTTPS
-        if os.environ.get('K_SERVICE'):  # We're in Cloud Run
-            url = f"https://backend.hicontent.co/email-campaigns/send-persona-welcome-email"
-        else:  # Local development
-            url = f"{backend_url}/email-campaigns/send-persona-welcome-email"
-        
+
+        url = _get_task_url("/email-campaigns/send-persona-welcome-email")
+
         logger.info(f"[enqueue_persona_welcome_email_task] Using queue={queue}, url={url}")
         
         payload_dict = {
@@ -510,21 +507,15 @@ def enqueue_instagram_profile_insights_task(
     
     try:
         client = tasks_v2.CloudTasksClient()
-        
+
         # Generate unique task ID for tracking
         task_id = f"instagram-profile-insights-{user_id}-{uuid.uuid4().hex[:8]}"
-        
+
         project = GOOGLE_PROJECT_ID
         location = "us-central1"
         queue = "instagram-profile-insights"
-    
-        backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
-        
-        # For Cloud Tasks with OIDC, we must use HTTPS
-        if os.environ.get('K_SERVICE'):  # We're in Cloud Run
-            url = f"https://backend.hicontent.co/instagram/patch-profile-insights"
-        else:  # Local development
-            url = f"{backend_url}/instagram/patch-profile-insights"
+
+        url = _get_task_url("/instagram/patch-profile-insights")
 
         logger.info(f"[enqueue_instagram_profile_insights_task] Using queue={queue}, url={url}")
 
@@ -626,21 +617,15 @@ def enqueue_instagram_post_insights_task(
     
     try:
         client = tasks_v2.CloudTasksClient()
-        
+
         # Generate unique task ID for tracking
         task_id = f"instagram-post-insights-{user_id}-{post_id}-{uuid.uuid4().hex[:8]}"
-        
+
         project = GOOGLE_PROJECT_ID
         location = "us-central1"
         queue = "instagram-posts-insights"
-    
-        backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
-        
-        # For Cloud Tasks with OIDC, we must use HTTPS
-        if os.environ.get('K_SERVICE'):  # We're in Cloud Run
-            url = f"https://backend.hicontent.co/instagram/patch-post-insights"
-        else:  # Local development
-            url = f"{backend_url}/instagram/patch-post-insights"
+
+        url = _get_task_url("/instagram/patch-post-insights")
 
         logger.info(f"[enqueue_instagram_post_insights_task] Using queue={queue}, url={url}")
 
@@ -742,21 +727,15 @@ def enqueue_instagram_posts_batch_insights_task(
     
     try:
         client = tasks_v2.CloudTasksClient()
-        
+
         # Generate unique task ID for tracking
         task_id = f"instagram-posts-batch-insights-{user_id}-{uuid.uuid4().hex[:8]}"
-        
+
         project = GOOGLE_PROJECT_ID
         location = "us-central1"
         queue = "instagram-posts-insights"
-    
-        backend_url = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
-        
-        # For Cloud Tasks with OIDC, we must use HTTPS
-        if os.environ.get('K_SERVICE'):  # We're in Cloud Run
-            url = f"https://backend.hicontent.co/instagram/patch-posts-batch-insights"
-        else:  # Local development
-            url = f"{backend_url}/instagram/patch-posts-batch-insights"
+
+        url = _get_task_url("/instagram/patch-posts-batch-insights")
 
         logger.info(f"[enqueue_instagram_posts_batch_insights_task] Using queue={queue}, url={url}")
 

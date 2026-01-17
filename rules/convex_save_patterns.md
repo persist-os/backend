@@ -402,7 +402,7 @@ grep -r "Create\(" backend/app/routes/ | wc -l
 grep -r "max_length=" backend/app/models/ | grep -v "# OK"
 
 # 4. Verify Pydantic aliases match TypeScript
-# Compare backend/app/models/*.py with heycontent-web/convex/types/*.ts
+# Compare backend/app/models/*.py with frontend/convex/types/*.ts
 ```
 
 ### After Implementing Convex Save
@@ -531,7 +531,7 @@ If you write Convex save code that violates these patterns, you WILL break produ
 - **Pattern Source**: `app/convex_toolkit/api/shard_convex.py` (reference implementation)
 - **Response Handler**: `app/convex_toolkit/convex_response_handler.py`
 - **Models**: `app/models/cognitive_field_models.py`
-- **TypeScript Schema**: `heycontent-web/convex/types/cognitiveField.ts`
+- **TypeScript Schema**: `frontend/convex/types/cognitiveField.ts`
 - **Bug Report**: `plansandschemes/debugging/aria_cognitive_field_storage_bugs_2025_10_31.md`
 
 ---

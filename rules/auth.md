@@ -1,6 +1,6 @@
-# HeyContent Auth Rules
+# Auth Rules
 
-This document covers the authentication and authorization architecture for the HeyContent backend. It provides a definitive guide for developers on how to handle user identity and secure API endpoints.
+This document covers the authentication and authorization architecture for the backend. It provides a definitive guide for developers on how to handle user identity and secure API endpoints.
 
 ---
 

@@ -292,7 +292,7 @@ tail -f backend.log | grep -i "error\|failed\|attributeerror"
 ### Step 1: Define TypeScript Validator
 
 ```typescript
-// heycontent-web/convex/cognitiveMutations.ts
+// frontend/convex/cognitiveMutations.ts
 export const createCognitiveField = mutation({
   args: {
     userId: v.string(),

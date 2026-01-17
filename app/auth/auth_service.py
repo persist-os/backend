@@ -1,3 +1,4 @@
+import os
 from fastapi import Request, HTTPException, status
 from typing import Dict, List, Optional, Any, Tuple
 
@@ -36,7 +37,8 @@ class AuthService:
         token = auth_header.split(" ", 1)[1] if auth_header.startswith("Bearer ") else None
 
         # 1) Try Firebase JWT first (tokens typically start with 'eyJ')
-        if token and not token.startswith("heycontent_"):
+        api_key_prefix = os.getenv("API_KEY_PREFIX", "hc_")
+        if token and not token.startswith(api_key_prefix):
             is_valid_jwt, firebase_user_id = await validate_firebase_jwt(token)
             if is_valid_jwt and firebase_user_id:
                 return {"user_id": firebase_user_id}

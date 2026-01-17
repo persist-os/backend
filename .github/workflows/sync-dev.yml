@@ -109,7 +109,7 @@ jobs:
             - Network/authentication issues
             
             **Manual Recovery Required:**
-            @ariaxhan - Immediate attention needed
+            Repository maintainers - Immediate attention needed
             
             **Manual Sync Steps:**
             \`\`\`bash
@@ -147,8 +147,7 @@ jobs:
               repo: context.repo.repo,
               title: `🚨 Dev Sync Failed: ${commitSha}`,
               body: issueBody,
-              labels: ['dev-sync-failure', 'urgent', 'needs-MyatPyaePaingPie-review', 'manual-intervention'],
-              assignees: ['MyatPyaePaingPie']
+              labels: ['dev-sync-failure', 'urgent', 'needs-review', 'manual-intervention']
             });
 
   notify-success:

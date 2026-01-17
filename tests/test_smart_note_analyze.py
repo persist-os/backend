@@ -19,7 +19,7 @@ isolated_app.include_router(smart_note.router)
 
 @pytest.fixture
 def valid_api_key():
-    return "Bearer heycontent_testapikey"
+    return "Bearer test_apikey_12345"
 
 @pytest.fixture
 def mock_convex(monkeypatch):

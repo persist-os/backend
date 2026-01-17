@@ -73,9 +73,12 @@ async def submit_feedback(
                     form_data.add_field('file', content, filename=screenshot.filename, content_type=screenshot.content_type or "image/png")
                     
                     # Upload to cloud function
+                    image_upload_url = os.getenv("IMAGE_UPLOAD_FUNCTION_URL")
+                    if not image_upload_url:
+                        raise ValueError("IMAGE_UPLOAD_FUNCTION_URL environment variable is required")
                     async with aiohttp.ClientSession() as session:
                         async with session.post(
-                            'https://us-central1-content-454219.cloudfunctions.net/save_image',
+                            image_upload_url,
                             data=form_data
                         ) as response:
                             if response.status == 200:
@@ -271,7 +274,7 @@ async def send_to_discord_with_files(feedback_data: dict, webhook_url: str):
     data.add_field('payload_json', json.dumps({
         "embeds": [embed],
         "username": "HeyContent Feedback Bot",
-        "avatar_url": "https://heycontext.co/favicon.ico"
+        "avatar_url": os.getenv("DISCORD_BOT_AVATAR_URL", "")
     }))
     
     # Add files to the form data
@@ -421,7 +424,7 @@ async def send_to_discord(feedback_data: dict, webhook_url: str):
     payload = {
         "embeds": [embed],
         "username": "HeyContent Feedback Bot",
-        "avatar_url": "https://heycontext.co/favicon.ico"  # Replace with your logo URL
+        "avatar_url": os.getenv("DISCORD_BOT_AVATAR_URL", "")
     }
     
     async with aiohttp.ClientSession() as session:

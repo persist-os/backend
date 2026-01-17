@@ -45,7 +45,7 @@ def test_user_id():
 @pytest.fixture
 def test_user_email(test_user_id):
     """Generate test user email."""
-    return f"{test_user_id}@test.heycontent.ai"
+    return f"{test_user_id}@test.example.com"
 
 @pytest.fixture
 def test_formation_run_id():

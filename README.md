@@ -1,6 +1,6 @@
-# HeyContext Backend System
+# Backend System
 
-Welcome to the backend system for **HeyContext**, an AI-powered memory and intelligence platform that creates persistent, evolving AI understanding of users through sophisticated content processing and psychological insight generation.
+Welcome to the backend system, an AI-powered memory and intelligence platform that creates persistent, evolving AI understanding of users through sophisticated content processing and psychological insight generation.
 
 ## Core Features
 
@@ -258,7 +258,7 @@ Once the server is running, interactive API documentation is available:
 2. **Use the Google Cloud SDK (gcloud):**
    ```bash
    # Deploy the service
-   gcloud run deploy heycontext-backend --source . --platform managed --region us-central1
+   gcloud run deploy your-service-name --source . --platform managed --region us-central1
    ```
 
 ### Environment Variables for Production

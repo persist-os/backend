@@ -426,13 +426,22 @@ is_production = os.getenv("ENVIRONMENT", "development").lower() == "production"
 
 if is_production:
     app.add_middleware(HTTPSRedirectMiddleware)
+    # Build trusted hosts from environment variables
+    trusted_hosts = ["localhost", "127.0.0.1"]
+    backend_domain = os.getenv("BACKEND_DOMAIN")
+    if backend_domain:
+        trusted_hosts.append(backend_domain)
+        # Add wildcard for subdomains if domain has a TLD
+        if "." in backend_domain:
+            base_domain = ".".join(backend_domain.split(".")[-2:])
+            trusted_hosts.append(f"*.{base_domain}")
+    # Allow additional trusted hosts from environment
+    additional_hosts = os.getenv("TRUSTED_HOSTS", "")
+    if additional_hosts:
+        trusted_hosts.extend([h.strip() for h in additional_hosts.split(",") if h.strip()])
     app.add_middleware(
         TrustedHostMiddleware,
-        allowed_hosts=[
-            "content-backend-216038426364.us-central1.run.app",
-            "backend.hicontent.co",
-            "*.hicontent.co"
-        ]
+        allowed_hosts=trusted_hosts
     )
 
 app.add_middleware(

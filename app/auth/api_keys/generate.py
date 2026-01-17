@@ -1,5 +1,6 @@
 import secrets
 import hashlib
+import os
 
 def generate_raw_api_key(user_id: str) -> str:
     """
@@ -14,7 +15,8 @@ def generate_raw_api_key(user_id: str) -> str:
     """
 
     secret_part = secrets.token_hex(16)  # 32 characters (128 bits of randomness)
-    api_key = f"heycontent_{user_id}_{secret_part}"
+    api_key_prefix = os.getenv("API_KEY_PREFIX", "hc_")
+    api_key = f"{api_key_prefix}{user_id}_{secret_part}"
 
     return api_key
 

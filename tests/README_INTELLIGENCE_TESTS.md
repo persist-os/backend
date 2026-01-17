@@ -14,7 +14,7 @@ User Activity → Observatory → Triggers → Job Queue → Analyzer → Result
 
 1. **Convex Dev Server**
    ```bash
-   cd heycontent-web
+   cd frontend
    npx convex dev
    ```
    

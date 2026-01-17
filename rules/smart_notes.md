@@ -1,4 +1,4 @@
-# HeyContent Feature Rules: Smart Notes
+# Feature Rules: Smart Notes
 
 This document details the business logic, AI agent interactions, and technical specifications for the **Smart Notes** feature. It serves as the definitive guide for understanding, maintaining, and extending this core functionality.
 

@@ -1,10 +1,14 @@
 from typing import List
+import os
 from fastapi.openapi.utils import get_openapi
 from fastapi import FastAPI
 
 def custom_openapi(app):
     if app.openapi_schema:
         return app.openapi_schema
+
+    # Get backend domain from environment for documentation
+    backend_domain = os.getenv("BACKEND_DOMAIN", "localhost:8000")
 
     openapi_schema = get_openapi(
         title="Content Backend API",
@@ -13,10 +17,10 @@ def custom_openapi(app):
         # Content Backend API Documentation
 
         This API provides endpoints for AI-powered content creation and optimization.
-        
+
         ## Authentication
         All authenticated endpoints require an API key sent as:
-        
+
         ```http
         Authorization: Bearer APIKEYHERE
         ```
@@ -27,9 +31,9 @@ def custom_openapi(app):
         Please refer to the rate limits in the response headers.
 
         ## CORS
-        This API supports CORS for the following origins:
+        This API supports CORS for configured origins.
         - Local development: http://localhost:8080, http://localhost:3000
-        - Production: https://content-backend-216038426364.us-central1.run.app
+        - Production: Configured via BACKEND_DOMAIN and FRONTEND_DOMAIN environment variables
 
         ### Response Format
         ```json
@@ -42,7 +46,7 @@ def custom_openapi(app):
         """,
         routes=app.routes,
     )
-    
+
     # Add security schemes to the OpenAPI schema
     openapi_schema["components"] = openapi_schema.get("components", {})
     openapi_schema["components"]["securitySchemes"] = {
@@ -52,14 +56,14 @@ def custom_openapi(app):
             "description": "Send your API key as Authorization: Bearer APIKEYHERE. Do not include any other prefix or quotes."
         }
     }
-    
+
     # Apply security globally to all endpoints (except OAuth callbacks)
     openapi_schema["security"] = [
         {"BearerAuth": []}
     ]
 
-    # Add server information with CORS headers
-    openapi_schema["servers"] = [
+    # Build servers list from environment
+    servers = [
         {
             "url": "http://127.0.0.1:8000",
             "description": "Local development server",
@@ -70,27 +74,22 @@ def custom_openapi(app):
                 }
             }
         },
-        {
-            "url": "https://backend.hicontent.co",
-            "description": "Production server (Content)",
-            "variables": {
-                "cors": {
-                    "default": "true",
-                    "description": "CORS is enabled for this server"
-                }
-            }
-        },
-        {
-            "url": "https://content-backend-216038426364.us-central1.run.app",
-            "description": "Production server (Google Cloud Run)",
-            "variables": {
-                "cors": {
-                    "default": "true",
-                    "description": "CORS is enabled for this server"
-                }
-            }
-        }
     ]
+
+    # Add production server if BACKEND_DOMAIN is configured
+    if backend_domain and backend_domain != "localhost:8000":
+        servers.append({
+            "url": f"https://{backend_domain}",
+            "description": "Production server",
+            "variables": {
+                "cors": {
+                    "default": "true",
+                    "description": "CORS is enabled for this server"
+                }
+            }
+        })
+
+    openapi_schema["servers"] = servers
 
     # Remove global security requirements from OAuth callback endpoints
     for path, path_item in openapi_schema["paths"].items():

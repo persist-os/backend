@@ -24,7 +24,9 @@ class SignedUrlService:
     
     def __init__(self):
         """Initialize the signed URL service."""
-        self.bucket_name = os.getenv('GCS_BUCKET_NAME', 'content-454219.appspot.com')
+        self.bucket_name = os.getenv('GCS_BUCKET_NAME')
+        if not self.bucket_name:
+            raise ValueError("GCS_BUCKET_NAME environment variable is required")
         logger.info(f"[SignedUrlService] Initializing with bucket: {self.bucket_name}")
         
         try:

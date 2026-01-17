@@ -22,7 +22,7 @@ CORS configuration scattered across multiple files causes 100% failure rates for
 
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:3000",
-    "https://heycontext.co",
+    "https://yourdomain.com",
     # ... all allowed origins
 ]
 

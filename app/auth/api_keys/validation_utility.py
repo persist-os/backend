@@ -1,4 +1,5 @@
 import logging
+import os
 from typing import Optional, Tuple, Dict, Any
 import asyncio
 import json
@@ -168,7 +169,8 @@ async def get_api_key_from_bearer_header(request: Request) -> Optional[str]:
     if auth_header and auth_header.startswith("Bearer "):
         api_key = auth_header.split(" ", 1)[1]
         # Basic check for expected format (optional, adjust as needed)
-        if api_key.startswith("heycontent_"):
+        api_key_prefix = os.getenv("API_KEY_PREFIX", "hc_")
+        if api_key.startswith(api_key_prefix):
             return api_key
         else:
             logger.debug("Bearer token does not match expected API key prefix.")

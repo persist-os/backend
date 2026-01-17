@@ -1,3 +1,11 @@
+# Substitutions - override these via Cloud Build triggers or --substitutions flag
+substitutions:
+  _SERVICE_ACCOUNT: 'your-service-account@your-project.iam.gserviceaccount.com'
+  _VPC_CONNECTOR_CENTRAL: 'your-central-vpc-connector'
+  _VPC_CONNECTOR_WEST: 'your-west-vpc-connector'
+  _VPC_CONNECTOR_EAST: 'your-east-vpc-connector'
+  _FIREBASE_SECRET: 'firebase_key:latest'
+
 steps:
   # Build the container image
   - name: 'gcr.io/cloud-builders/docker'
@@ -7,7 +15,7 @@ steps:
   - name: 'gcr.io/cloud-builders/docker'
     args: ['push', 'gcr.io/$PROJECT_ID/content-backend:$COMMIT_SHA']
 
-  # Deploy to us-central1 (connector: content-redis-connector)
+  # Deploy to us-central1
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
     entrypoint: gcloud
     args:
@@ -22,15 +30,15 @@ steps:
       - 'managed'
       - '--allow-unauthenticated'
       - '--service-account'
-      - 'aria-911@content-454219.iam.gserviceaccount.com'
+      - '${_SERVICE_ACCOUNT}'
       - '--set-secrets'
-      - 'FIREBASE_ADMIN_SDK_KEY_PATH=firebase_key:latest'
+      - 'FIREBASE_ADMIN_SDK_KEY_PATH=${_FIREBASE_SECRET}'
       - '--vpc-connector'
-      - 'content-redis-connector'
+      - '${_VPC_CONNECTOR_CENTRAL}'
       - '--vpc-egress'
       - 'all'
 
-  # Deploy to us-west1 (connector: redis-west1)
+  # Deploy to us-west1
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
     entrypoint: gcloud
     args:
@@ -45,15 +53,15 @@ steps:
       - 'managed'
       - '--allow-unauthenticated'
       - '--service-account'
-      - 'aria-911@content-454219.iam.gserviceaccount.com'
+      - '${_SERVICE_ACCOUNT}'
       - '--set-secrets'
-      - 'FIREBASE_ADMIN_SDK_KEY_PATH=firebase_key:latest'
+      - 'FIREBASE_ADMIN_SDK_KEY_PATH=${_FIREBASE_SECRET}'
       - '--vpc-connector'
-      - 'redis-west1'
+      - '${_VPC_CONNECTOR_WEST}'
       - '--vpc-egress'
       - 'all'
 
-  # Deploy to us-east1 (connector: redis-east1)
+  # Deploy to us-east1
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
     entrypoint: gcloud
     args:
@@ -68,11 +76,11 @@ steps:
       - 'managed'
       - '--allow-unauthenticated'
       - '--service-account'
-      - 'aria-911@content-454219.iam.gserviceaccount.com'
+      - '${_SERVICE_ACCOUNT}'
       - '--set-secrets'
-      - 'FIREBASE_ADMIN_SDK_KEY_PATH=firebase_key:latest'
+      - 'FIREBASE_ADMIN_SDK_KEY_PATH=${_FIREBASE_SECRET}'
       - '--vpc-connector'
-      - 'redis-east1'
+      - '${_VPC_CONNECTOR_EAST}'
       - '--vpc-egress'
       - 'all'
 

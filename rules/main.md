@@ -1,6 +1,6 @@
-# HeyContent Backend Rules: main.md
+# Backend Rules: main.md
 
-This document provides the global structure, standards, and conventions for the HeyContent backend codebase. Adhering to these rules is essential for maintaining a clean, scalable, and AI-friendly environment.
+This document provides the global structure, standards, and conventions for the backend codebase. Adhering to these rules is essential for maintaining a clean, scalable, and AI-friendly environment.
 
 NEVER guess, always look for similar implementations and follow pre existing patterns that way. review the full prd in detail and the current implemmntation before amking any changes.
 
@@ -8,7 +8,7 @@ NEVER guess, always look for similar implementations and follow pre existing pat
 
 ## 1. Project Overview
 
-The backend is a high-performance, AI-driven platform built with **FastAPI**. It serves as the backbone for the HeyContent application, providing intelligent content analysis, generation, and user engagement features. The system is designed to be modular and scalable, leveraging modern Python practices and a robust set of integrated tools.
+The backend is a high-performance, AI-driven platform built with **FastAPI**. It serves as the backbone for the application, providing intelligent content analysis, generation, and user engagement features. The system is designed to be modular and scalable, leveraging modern Python practices and a robust set of integrated tools.
 
 - **Framework**: FastAPI
 - **AI Integration**: Custom agents built with the `Agno` framework, powered by Google's Gemini models.

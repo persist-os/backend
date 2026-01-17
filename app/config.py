@@ -67,9 +67,8 @@ def set_up():
     GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET").replace('"','') if os.getenv("GOOGLE_CLIENT_SECRET") else None
     
     # Google Cloud Redis configuration
-    # Default to localhost for local dev, VPC IP for Cloud Run
-    default_redis_host = "10.70.222.107" if IS_CLOUD_RUN else "localhost"
-    REDIS_HOST = os.getenv("REDIS_HOST", default_redis_host)
+    # Use REDIS_HOST env var; default to localhost for local development
+    REDIS_HOST = os.getenv("REDIS_HOST", "localhost")
     REDIS_PORT = os.getenv("REDIS_PORT", "6379")
     
     # Automatically disable Redis in local environments

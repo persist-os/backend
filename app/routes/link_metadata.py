@@ -50,7 +50,7 @@ async def get_link_metadata(
         timeout = aiohttp.ClientTimeout(total=10)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(url, headers={
-                'User-Agent': 'Mozilla/5.0 (compatible; HeyContext/1.0; +https://heycontext.com)'
+                'User-Agent': 'Mozilla/5.0 (compatible; Bot/1.0)'
             }) as response:
                 if response.status != 200:
                     raise HTTPException(

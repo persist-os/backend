@@ -5,32 +5,62 @@ All middleware and route handlers MUST use these constants.
 This prevents CORS header drift and ensures consistency across the application.
 
 Investigation: chatgpt_upload_cors_failure_2025_11_10.md
-"""
 
-# Allowed origins (production + development)
-CORS_ALLOWED_ORIGINS = [
-    # Development
-    "http://localhost:8080", "http://127.0.0.1:8080",
-    "http://localhost:3000", "http://127.0.0.1:3000",
-    "http://localhost:8000", "http://127.0.0.1:8000",
-    
-    # Production (Cloud Run)
-    "https://content-backend-216038426364.us-central1.run.app",
-    "https://content-backend-216038426364.us-west1.run.app",
-    "https://content-backend-216038426364.us-east1.run.app",
-    
-    # Production (Custom Domain)
-    "https://backend.hicontent.co", 
-    "http://backend.hicontent.co", 
-    "backend.hicontent.co",
-    
-    # Frontend Domains (Production)
-    "https://www.heycontext.co", "http://www.heycontext.co",
-    "https://heycontext.co", "http://heycontext.co",
-    
-    # Frontend Domains (Staging/Preview - Vercel)
-    "https://heycontent-web-git-dev-divertissement-ai.vercel.app",
-]
+Environment Variables:
+- CORS_ALLOWED_ORIGINS: Comma-separated list of additional allowed origins
+- BACKEND_DOMAIN: Production backend domain (e.g., backend.example.com)
+- FRONTEND_DOMAIN: Production frontend domain (e.g., example.com)
+- VERCEL_PREVIEW_URL: Vercel preview deployment URL
+"""
+import os
+
+def _get_cors_origins() -> list[str]:
+    """
+    Build CORS allowed origins from environment variables.
+
+    Returns a list of allowed origins including:
+    - Development localhost origins (always included)
+    - Production origins from environment variables
+    - Any additional origins from CORS_ALLOWED_ORIGINS env var
+    """
+    # Development origins (always included)
+    origins = [
+        "http://localhost:8080", "http://127.0.0.1:8080",
+        "http://localhost:3000", "http://127.0.0.1:3000",
+        "http://localhost:8000", "http://127.0.0.1:8000",
+    ]
+
+    # Production backend domain (e.g., backend.hicontent.co)
+    backend_domain = os.getenv("BACKEND_DOMAIN")
+    if backend_domain:
+        origins.extend([
+            f"https://{backend_domain}",
+            f"http://{backend_domain}",
+            backend_domain,
+        ])
+
+    # Production frontend domain (e.g., heycontext.co)
+    frontend_domain = os.getenv("FRONTEND_DOMAIN")
+    if frontend_domain:
+        origins.extend([
+            f"https://www.{frontend_domain}", f"http://www.{frontend_domain}",
+            f"https://{frontend_domain}", f"http://{frontend_domain}",
+        ])
+
+    # Vercel preview URL
+    vercel_preview_url = os.getenv("VERCEL_PREVIEW_URL")
+    if vercel_preview_url:
+        origins.append(vercel_preview_url)
+
+    # Additional origins from CORS_ALLOWED_ORIGINS env var (comma-separated)
+    additional_origins = os.getenv("CORS_ALLOWED_ORIGINS", "")
+    if additional_origins:
+        origins.extend([o.strip() for o in additional_origins.split(",") if o.strip()])
+
+    return origins
+
+# Allowed origins (built from environment variables)
+CORS_ALLOWED_ORIGINS = _get_cors_origins()
 
 # Allowed methods (standard REST + OPTIONS for preflight)
 CORS_ALLOWED_METHODS = ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"]

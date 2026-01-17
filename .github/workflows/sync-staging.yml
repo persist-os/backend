@@ -109,7 +109,7 @@ jobs:
             - Network/authentication issues
             
             **Manual Recovery Required:**
-            @ariaxhan - Immediate attention needed
+            Repository maintainers - Immediate attention needed
             
             **Manual Sync Steps:**
             \`\`\`bash
@@ -147,8 +147,7 @@ jobs:
               repo: context.repo.repo,
               title: `🚨 staging Sync Failed: ${commitSha}`,
               body: issueBody,
-              labels: ['staging-sync-failure', 'urgent', 'needs-MyatPyaePaingPie-review', 'manual-intervention'],
-              assignees: ['MyatPyaePaingPie']
+              labels: ['staging-sync-failure', 'urgent', 'needs-review', 'manual-intervention']
             });
 
   notify-success:
