@@ -11,6 +11,7 @@ from typing import Optional, Dict, Any, List, Union, AsyncGenerator, TYPE_CHECKI
 import logging
 import json
 import time
+import asyncio
 from datetime import datetime
 
 from agno.agent import Agent
@@ -230,11 +231,26 @@ class AgentInvocation:
             # Call agent.arun() directly for async tool support
             # NOTE: This bypasses run_agent_with_events() which only supports sync execution
             try:
-                run_output = await self._agent.arun(
-                    enriched_input,
-                    stream=False,
-                    **run_kwargs
+                # ✅ FIX: Add timeout to prevent indefinite hangs (L:VII compliance)
+                # CRITICAL: LLM calls can hang indefinitely without timeout protection
+                logger.info(
+                    f"[AgentInvocation] 🚀 Calling agent.arun() - "
+                    f"input_length={len(str(enriched_input))}, "
+                    f"provider={getattr(self._agent, 'provider', 'unknown')}, "
+                    f"model={getattr(self._agent.model, 'name', 'unknown') if hasattr(self._agent, 'model') else 'unknown'}"
                 )
+                
+                # 60 second timeout for LLM calls (prevents indefinite hangs)
+                run_output = await asyncio.wait_for(
+                    self._agent.arun(
+                        enriched_input,
+                        stream=False,
+                        **run_kwargs
+                    ),
+                    timeout=60.0
+                )
+                
+                logger.info(f"[AgentInvocation] ✅ agent.arun() completed successfully")
                 
                 # DEBUG: Inspect raw run_output structure
                 logger.info("=" * 80)
@@ -271,6 +287,19 @@ class AgentInvocation:
                     logger.info(f"   ✅ Has response: {type(run_output.response)}")
                 
                 logger.info("=" * 80)
+            except asyncio.TimeoutError:
+                logger.error(
+                    f"[AgentInvocation] ❌ LLM call timed out after 60s | "
+                    f"Tools: {tool_names} | "
+                    f"Provider: {getattr(self._agent, 'provider', 'unknown')} | "
+                    f"Model: {getattr(self._agent.model, 'name', 'unknown') if hasattr(self._agent, 'model') else 'unknown'}"
+                )
+                # Raise HTTPException-compatible error for FastAPI
+                from fastapi import HTTPException
+                raise HTTPException(
+                    status_code=504,
+                    detail="LLM request timed out after 60 seconds. Please try again."
+                )
             except Exception as e:
                 logger.error(
                     f"[AgentInvocation] ❌ Tool execution failed: {e} | Tools: {tool_names}",
@@ -450,24 +479,9 @@ class AgentInvocation:
             if self._agent_config.name != "chat":
                 await self._track_usage_once(run_output)
         
-        # Step 3: Execute Post Actions
-        logger.info(
-            f"[AgentInvocation] 🔍 Post-actions check | "
-            f"post_actions={self._invocation_config.post_actions} | "
-            f"post_actions type={type(self._invocation_config.post_actions)} | "
-            f"post_actions length={len(self._invocation_config.post_actions) if self._invocation_config.post_actions else 0} | "
-            f"agent_type={self._agent_config.name}"
-        )
-        if self._invocation_config.post_actions:
-            logger.info(
-                f"[AgentInvocation] ✅ Executing {len(self._invocation_config.post_actions)} post-actions: {self._invocation_config.post_actions}"
-            )
-            await self._execute_post_actions(run_output, events)
-        else:
-            logger.warning(
-                f"[AgentInvocation] ⚠️ No post-actions configured for agent_type={self._agent_config.name} | "
-                f"post_actions={self._invocation_config.post_actions}"
-            )
+        # ✅ POST-ACTIONS REMOVED (Phase 3.4)
+        # Post-actions replaced by lattice coordination - agents subscribe to measurements and execute reactively
+        logger.debug(f"[AgentInvocation] Post-actions removed - using lattice coordination")
         
         return AgentInvocationResult(run_output=run_output, events=events)
     
@@ -549,28 +563,9 @@ class AgentInvocation:
                     f"[AgentInvocation:Stream] Used {len(self._prompt_blocks_used)} prompt blocks"
                 )
             
-            # ✨ CRITICAL FIX: Execute post-actions after streaming completes
-            # Post-actions run in background (non-blocking for the response)
-            if self._invocation_config.post_actions:
-                # Use final_run_output if available, otherwise build mock
-                if final_run_output:
-                    run_output = final_run_output
-                else:
-                    class MockRunOutput:
-                        def __init__(self, content):
-                            self.content = content
-                    run_output = MockRunOutput(full_response)
-                
-                events: List[AgnoRunEvent] = []  # No events in streaming mode (could add later)
-                
-                # Fire-and-forget post-actions (don't block response) - safe with error handling
-                from app.utility.async_task_manager import safe_create_task
-                safe_create_task(
-                    self._execute_post_actions(run_output, events),
-                    task_name="post_actions_execution",
-                    logger_instance=logger
-                )
-                logger.debug(f"[AgentInvocation:Stream] Triggered {len(self._invocation_config.post_actions)} post-actions")
+            # ✅ POST-ACTIONS REMOVED (Phase 3.4)
+            # Post-actions replaced by lattice coordination - agents subscribe to measurements and execute reactively
+            logger.debug(f"[AgentInvocation:Stream] Post-actions removed - using lattice coordination")
             
         except Exception as e:
             logger.error(f"[AgentInvocation:Stream] Error: {e}", exc_info=True)
@@ -753,49 +748,8 @@ You have {len(tools)} tool(s) available: {', '.join(tool_names)}
             include_project_items=include_project_items
         )
     
-    async def _execute_post_actions(self, run_output: Any, events: List[Any]) -> None:
-        """Execute configured post-processing actions."""
-        from app.agents.shared.post_actions import execute_post_actions
-        
-        logger.info(
-            f"[AgentInvocation] 🚀 _execute_post_actions called | "
-            f"post_actions={self._invocation_config.post_actions} | "
-            f"events={len(events)} | "
-            f"agent_type={self._agent_config.name}"
-        )
-        
-        # Build context for post actions (mutable so actions can add results)
-        if not self._context_cache:
-            self._context_cache = {}
-            
-        # Merge all context sources including run_kwargs
-        # This now includes ALL fields that post-actions might need
-        self._context_cache.update({
-            "user_id": self._invocation_config.user_id,
-            "session_id": self._invocation_config.session_id,
-            "conversation_id": self._invocation_config.session_id,  # Alias for consistency (post-actions expect this)
-            "agent_type": self._agent_config.name,
-            # Chat-specific fields from invocation_config
-            "project_id": self._invocation_config.project_id,
-            "widget_id": self._invocation_config.widget_id,
-            "conversation_type": getattr(self._invocation_config, 'conversation_type', None),
-            **(self._invocation_config.telemetry_context or {}),
-            **(self._agent_config.additional_context or {}),
-            **(getattr(self, '_run_kwargs', {}))  # Include run_kwargs passed to execute()
-        })
-        
-        logger.info(
-            f"[AgentInvocation] 📤 Calling execute_post_actions | "
-            f"action_names={self._invocation_config.post_actions} | "
-            f"context keys={list(self._context_cache.keys())}"
-        )
-        
-        await execute_post_actions(
-            action_names=self._invocation_config.post_actions,
-            run_output=run_output,
-            events=events,
-            context=self._context_cache  # Pass mutable context
-        )
+    # ✅ REMOVED: _execute_post_actions() (Phase 3.4)
+    # Post-actions replaced by lattice coordination - agents subscribe to measurements and execute reactively
         
         logger.info(f"[AgentInvocation] ✅ Post-actions execution completed")
 

@@ -1459,80 +1459,14 @@ class StoreToolResultsA2ANoteAction(PostAction):
             logger.error(f"[StoreToolResultsA2ANote] Error: {str(e)}", exc_info=True)
 
 
-# Registry of available actions
-ACTION_REGISTRY = {
-    "SaveNote": SaveNoteAction,
-    "AddToProject": AddToProjectAction,
-    "PublishBriefing": PublishBriefingAction,
-    "ScheduleFollowUp": ScheduleFollowUpAction,
-    "ConvergenceFeedback": ConvergenceFeedbackAction,
-    "SuggestionTrigger": SuggestionTriggerAction,
-    "PersistConversation": PersistConversationAction,
-    "AddToCrystalDam": AddToCrystalDamAction,
-    "GenerateConversationTitle": GenerateConversationTitleAction,
-    "TrackContextUsage": TrackContextUsageAction,
-    "EnqueueBackgroundTasks": EnqueueBackgroundTasksAction,
-    "UpdateAssignmentFingerprint": UpdateAssignmentFingerprintAction,
-    "EmbedMessages": EmbedMessagesAction,
-    "OrchestratorAnalysis": OrchestratorAnalysisAction,  # Lyra Track 1: Dual-agent chat orchestration
-    "EnqueueContextEnrichmentFeedback": EnqueueContextEnrichmentFeedbackAction,
-    "StoreToolResultsA2ANote": StoreToolResultsA2ANoteAction,  # PT:50: Store tool results in A2A notes (any agent type)
-    # DEPRECATED: StoreToolExecutorA2ANote removed (Phase 7) - use StoreToolResultsA2ANote instead
-    # "StoreToolExecutorA2ANote": StoreToolResultsA2ANoteAction,  # Removed - tool_executor deprecated
-}
-
-
-async def execute_post_actions(
-    action_names: List[str],
-    run_output: RunOutput,
-    events: List[AgnoRunEvent],
-    context: Dict[str, Any]
-) -> None:
-    """
-    Execute a list of post actions in order.
-    
-    Args:
-        action_names: List of action names to execute
-        run_output: Agent run output
-        events: List of run events
-        context: Shared context for all actions
-    """
-    logger.info(
-        f"[PostActions] 🚀 execute_post_actions called | "
-        f"action_names={action_names} | "
-        f"action_count={len(action_names)} | "
-        f"events={len(events)} | "
-        f"context keys={list(context.keys())}"
-    )
-    
-    if not action_names:
-        logger.warning(f"[PostActions] ⚠️ No post-actions to execute (empty list)")
-        return
-    
-    for action_name in action_names:
-        logger.info(f"[PostActions] 🔍 Processing action: {action_name}")
-        action_class = ACTION_REGISTRY.get(action_name)
-        if not action_class:
-            logger.error(
-                f"[PostActions] ❌ Unknown action: {action_name} | "
-                f"Available actions: {list(ACTION_REGISTRY.keys())}"
-            )
-            continue
-        
-        logger.info(f"[PostActions] ✅ Found action class: {action_class.__name__}")
-        try:
-            action = action_class()
-            logger.info(f"[PostActions] 📤 Executing action: {action_name}")
-            await action.execute(run_output, events, context)
-            logger.info(f"[PostActions] ✅ Action {action_name} completed successfully")
-        except Exception as e:
-            # Log but don't fail the pipeline
-            logger.error(
-                f"[PostActions] ❌ Action {action_name} failed: {str(e)}",
-                exc_info=True
-            )
-    
-    logger.info(f"[PostActions] ✅ All post-actions execution completed")
+# ✅ REMOVED: ACTION_REGISTRY and execute_post_actions() (Phase 3.4)
+# Post-actions replaced by lattice coordination - all 16 post-actions are now UnitCellAgents
+# PostAction classes remain (used by UnitCellAgents internally)
+# 
+# Migration:
+# - ChatAgent emits measurements instead of using post_actions parameter
+# - Post-action agents subscribe to chat measurements and execute reactively
+# - No execute_post_actions() calls - agents self-organize via lattice
 
 
 # Import other action modules to register them

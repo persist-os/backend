@@ -295,3 +295,74 @@ async def handle_agent_execution_safely(agent_callable, *args, **kwargs):
     except Exception as e:
         logger.error(f"Agent execution failed: {str(e)}")
         raise
+
+
+def serialize_runoutput_for_measurement(run_output: Any) -> Optional[Dict[str, Any]]:
+    """
+    Serialize RunOutput object to JSON-serializable dict for lattice measurements.
+    
+    Used when emitting measurements that need to pass RunOutput data to post-action agents.
+    The serialized data can be reconstructed using reconstruct_runoutput_from_dict().
+    
+    Args:
+        run_output: RunOutput object from Agno agent execution
+        
+    Returns:
+        JSON-serializable dict with RunOutput data, or None if run_output is None
+    """
+    if run_output is None:
+        return None
+    
+    try:
+        # Extract serializable data from RunOutput
+        serialized = {
+            "content": getattr(run_output, 'content', None),
+            "messages": [
+                {
+                    "role": getattr(msg, 'role', None) if hasattr(msg, 'role') else None,
+                    "content": getattr(msg, 'content', None) if hasattr(msg, 'content') else str(msg),
+                }
+                for msg in getattr(run_output, 'messages', [])
+            ] if hasattr(run_output, 'messages') else [],
+        }
+        
+        # Verify JSON serializability
+        json.dumps(serialized)
+        return serialized
+    
+    except Exception as e:
+        logger.warning(f"[serialize_runoutput] Failed to serialize run_output: {e}, using minimal data")
+        # Fallback: minimal serializable data
+        return {
+            "content": str(getattr(run_output, 'content', '')),
+            "messages": [],
+        }
+
+
+def reconstruct_runoutput_from_dict(data: Optional[Dict[str, Any]]) -> Any:
+    """
+    Reconstruct a RunOutput-like object from serialized dict.
+    
+    Creates a simple object with .content attribute that post-actions can use.
+    Compatible with get_structured_output() utility which checks result.content.
+    
+    Args:
+        data: Serialized RunOutput dict from measurement payload
+        
+    Returns:
+        Simple object with .content attribute (or None if data is None)
+    """
+    if data is None:
+        return None
+    
+    # Create simple object with .content attribute
+    # Post-actions use get_structured_output() which checks result.content
+    class RunOutputWrapper:
+        def __init__(self, content, messages=None):
+            self.content = content
+            self.messages = messages or []
+    
+    return RunOutputWrapper(
+        content=data.get("content"),
+        messages=data.get("messages", [])
+    )

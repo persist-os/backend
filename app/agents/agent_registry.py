@@ -205,7 +205,7 @@ class AgentType:
     events_to_skip: Optional[List[RunEvent]] = None
     context_profile: Optional['ContextProfile'] = None
     telemetry_context: Optional[Dict[str, Any]] = None
-    post_actions: List[str] = field(default_factory=list)
+    post_actions: List[str] = field(default_factory=list)  # ✅ DEPRECATED (Phase 3.4) - Replaced by lattice coordination
     output_schema: Optional[type[BaseModel]] = None
 
 
@@ -287,7 +287,7 @@ AGENT_REGISTRY: dict[str, AgentType] = {
         reads_a2a_notes=True,
         requires_tools=False,
         fallback_chain=GOOGLE_FALLBACKS,
-        post_actions=["StoreToolResultsA2ANote"]  # PT:50: Store tool results in A2A notes when tools are used
+        post_actions=[]  # ✅ REMOVED (Phase 3.4) - StoreToolResultsA2ANoteAgent subscribes to measurements
     ),
     "tool_artifact_executor": AgentType(
         name="tool_artifact_executor",
@@ -299,7 +299,7 @@ AGENT_REGISTRY: dict[str, AgentType] = {
         tool_choice="auto",  # Always allow tool calls
         fallback_chain=GOOGLE_FALLBACKS,
         model_settings=AIModelConfig(temperature=0.0),  # Deterministic tool execution
-        post_actions=[]  # No separate tool storage - tools available directly
+        post_actions=[]  # ✅ REMOVED (Phase 3.4) - Using lattice coordination
     ),
     "placeholder_artifact_executor": AgentType(
         name="placeholder_artifact_executor",
@@ -310,7 +310,7 @@ AGENT_REGISTRY: dict[str, AgentType] = {
         requires_tools=False,  # NO tools - uses placeholders
         tools=None,  # Explicitly no tools
         fallback_chain=GOOGLE_FALLBACKS,
-        post_actions=[]  # No tool storage needed
+        post_actions=[]  # ✅ REMOVED (Phase 3.4) - Using lattice coordination
     ),
 
     # ==========================================================================

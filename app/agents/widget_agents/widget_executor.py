@@ -31,10 +31,12 @@ from app.services.unified_artifact_orchestrator import get_unified_artifact_orch
 from app.agents.widget_agents.conversational_entity_factory import get_conversational_factory
 from app.agents.widget_agents.artifact_generator import generate_artifacts_from_plan
 # Removed: AgentExecutionPlanner replaced by UnifiedArtifactOrchestrator
-from app.services.team_leader_coordinator import TeamLeaderCoordinator
+# ✅ REMOVED: TeamLeaderCoordinator (Phase 3.5) - Replaced by lattice coordination
 from app.services.widget_context_coordinator import get_widget_context_coordinator
 from app.services.tool_assignment_service import get_tool_assignment_service
 from app.convex_toolkit.api.actions_convex import create_action
+from app.lattice.models.measurement import Measurement
+from app.lattice.core.state_manager import get_state_manager
 
 logger = logging.getLogger(__name__)
 
@@ -257,7 +259,7 @@ async def execute_widget(
                 f"[WIDGET_EXEC] Multi-agent execution: {len(agent_roster)} agents in roster"
             )
             
-            # Convert unified plan to AgentExecutionPlan for TeamLeaderCoordinator
+            # Convert unified plan to AgentExecutionPlan for AgentCoordinator (lattice-compatible)
             from app.models.agent_coordination import AgentExecutionPlan, AgentExecutionStep
             execution_steps = []
             for agent_step in unified_plan.agents:
@@ -294,37 +296,103 @@ async def execute_widget(
                 f"{execution_plan.core_agents} core, {execution_plan.specialist_agents} specialists"
             )
             
-            # Step 2: Execute multi-agent plan using TeamLeaderCoordinator
-            # TeamLeaderCoordinator handles concurrent execution, shared state, and incremental building
-            team_leader_coordinator = TeamLeaderCoordinator()
-            coordination_result = await team_leader_coordinator.coordinate_team(
-                plan=execution_plan,
-                widget_config=widget_config,
-                existing_artifacts=[],  # Empty list, coordinator will fetch internally
-                sibling_families=sibling_families,
-                project_id=project_id,
-                user_id=user_id,
-                conversation_id=conversation_id,  # REQUIRED: Chat always provides conversation_id
-                execution_prompt=execution_prompt,
-                session_id=execution_id,  # Pass execution_id as session_id
-                tool_instances=tool_instances if tool_instances else None
+            # Step 2: Emit widget execution measurement to lattice (Phase 2.1)
+            try:
+                agent_roster = widget_config.get("agentRoster", [])
+                payload = {
+                    "execution_id": execution_id,
+                    "widget_id": widget_id,
+                    "widget_config": widget_config,
+                    "project_id": project_id,
+                    "user_id": user_id,
+                    "conversation_id": conversation_id,
+                    "agent_roster": agent_roster,
+                    "execution_prompt": execution_prompt,
+                    "execution_plan": {
+                        "total_agents": execution_plan.total_agents,
+                        "core_agents": execution_plan.core_agents,
+                        "specialist_agents": execution_plan.specialist_agents,
+                        "has_dependencies": execution_plan.has_dependencies,
+                        "max_depth": execution_plan.max_depth,
+                        "steps": [
+                            {
+                                "agent_id": step.agent_id,
+                                "role_name": step.role_name,
+                                "dependencies": step.dependencies,
+                                "artifact_type": step.artifact_type,
+                            }
+                            for step in execution_plan.steps
+                        ],
+                    },
+                }
+                
+                measurement = Measurement(
+                    source_agent="widget",
+                    target_agents=["widget"],  # WidgetAgent listens to widget measurements
+                    payload=payload,
+                    ttl=300,  # 5 minutes TTL (widget execution can take time)
+                    conversation_id=conversation_id,
+                    project_id=project_id,
+                )
+                
+                state_manager = await get_state_manager()
+                emitted = await state_manager.emit_measurement(
+                    agent_type="widget",
+                    measurement=measurement,
+                    conversation_id=conversation_id
+                )
+                
+                if emitted:
+                    logger.info(
+                        f"[WIDGET_EXEC] ✅ Emitted widget execution measurement {measurement.measurement_id} "
+                        f"for widget: {widget_id}, execution: {execution_id}, "
+                        f"conversation: {conversation_id}, project: {project_id}"
+                    )
+                else:
+                    logger.warning(
+                        f"[WIDGET_EXEC] ⚠️ Failed to emit widget execution measurement "
+                        f"for widget: {widget_id}, execution: {execution_id}"
+                    )
+            except Exception as e:
+                # Non-blocking: Don't fail widget execution if measurement emission fails
+                logger.error(
+                    f"[WIDGET_EXEC] Error emitting widget execution measurement: {e}",
+                    exc_info=True
+                )
+            
+            # Step 3: Wait for WidgetAgent to process measurement and complete (Phase 2.3)
+            # WidgetAgent receives measurement via pattern subscription and coordinates execution
+            # Wait for completion measurement from WidgetAgent
+            coordination_result = await _wait_for_widget_agent_completion(
+                execution_id=execution_id,
+                widget_id=widget_id,
+                conversation_id=conversation_id,
+                timeout_seconds=300  # 5 minutes timeout (widget execution can take time)
             )
             
-            # TeamLeaderCoordinator returns different structure than AgentCoordinator
-            # Extract results (artifacts already saved by coordinator)
-            final_output = coordination_result.get("final_output")
-            agent_outputs = coordination_result.get("agent_outputs", {})
+            if not coordination_result:
+                logger.error(
+                    f"[WIDGET_EXEC] WidgetAgent completion timeout or failure "
+                    f"for widget: {widget_id}, execution: {execution_id}"
+                )
+                # Return error result
+                return {
+                    "output_id": execution_id,
+                    "artifacts": [],
+                    "project_id": project_id,
+                    "widget_id": widget_id,
+                    "status": "failed",
+                    "error": "WidgetAgent completion timeout or failure"
+                }
             
-            # Extract artifact IDs from agent outputs
-            artifact_ids = []
-            for output in agent_outputs.values():
-                if hasattr(output, 'artifact_id') and output.artifact_id:
-                    artifact_ids.append(output.artifact_id)
-            
-            execution_time = coordination_result.get("execution_time_seconds", 0)
+            # Extract results from WidgetAgent completion measurement
+            result_payload = coordination_result.get("payload", {})
+            agent_outputs = result_payload.get("agent_outputs", {})
+            artifact_ids = result_payload.get("artifact_ids", [])
+            execution_time = result_payload.get("execution_time_seconds", 0)
             
             logger.info(
-                f"[WIDGET_EXEC] Multi-agent execution complete: "
+                f"[WIDGET_EXEC] Multi-agent execution complete (via lattice): "
                 f"{len(agent_outputs)} agents, "
                 f"{len(artifact_ids)} artifacts created, "
                 f"{execution_time:.2f}s"
@@ -628,4 +696,76 @@ async def execute_widget(
         )
         
         raise
+
+
+async def _wait_for_widget_agent_completion(
+    execution_id: str,
+    widget_id: str,
+    conversation_id: str,
+    timeout_seconds: float = 300.0
+) -> Optional[Measurement]:
+    """
+    Wait for WidgetAgent completion measurement.
+    
+    Subscribes to widget completion channel temporarily and waits for completion measurement
+    matching the execution_id.
+    
+    Args:
+        execution_id: Execution ID to wait for
+        widget_id: Widget ID
+        conversation_id: Conversation ID
+        timeout_seconds: Timeout in seconds
+        
+    Returns:
+        Completion measurement if found, None if timeout
+    """
+    from app.lattice.infrastructure.redis_pubsub import subscribe_to_channels, unsubscribe_from_channels
+    from app.lattice.models.measurement import Measurement
+    
+    # Subscribe to widget completion channel
+    channel = f"lattice:measurement:widget:{conversation_id}"
+    completion_measurement = None
+    
+    try:
+        # Use asyncio.wait_for to enforce timeout
+        async def _wait_for_measurement():
+            nonlocal completion_measurement
+            async for measurement in subscribe_to_channels([channel]):
+                # Check if this is the completion measurement for our execution
+                payload = measurement.payload
+                if (
+                    payload.get("execution_id") == execution_id
+                    and payload.get("widget_id") == widget_id
+                    and payload.get("status") == "completed"
+                ):
+                    logger.info(
+                        f"[WIDGET_EXEC] Received WidgetAgent completion measurement "
+                        f"for execution: {execution_id}"
+                    )
+                    completion_measurement = measurement
+                    break  # Break out of async for loop
+        
+        # Wait with timeout
+        await asyncio.wait_for(_wait_for_measurement(), timeout=timeout_seconds)
+        
+    except asyncio.TimeoutError:
+        logger.warning(
+            f"[WIDGET_EXEC] Timeout waiting for WidgetAgent completion "
+            f"(execution_id: {execution_id}, timeout: {timeout_seconds}s)"
+        )
+    except Exception as e:
+        logger.error(
+            f"[WIDGET_EXEC] Error waiting for WidgetAgent completion: {e}",
+            exc_info=True
+        )
+    finally:
+        # Unsubscribe from channel
+        try:
+            await unsubscribe_from_channels([channel])
+        except Exception as e:
+            logger.warning(
+                f"[WIDGET_EXEC] Error unsubscribing from channel {channel}: {e}"
+            )
+    
+    return completion_measurement
 
