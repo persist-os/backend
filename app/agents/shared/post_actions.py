@@ -339,6 +339,9 @@ class PersistConversationAction(PostAction):
             user_id = context.get("user_id")
             session_id = context.get("session_id")
             user_message = context.get("user_message", "")
+            # Persist what the user typed, not the expanded context block the agent was
+            # prompted with (@ mentions inline the referenced content into user_message)
+            display_message = context.get("display_message") or user_message
             
             # ✅ STRUCTURED OUTPUT: Extract content from ChatResponse if available
             # Prevents displaying raw JSON to users
@@ -389,7 +392,7 @@ class PersistConversationAction(PostAction):
                 user_id=user_id,
                 session_id=session_id,
                 is_first_message=context.get("is_first_message", False),
-                user_message=user_message,
+                user_message=display_message,
                 ai_response=ai_response,
                 conversation_title=context.get("conversation_title", "New Conversation"),
                 file_attachments=context.get("file_attachments"),
