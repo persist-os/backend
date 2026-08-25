@@ -32,7 +32,10 @@ class MentionsContextProcessor:
                 is_first_message=request.is_first_message,
                 session_id=request.session_id,
                 user_info=user_context,
-                notepad_context=request.notepad_context
+                notepad_context=request.notepad_context,
+                # Keep the raw context block out of chat history - request.query is the
+                # cleaned message with @[Title] in place of @[contentId]@
+                display_message=request.query
             )
             
             # Add mentions-specific metadata

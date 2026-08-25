@@ -88,7 +88,8 @@ class ChatAgent:
         project_id: Optional[str] = None,
         widget_id: Optional[str] = None,
         widget_output_id: Optional[str] = None,
-        conversation_type: Optional[str] = None
+        conversation_type: Optional[str] = None,
+        display_message: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Process a user message and generate a response (non-streaming).
@@ -105,6 +106,9 @@ class ChatAgent:
             widget_id: Optional widget context
             widget_output_id: Optional widget output context
             conversation_type: Optional conversation type (general, widget_prompt, discovery)
+            display_message: Optional message to persist in chat history instead of
+                input_text. Used when input_text is an expanded context block
+                (e.g. @ mentions) that should not be shown back to the user.
             
         Returns:
             Dictionary containing response and metadata
@@ -331,6 +335,9 @@ class ChatAgent:
             telemetry_context = {
                 "is_first_message": is_first_message,
                 "user_message": input_text,
+                # What the user actually typed - persisted to chat history instead of
+                # the expanded context block when the two differ (e.g. @ mentions)
+                "display_message": display_message or input_text,
                 "memory_key": memory_key,
                 "memory": self.memory,  # Pass memory instance for suggestion generation
                 "widget_output_id": self.widget_output_id,
